@@ -7,6 +7,7 @@ COPY src ./src
 RUN npm run typecheck && npm run build
 
 FROM nginxinc/nginx-unprivileged:1.27-alpine
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 ENV SUYORI_CORE_UPSTREAM=core:8080
 ENV SUYORI_PLUGIN_RUNNER_UPSTREAM=plugin-runner:50051
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
