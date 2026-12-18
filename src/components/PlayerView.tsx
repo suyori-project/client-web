@@ -1,23 +1,32 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { SuyoriConnectClient } from "../api/connectClient.ts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  makeIdempotencyKey,
+  type SuyoriConnectClient,
+} from "../api/connectClient.ts";
 import type {
   CanonicalMedia,
   EpisodeMetadata,
   MediaSegment,
   ResolvePlaybackResponse,
-  WatchTogetherRoom,
 } from "../api/types.ts";
 import {
   probeBrowserCapabilities,
   type BrowserCapabilityResult,
 } from "../player/capabilities.ts";
+import { useSubtitleTrack } from "../player/useSubtitleTrack.ts";
+import { formatEpisodeCode } from "./EpisodeList.tsx";
+import { FallbackTraceDrawer } from "./FallbackTraceDrawer.tsx";
 import { primaryTitle } from "./HomeView.tsx";
+import { WatchTogetherBar } from "./WatchTogetherBar.tsx";
+
+const PROGRESS_HEARTBEAT_MS = 10_000;
 
 export interface PlayerViewProps {
   client: SuyoriConnectClient;
   profileId: string;
   media: CanonicalMedia;
   episode?: EpisodeMetadata;
+  onAutoMarkedWatched?: () => void;
 }
 
 function segmentLabel(segment: MediaSegment): string {
@@ -42,10 +51,13 @@ export function PlayerView({
   profileId,
   media,
   episode,
+  onAutoMarkedWatched,
 }: PlayerViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const webGpuCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const assCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const currentTimeRef = useRef(0);
+  const durationRef = useRef(0);
+  const onAutoMarkedWatchedRef = useRef(onAutoMarkedWatched);
+  onAutoMarkedWatchedRef.current = onAutoMarkedWatched;
 
   const [capResult, setCapResult] = useState<BrowserCapabilityResult | null>(
     null,
@@ -53,20 +65,15 @@ export function PlayerView({
   const [playback, setPlayback] = useState<ResolvePlaybackResponse | null>(null);
   const [selectedSubtitleId, setSelectedSubtitleId] = useState<string>("");
   const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
   const [showTrace, setShowTrace] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Watch Together bar state
-  const [room, setRoom] = useState<WatchTogetherRoom | null>(null);
-  const [joinRoomId, setJoinRoomId] = useState("");
-  const [roomStatus, setRoomStatus] = useState<string | null>(null);
-
   const canonicalMediaId = media.ref?.canonicalId ?? "";
   const canonicalEpisodeId = episode?.episodeRef?.canonicalEpisodeId;
+  const activeSessionId = playback?.primaryStream?.sessionId ?? "";
 
-  // Probe browser WebGPU / WebCodecs / <video> capabilities on mount
+  // Probe real HTML5 <video> capabilities on mount
   useEffect(() => {
     let cancelled = false;
     probeBrowserCapabilities().then((result) => {
@@ -79,12 +86,15 @@ export function PlayerView({
     };
   }, []);
 
-  // Resolve playback once capabilities and media ID are ready
+  // Resolve playback whenever capabilities, profile, media, or episode changes
   useEffect(() => {
     if (!capResult || !profileId || !canonicalMediaId) return;
     const controller = new AbortController();
     setLoading(true);
     setError(null);
+    currentTimeRef.current = 0;
+    durationRef.current = 0;
+    setCurrentTime(0);
 
     client.playback
       .resolvePlayback(
@@ -103,6 +113,8 @@ export function PlayerView({
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
+          setPlayback(null);
+          setSelectedSubtitleId("");
           setError(
             err instanceof Error
               ? err.message
@@ -119,29 +131,92 @@ export function PlayerView({
     return () => controller.abort();
   }, [client, capResult, profileId, canonicalMediaId, canonicalEpisodeId]);
 
+  // Release playback session on episode switch, media switch, or unmount
+  useEffect(() => {
+    if (!activeSessionId || !profileId) return;
+    return () => {
+      void client.playback
+        .stopPlaybackSession({
+          profileId,
+          playbackSessionId: activeSessionId,
+        })
+        .catch(() => {
+          // Best-effort cleanup on unmount or episode switch.
+        });
+    };
+  }, [client, profileId, activeSessionId]);
+
+  const selectedTrack = useMemo(
+    () =>
+      (playback?.subtitles ?? []).find(
+        (t) => t.trackId === selectedSubtitleId,
+      ),
+    [playback, selectedSubtitleId],
+  );
+
+  const { subtitleBlobUrl, displayedCue, subtitleError } = useSubtitleTrack(
+    client,
+    profileId,
+    selectedTrack,
+    videoRef,
+    currentTime,
+  );
+
+  const reportProgress = useCallback(
+    async (paused: boolean) => {
+      if (!activeSessionId || !canonicalMediaId || !profileId) return;
+      const el = videoRef.current;
+      const pos = el?.currentTime ?? currentTimeRef.current;
+      const dur =
+        el && Number.isFinite(el.duration) && el.duration > 0
+          ? el.duration
+          : durationRef.current;
+      try {
+        const res = await client.playback.reportPlaybackProgress({
+          profileId,
+          canonicalMediaId,
+          canonicalEpisodeId,
+          positionSeconds: pos,
+          durationSeconds: dur || 0,
+          paused,
+          playbackSessionId: activeSessionId,
+          idempotencyKey: makeIdempotencyKey("progress"),
+          recordedAt: new Date().toISOString(),
+        });
+        if (res.autoMarkedWatched) {
+          onAutoMarkedWatchedRef.current?.();
+        }
+      } catch {
+        // Non-fatal telemetry error; next heartbeat or lifecycle event will retry.
+      }
+    },
+    [
+      activeSessionId,
+      canonicalMediaId,
+      canonicalEpisodeId,
+      client,
+      profileId,
+    ],
+  );
+
+  // Periodic 10s progress heartbeat while playing
+  useEffect(() => {
+    if (!activeSessionId) return;
+    const timer = window.setInterval(() => {
+      const el = videoRef.current;
+      if (el && !el.paused && !el.ended) {
+        void reportProgress(false);
+      }
+    }, PROGRESS_HEARTBEAT_MS);
+    return () => window.clearInterval(timer);
+  }, [activeSessionId, reportProgress]);
+
   const activeSegment = useMemo(() => {
     const segments = playback?.segments ?? [];
     return segments.find(
       (seg) => currentTime >= seg.startSeconds && currentTime < seg.endSeconds,
     );
   }, [playback, currentTime]);
-
-  async function reportProgress(paused: boolean) {
-    if (!playback?.primaryStream?.sessionId || !canonicalMediaId) return;
-    try {
-      await client.playback.reportPlaybackProgress({
-        profileId,
-        canonicalMediaId,
-        canonicalEpisodeId,
-        positionSeconds: videoRef.current?.currentTime ?? currentTime,
-        durationSeconds: videoRef.current?.duration || duration || 0,
-        paused,
-        playbackSessionId: playback.primaryStream.sessionId,
-      });
-    } catch {
-      // Non-fatal telemetry error; next tick will retry.
-    }
-  }
 
   function handleSkipSegment(segment: MediaSegment) {
     if (videoRef.current) {
@@ -150,111 +225,25 @@ export function PlayerView({
     }
   }
 
-  async function handleCreateRoom() {
-    if (!canonicalMediaId) return;
-    setRoomStatus(null);
-    try {
-      const res = await client.watchTogether.createWatchTogetherRoom({
-        profileId,
-        canonicalMediaId,
-        canonicalEpisodeId,
-      });
-      if (res.room) {
-        setRoom(res.room);
-        setRoomStatus(`Hosting room ${res.room.roomId}`);
-      }
-    } catch (err) {
-      setRoomStatus(
-        err instanceof Error ? err.message : "Failed to create room.",
-      );
-    }
-  }
-
-  async function handleJoinRoom(e: React.FormEvent) {
-    e.preventDefault();
-    const id = joinRoomId.trim();
-    if (!id) return;
-    setRoomStatus(null);
-    try {
-      const res = await client.watchTogether.joinWatchTogetherRoom({
-        profileId,
-        roomId: id,
-      });
-      if (res.room) {
-        setRoom(res.room);
-        if (videoRef.current && typeof res.room.positionSeconds === "number") {
-          videoRef.current.currentTime = res.room.positionSeconds;
-        }
-        setRoomStatus(`Joined room ${res.room.roomId}`);
-      }
-    } catch (err) {
-      setRoomStatus(
-        err instanceof Error ? err.message : "Failed to join room.",
-      );
-    }
-  }
-
-  async function handleSyncRoom() {
-    if (!room) return;
-    setRoomStatus(null);
-    try {
-      const el = videoRef.current;
-      const res = await client.watchTogether.syncWatchTogetherState({
-        profileId,
-        roomId: room.roomId,
-        playing: el ? !el.paused : Boolean(room.playing),
-        positionSeconds: el?.currentTime ?? currentTime,
-        playbackRate: el?.playbackRate ?? 1.0,
-        expectedRevision: Number(room.revision ?? 0),
-      });
-      if (res.room) {
-        setRoom(res.room);
-        setRoomStatus(`Synced revision ${res.room.revision ?? 0}`);
-      }
-    } catch (err) {
-      setRoomStatus(
-        err instanceof Error ? err.message : "Watch Together sync conflict.",
-      );
-    }
-  }
-
-  async function handleLeaveRoom() {
-    if (!room) return;
-    try {
-      await client.watchTogether.leaveWatchTogetherRoom({
-        profileId,
-        roomId: room.roomId,
-      });
-      setRoom(null);
-      setRoomStatus("Left Watch Together room.");
-    } catch (err) {
-      setRoomStatus(
-        err instanceof Error ? err.message : "Failed to leave room.",
-      );
-    }
-  }
-
-  const rendererLabel =
-    capResult?.rendererMode === "webgpu"
-      ? "WebGPU + WebCodecs"
-      : "HTML5 <video> + JASSUB Canvas";
-
   return (
     <section className="panel player-panel" aria-label="Video player">
       <div className="section-heading">
         <div>
-          <h2>{primaryTitle(media)}</h2>
+          <h2>
+            {primaryTitle(media)}
+            {episode ? ` — ${formatEpisodeCode(episode)}` : ""}
+          </h2>
           <p className="muted">
-            Renderer: <strong>{rendererLabel}</strong>
-            {capResult?.diagnostics.fallbackReason
-              ? ` (${capResult.diagnostics.fallbackReason})`
-              : ""}
+            Renderer: <strong>HTML5 &lt;video&gt;</strong>
           </p>
         </div>
         <div className="button-row">
           {playback?.primaryStream?.deliveryMode && (
             <span className="pill pill-info">
-              {playback.primaryStream.deliveryMode.replace("DELIVERY_MODE_", "")}
+              {playback.primaryStream.deliveryMode.replace(
+                "DELIVERY_MODE_",
+                "",
+              )}
             </span>
           )}
           <button
@@ -267,38 +256,68 @@ export function PlayerView({
         </div>
       </div>
 
-      {loading && <div className="banner banner-info">Negotiating stream...</div>}
+      {loading && (
+        <div className="banner banner-info">Negotiating stream...</div>
+      )}
       {error && (
         <div className="banner banner-error" role="alert">
           {error}
         </div>
       )}
+      {subtitleError && (
+        <div className="banner banner-warn" role="status">
+          Subtitle warning: {subtitleError}
+        </div>
+      )}
 
       <div className="player-stage">
-        {capResult?.rendererMode === "webgpu" && (
-          <canvas
-            ref={webGpuCanvasRef}
-            className="webgpu-surface"
-            aria-label="WebGPU video canvas"
-          />
-        )}
         <video
           ref={videoRef}
-          className={`video-surface ${capResult?.rendererMode === "webgpu" ? "video-backing" : ""}`}
+          data-testid="player-video"
+          className="video-surface"
           src={playback?.primaryStream?.streamUrl}
+          crossOrigin="anonymous"
           controls
           playsInline
-          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-          onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+          onTimeUpdate={(e) => {
+            currentTimeRef.current = e.currentTarget.currentTime;
+            setCurrentTime(e.currentTarget.currentTime);
+          }}
+          onLoadedMetadata={(e) => {
+            durationRef.current = Number.isFinite(e.currentTarget.duration)
+              ? e.currentTarget.duration
+              : 0;
+          }}
+          onSeeked={(e) => {
+            currentTimeRef.current = e.currentTarget.currentTime;
+            setCurrentTime(e.currentTarget.currentTime);
+            void reportProgress(e.currentTarget.paused);
+          }}
           onPause={() => void reportProgress(true)}
           onEnded={() => void reportProgress(true)}
-        />
-        <canvas
-          ref={assCanvasRef}
-          className="ass-subtitle-overlay"
-          data-subtitle-track={selectedSubtitleId || "off"}
-          aria-hidden="true"
-        />
+        >
+          {subtitleBlobUrl && selectedTrack && (
+            <track
+              key={subtitleBlobUrl}
+              kind="subtitles"
+              default
+              src={subtitleBlobUrl}
+              label={selectedTrack.label || selectedTrack.language}
+              srcLang={selectedTrack.language || "en"}
+            />
+          )}
+        </video>
+
+        {displayedCue && (
+          <div
+            className="subtitle-cue-banner"
+            data-testid="active-subtitle-cue"
+            aria-live="polite"
+          >
+            {displayedCue}
+          </div>
+        )}
+
         {activeSegment && (
           <button
             type="button"
@@ -312,8 +331,9 @@ export function PlayerView({
 
       <div className="player-controls-row">
         <label className="field inline-field">
-          <span>ASS / Subtitle Track</span>
+          <span>Subtitle Track</span>
           <select
+            data-testid="subtitle-select"
             value={selectedSubtitleId}
             onChange={(e) => setSelectedSubtitleId(e.target.value)}
           >
@@ -347,120 +367,16 @@ export function PlayerView({
         )}
       </div>
 
-      {/* Watch Together room join/sync bar */}
-      <div className="wt-bar">
-        <div className="wt-heading">
-          <strong>Watch Together</strong>
-          {room && (
-            <span className="pill pill-info">
-              Room <code>{room.roomId}</code> · rev {room.revision ?? 0} ·{" "}
-              {(room.participantProfileIds ?? []).length} watching
-            </span>
-          )}
-        </div>
+      <WatchTogetherBar
+        client={client}
+        profileId={profileId}
+        canonicalMediaId={canonicalMediaId}
+        canonicalEpisodeId={canonicalEpisodeId}
+        videoRef={videoRef}
+        currentTime={currentTime}
+      />
 
-        {!room ? (
-          <div className="wt-actions">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={handleCreateRoom}
-            >
-              Create Room
-            </button>
-            <form className="wt-join-form" onSubmit={handleJoinRoom}>
-              <input
-                type="text"
-                value={joinRoomId}
-                onChange={(e) => setJoinRoomId(e.target.value)}
-                placeholder="Room UUID..."
-              />
-              <button type="submit" className="btn btn-ghost btn-sm">
-                Join
-              </button>
-            </form>
-          </div>
-        ) : (
-          <div className="wt-actions">
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={handleSyncRoom}
-            >
-              Sync Playback State
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={handleLeaveRoom}
-            >
-              Leave Room
-            </button>
-          </div>
-        )}
-        {roomStatus && <span className="muted">{roomStatus}</span>}
-      </div>
-
-      {showTrace && (
-        <div className="trace-drawer">
-          <h4>FallbackTrace</h4>
-          {!playback?.trace ? (
-            <p className="muted">No playback trace recorded yet.</p>
-          ) : (
-            <>
-              <div className="trace-summary">
-                <span>
-                  Trace ID: <code>{playback.trace.traceId}</code>
-                </span>
-                <span>
-                  Mode:{" "}
-                  <code>
-                    {playback.trace.selectedMode ?? "DELIVERY_MODE_UNSPECIFIED"}
-                  </code>
-                </span>
-                <span>
-                  Source:{" "}
-                  <code>{playback.trace.selectedSourcePluginId || "none"}</code>
-                </span>
-                {playback.trace.transformWorkerPluginId && (
-                  <span>
-                    Transform Worker:{" "}
-                    <code>{playback.trace.transformWorkerPluginId}</code>
-                  </span>
-                )}
-              </div>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Step</th>
-                    <th>Candidate</th>
-                    <th>Outcome</th>
-                    <th>Reason</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(playback.trace.decisions ?? []).map((decision, idx) => (
-                    <tr key={`${decision.step}-${decision.candidateId}-${idx}`}>
-                      <td>
-                        <code>{decision.step}</code>
-                      </td>
-                      <td>
-                        <code>{decision.candidateId}</code>
-                      </td>
-                      <td>
-                        <span className={`pill pill-${decision.outcome}`}>
-                          {decision.outcome}
-                        </span>
-                      </td>
-                      <td>{decision.reason}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </>
-          )}
-        </div>
-      )}
+      {showTrace && <FallbackTraceDrawer trace={playback?.trace} />}
     </section>
   );
 }

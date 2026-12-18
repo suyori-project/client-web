@@ -1,0 +1,244 @@
+// ProtoJSON contracts for LibraryService, MediaService, and ViewService (suyori.api.v1.*)
+
+import type {
+  AnimeFormat,
+  Artwork,
+  CanonicalRef,
+  ConflictPolicy,
+  EpisodeRef,
+  ExternalId,
+  LocalizedText,
+  MediaDomain,
+  PageRequest,
+  PageResponse,
+  ReleaseStatus,
+  WatchStatus,
+} from "./common.ts";
+
+// LibraryService
+export interface LibraryEntry {
+  profileId: string;
+  media?: CanonicalRef;
+  status?: WatchStatus;
+  progressCount?: number;
+  watchedEpisodeIds?: string[];
+  rewatchCount?: number;
+  scoreNormalized?: number;
+  startedAt?: string;
+  completedAt?: string;
+  updatedAt?: string;
+  notes?: string;
+  isPrivate?: boolean;
+  customLists?: string[];
+}
+
+export interface SyncConflict {
+  conflictId: string;
+  profileId: string;
+  media?: CanonicalRef;
+  pluginId: string;
+  fieldName: string;
+  localValue: string;
+  remoteValue: string;
+  detectedAt?: string;
+}
+
+export interface GetLibraryEntryRequest {
+  profileId: string;
+  canonicalMediaId: string;
+}
+
+export interface GetLibraryEntryResponse {
+  entry?: LibraryEntry;
+}
+
+export interface ListLibraryEntriesRequest {
+  profileId: string;
+  domain?: MediaDomain;
+  statuses?: WatchStatus[];
+  page?: PageRequest;
+}
+
+export interface ListLibraryEntriesResponse {
+  entries?: LibraryEntry[];
+  page?: PageResponse;
+}
+
+/**
+ * Proto3 JSON representation of UpdateLibraryEntryRequest.
+ * `updateMask` uses Proto3 JSON FieldMask encoding: comma-separated lowerCamelCase field paths
+ * (for example `"status,scoreNormalized,notes,progressCount"`).
+ */
+export interface UpdateLibraryEntryRequest {
+  profileId: string;
+  canonicalMediaId: string;
+  status?: WatchStatus;
+  scoreNormalized?: number;
+  rewatchCount?: number;
+  notes?: string;
+  isPrivate?: boolean;
+  customLists?: string[];
+  idempotencyKey: string;
+  updateMask?: string;
+  progressCount?: number;
+  startedAt?: string;
+  completedAt?: string;
+}
+
+export interface UpdateLibraryEntryResponse {
+  entry?: LibraryEntry;
+}
+
+export interface DeleteLibraryEntryRequest {
+  profileId: string;
+  canonicalMediaId: string;
+}
+
+export interface DeleteLibraryEntryResponse {
+  deleted?: boolean;
+}
+
+export interface MarkEpisodeWatchedRequest {
+  profileId: string;
+  canonicalMediaId: string;
+  canonicalEpisodeId: string;
+  watched: boolean;
+  positionSeconds?: number;
+  durationSeconds?: number;
+  idempotencyKey: string;
+  watchedAt?: string;
+}
+
+export interface MarkEpisodeWatchedResponse {
+  entry?: LibraryEntry;
+}
+
+export interface ListSyncConflictsRequest {
+  profileId: string;
+  page?: PageRequest;
+}
+
+export interface ListSyncConflictsResponse {
+  conflicts?: SyncConflict[];
+  page?: PageResponse;
+}
+
+export interface ResolveSyncConflictRequest {
+  conflictId: string;
+  resolution: ConflictPolicy;
+  profileId: string;
+}
+
+export interface ResolveSyncConflictResponse {
+  entry?: LibraryEntry;
+}
+
+export interface TriggerLibrarySyncRequest {
+  profileId: string;
+  pluginId?: string;
+  pullRemote: boolean;
+  pushLocal: boolean;
+}
+
+export interface TriggerLibrarySyncResponse {
+  importedEntries?: number;
+  updatedEntries?: number;
+  deletedEntries?: number;
+  pushedEntries?: number;
+  openConflicts?: number;
+  syncedAt?: string;
+}
+
+// MediaService
+export interface MediaMetadata {
+  domain?: MediaDomain;
+  externalIds?: ExternalId[];
+  animeFormat?: AnimeFormat;
+  releaseStatus?: ReleaseStatus;
+  titles?: LocalizedText[];
+  synopses?: LocalizedText[];
+  releaseYear?: number;
+  startedAt?: string;
+  endedAt?: string;
+  totalEpisodes?: number;
+  runtimeSeconds?: number;
+  genres?: string[];
+  tags?: string[];
+  studios?: string[];
+  communityScore?: number;
+  artwork?: Artwork[];
+  isAdult?: boolean;
+}
+
+export interface EpisodeMetadata {
+  episodeRef?: EpisodeRef;
+  titles?: LocalizedText[];
+  synopses?: LocalizedText[];
+  airedAt?: string;
+  runtimeSeconds?: number;
+  artwork?: Artwork[];
+}
+
+export interface CanonicalMedia {
+  ref?: CanonicalRef;
+  metadata?: MediaMetadata;
+  profileEntry?: LibraryEntry;
+}
+
+export interface GetMediaRequest {
+  profileId: string;
+  canonicalMediaId: string;
+}
+
+export interface GetMediaResponse {
+  media?: CanonicalMedia;
+  episodes?: EpisodeMetadata[];
+}
+
+export interface SearchMediaRequest {
+  profileId: string;
+  domain?: MediaDomain;
+  query: string;
+  page?: PageRequest;
+}
+
+export interface SearchMediaResponse {
+  items?: CanonicalMedia[];
+  page?: PageResponse;
+}
+
+// ViewService
+export interface RenderedShelf {
+  shelfId: string;
+  title: string;
+  placement: string;
+  degraded?: boolean;
+  degradationReason?: string;
+  items?: CanonicalMedia[];
+  page?: PageResponse;
+}
+
+export interface GetLayoutRequest {
+  profileId: string;
+  placement: string;
+  itemsPerShelf?: number;
+}
+
+export interface GetLayoutResponse {
+  shelves?: RenderedShelf[];
+  profileCustomizationAllowed?: boolean;
+}
+
+export interface EvaluateSmartViewRequest {
+  profileId: string;
+  viewId: string;
+  page?: PageRequest;
+}
+
+export interface EvaluateSmartViewResponse {
+  viewId: string;
+  title: string;
+  degraded?: boolean;
+  items?: CanonicalMedia[];
+  page?: PageResponse;
+}

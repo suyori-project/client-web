@@ -1,39 +1,21 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { probeBrowserCapabilities } from "../player/capabilities.ts";
 
 describe("probeBrowserCapabilities", () => {
-  it("selects WebGPU renderer when adapter, device, externalTexture, and WebCodecs succeed", async () => {
-    const destroy = vi.fn();
-    const popErrorScope = vi.fn().mockResolvedValue(null);
-    const pushErrorScope = vi.fn();
-    const importExternalTexture = vi.fn().mockReturnValue({ label: "ext" });
-
+  it("reports honest html5 renderer mode, real codecs/containers, supportsCustomHeaders=false, and maxBitDepth=8", async () => {
     const result = await probeBrowserCapabilities({
-      gpu: {
-        requestAdapter: async () => ({
-          requestDevice: async () => ({
-            importExternalTexture,
-            pushErrorScope,
-            popErrorScope,
-            destroy,
-          }),
-        }),
-      },
-      videoDecoder: {
-        isConfigSupported: async ({ codec }) => ({
-          supported: codec.startsWith("avc1") || codec.startsWith("av01"),
-        }),
-      },
-      audioDecoder: {
-        isConfigSupported: async ({ codec }) => ({
-          supported: codec === "mp4a.40.2" || codec === "opus",
-        }),
-      },
-      videoFrameAvailable: true,
-      createExternalTextureSource: () => ({ width: 2, height: 2 }),
       createVideoElement: () => ({
-        canPlayType: (mime) =>
-          mime.includes("mp4") || mime.includes("webm") ? "probably" : "",
+        canPlayType: (mime) => {
+          if (
+            mime.includes("video/mp4") ||
+            mime.includes("video/webm") ||
+            mime.includes("audio/mp4; codecs=\"mp4a.40.2\"") ||
+            mime.includes("audio/webm; codecs=\"opus\"")
+          ) {
+            return "probably";
+          }
+          return "";
+        },
       }),
       matchMedia: (query) => ({
         matches:
@@ -44,29 +26,32 @@ describe("probeBrowserCapabilities", () => {
       maxAudioChannels: 6,
     });
 
-    expect(result.rendererMode).toBe("webgpu");
-    expect(result.diagnostics.webGpuAvailable).toBe(true);
-    expect(result.diagnostics.webGpuExternalTextureSupported).toBe(true);
-    expect(result.diagnostics.fallbackReason).toBeUndefined();
-    expect(pushErrorScope).toHaveBeenCalledWith("validation");
-    expect(popErrorScope).toHaveBeenCalledOnce();
-    expect(destroy).toHaveBeenCalledOnce();
+    expect(result.rendererMode).toBe("html5");
+    expect(result.diagnostics.html5VideoAvailable).toBe(true);
+    expect(result.diagnostics.hdrDisplaySupported).toBe(true);
 
     expect(result.capabilities).toMatchObject({
       clientId: "suyori-client-web",
       platform: "web",
-      playerEngine: "webgpu-webcodecs",
+      playerEngine: "html5-video",
       maxHeight: 2160,
       maxAudioChannels: 6,
-      supportsEmbeddedFonts: true,
+      supportsEmbeddedFonts: false,
       supportsChapters: true,
       supportsDirectRedirect: true,
+      supportsCustomHeaders: false,
+      maxBitDepth: 8,
     });
-    expect(result.capabilities.videoCodecs).toContain("h264");
-    expect(result.capabilities.videoCodecs).toContain("av1");
-    expect(result.capabilities.audioCodecs).toContain("aac");
-    expect(result.capabilities.audioCodecs).toContain("opus");
-    expect(result.capabilities.subtitleFormats).toContain("ass");
+    expect(result.capabilities.directContainers).toEqual(
+      expect.arrayContaining(["mp4", "webm"]),
+    );
+    expect(result.capabilities.videoCodecs).toEqual(
+      expect.arrayContaining(["h264", "vp9", "av1"]),
+    );
+    expect(result.capabilities.audioCodecs).toEqual(
+      expect.arrayContaining(["aac", "opus"]),
+    );
+    expect(result.capabilities.subtitleFormats).toContain("vtt");
     expect(result.capabilities.hdrProfiles).toEqual([
       "HDR_PROFILE_SDR",
       "HDR_PROFILE_HDR10",
@@ -74,102 +59,28 @@ describe("probeBrowserCapabilities", () => {
     ]);
   });
 
-  it("falls back cleanly to HTML5 <video> + JASSUB when WebGPU externalTexture triggers a validation error", async () => {
-    const destroy = vi.fn();
-
+  it("produces safe SDR baseline capabilities when document/video element is unavailable", async () => {
     const result = await probeBrowserCapabilities({
-      gpu: {
-        requestAdapter: async () => ({
-          requestDevice: async () => ({
-            importExternalTexture: () => ({}),
-            pushErrorScope: () => {},
-            popErrorScope: async () => ({
-              message: "GPUValidationError: external texture unsupported on driver",
-            }),
-            destroy,
-          }),
-        }),
-      },
-      videoDecoder: {
-        isConfigSupported: async ({ codec }) => ({
-          supported: codec.startsWith("avc1"),
-        }),
-      },
-      audioDecoder: {
-        isConfigSupported: async ({ codec }) => ({
-          supported: codec === "mp4a.40.2",
-        }),
-      },
-      videoFrameAvailable: true,
-      createExternalTextureSource: () => ({}),
-      createVideoElement: () => ({
-        canPlayType: (mime) => (mime.includes("mp4") ? "probably" : ""),
-      }),
-      screenHeight: 1080,
+      createVideoElement: () => null,
+      matchMedia: () => ({ matches: false }),
+      screenHeight: 1440,
     });
 
-    expect(result.rendererMode).toBe("html5_video_jassub");
-    expect(result.capabilities.playerEngine).toBe("html5-video-jassub");
-    expect(result.diagnostics.webGpuAvailable).toBe(true);
-    expect(result.diagnostics.webGpuExternalTextureSupported).toBe(false);
-    expect(result.diagnostics.fallbackReason).toContain("GPUValidationError");
-    expect(destroy).toHaveBeenCalledOnce();
+    expect(result.rendererMode).toBe("html5");
+    expect(result.diagnostics.html5VideoAvailable).toBe(false);
+    expect(result.diagnostics.hdrDisplaySupported).toBe(false);
+    expect(result.capabilities.directContainers).toEqual(["mp4"]);
+    expect(result.capabilities.videoCodecs).toEqual(["h264"]);
+    expect(result.capabilities.audioCodecs).toEqual(["aac"]);
+    expect(result.capabilities.subtitleFormats).toEqual(["vtt", "srt", "ass"]);
+    expect(result.capabilities.hdrProfiles).toEqual(["HDR_PROFILE_SDR"]);
+    expect(result.capabilities.supportsCustomHeaders).toBe(false);
+    expect(result.capabilities.maxBitDepth).toBe(8);
+    expect(result.capabilities.maxHeight).toBe(1440);
   });
 
-  it("falls back cleanly when WebGPU device lacks importExternalTexture or throws", async () => {
-    const missingMethodResult = await probeBrowserCapabilities({
-      gpu: {
-        requestAdapter: async () => ({
-          requestDevice: async () => ({}),
-        }),
-      },
-      videoDecoder: null,
-      audioDecoder: null,
-      createVideoElement: () => ({
-        canPlayType: (mime) =>
-          mime.includes("video/mp4") || mime.includes("audio/mp4")
-            ? "maybe"
-            : "",
-      }),
-    });
-
-    expect(missingMethodResult.rendererMode).toBe("html5_video_jassub");
-    expect(missingMethodResult.diagnostics.webGpuExternalTextureSupported).toBe(
-      false,
-    );
-    expect(missingMethodResult.capabilities.directContainers).toContain("mp4");
-    expect(missingMethodResult.capabilities.hdrProfiles).toEqual([
-      "HDR_PROFILE_SDR",
-    ]);
-
-    const throwingResult = await probeBrowserCapabilities({
-      gpu: {
-        requestAdapter: async () => ({
-          requestDevice: async () => ({
-            importExternalTexture: () => {
-              throw new Error("OperationError: externalTexture disabled");
-            },
-            pushErrorScope: () => {},
-            popErrorScope: async () => null,
-          }),
-        }),
-      },
-      videoFrameAvailable: true,
-      createExternalTextureSource: () => ({}),
-      videoDecoder: {
-        isConfigSupported: async () => ({ supported: true }),
-      },
-    });
-
-    expect(throwingResult.rendererMode).toBe("html5_video_jassub");
-    expect(throwingResult.diagnostics.fallbackReason).toContain("OperationError");
-  });
-
-  it("produces valid baseline ClientCapabilities when navigator.gpu and WebCodecs are absent", async () => {
+  it("reports only codecs the video element actually claims to support", async () => {
     const result = await probeBrowserCapabilities({
-      gpu: null,
-      videoDecoder: null,
-      audioDecoder: null,
       createVideoElement: () => ({
         canPlayType: (mime) => {
           if (
@@ -184,19 +95,14 @@ describe("probeBrowserCapabilities", () => {
           return "";
         },
       }),
-      matchMedia: () => ({ matches: false }),
-      screenHeight: 1440,
+      matchMedia: undefined,
+      screenHeight: 1080,
     });
 
-    expect(result.rendererMode).toBe("html5_video_jassub");
+    expect(result.rendererMode).toBe("html5");
     expect(result.capabilities.directContainers).toEqual(["mp4"]);
     expect(result.capabilities.videoCodecs).toEqual(["h264"]);
     expect(result.capabilities.audioCodecs).toEqual(["aac"]);
-    expect(result.capabilities.subtitleFormats).toEqual([
-      "ass",
-      "webvtt",
-      "srt",
-    ]);
-    expect(result.capabilities.maxHeight).toBe(1440);
+    expect(result.capabilities.supportsCustomHeaders).toBe(false);
   });
 });
