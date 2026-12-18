@@ -14,6 +14,7 @@ import {
   type BrowserCapabilityResult,
 } from "../player/capabilities.ts";
 import { useSubtitleTrack } from "../player/useSubtitleTrack.ts";
+import { formatVideoPlaybackError } from "../player/videoError.ts";
 import { formatEpisodeCode } from "./EpisodeList.tsx";
 import { FallbackTraceDrawer } from "./FallbackTraceDrawer.tsx";
 import { primaryTitle } from "./HomeView.tsx";
@@ -26,6 +27,7 @@ export interface PlayerViewProps {
   profileId: string;
   media: CanonicalMedia;
   episode?: EpisodeMetadata;
+  mediaReady?: boolean;
   onAutoMarkedWatched?: () => void;
 }
 
@@ -51,6 +53,7 @@ export function PlayerView({
   profileId,
   media,
   episode,
+  mediaReady = true,
   onAutoMarkedWatched,
 }: PlayerViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -68,10 +71,16 @@ export function PlayerView({
   const [showTrace, setShowTrace] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [videoError, setVideoError] = useState<string | null>(null);
 
   const canonicalMediaId = media.ref?.canonicalId ?? "";
   const canonicalEpisodeId = episode?.episodeRef?.canonicalEpisodeId;
   const activeSessionId = playback?.primaryStream?.sessionId ?? "";
+  const streamUrl = playback?.primaryStream?.streamUrl;
+
+  useEffect(() => {
+    setVideoError(null);
+  }, [streamUrl]);
 
   // Probe real HTML5 <video> capabilities on mount
   useEffect(() => {
@@ -86,12 +95,25 @@ export function PlayerView({
     };
   }, []);
 
-  // Resolve playback whenever capabilities, profile, media, or episode changes
+  // Resolve playback whenever media detail is ready and capabilities, profile,
+  // media, or episode changes
   useEffect(() => {
+    if (!mediaReady) {
+      setPlayback(null);
+      setSelectedSubtitleId("");
+      setLoading(false);
+      setError(null);
+      setVideoError(null);
+      currentTimeRef.current = 0;
+      durationRef.current = 0;
+      setCurrentTime(0);
+      return;
+    }
     if (!capResult || !profileId || !canonicalMediaId) return;
     const controller = new AbortController();
     setLoading(true);
     setError(null);
+    setVideoError(null);
     currentTimeRef.current = 0;
     durationRef.current = 0;
     setCurrentTime(0);
@@ -129,7 +151,14 @@ export function PlayerView({
       });
 
     return () => controller.abort();
-  }, [client, capResult, profileId, canonicalMediaId, canonicalEpisodeId]);
+  }, [
+    client,
+    capResult,
+    profileId,
+    canonicalMediaId,
+    canonicalEpisodeId,
+    mediaReady,
+  ]);
 
   // Release playback session on episode switch, media switch, or unmount
   useEffect(() => {
@@ -256,12 +285,35 @@ export function PlayerView({
         </div>
       </div>
 
-      {loading && (
-        <div className="banner banner-info">Negotiating stream...</div>
-      )}
+      {!mediaReady ? (
+        <div
+          className="banner banner-info"
+          role="status"
+          data-testid="player-loading"
+        >
+          Loading episodes...
+        </div>
+      ) : loading ? (
+        <div
+          className="banner banner-info"
+          role="status"
+          data-testid="player-loading"
+        >
+          Negotiating stream...
+        </div>
+      ) : null}
       {error && (
         <div className="banner banner-error" role="alert">
           {error}
+        </div>
+      )}
+      {videoError && (
+        <div
+          className="banner banner-error"
+          role="alert"
+          data-testid="video-playback-error"
+        >
+          {videoError}
         </div>
       )}
       {subtitleError && (
@@ -275,7 +327,7 @@ export function PlayerView({
           ref={videoRef}
           data-testid="player-video"
           className="video-surface"
-          src={playback?.primaryStream?.streamUrl}
+          src={streamUrl}
           crossOrigin="anonymous"
           controls
           playsInline
@@ -284,9 +336,14 @@ export function PlayerView({
             setCurrentTime(e.currentTarget.currentTime);
           }}
           onLoadedMetadata={(e) => {
+            setVideoError(null);
             durationRef.current = Number.isFinite(e.currentTarget.duration)
               ? e.currentTarget.duration
               : 0;
+          }}
+          onError={(e) => {
+            if (!streamUrl) return;
+            setVideoError(formatVideoPlaybackError(e.currentTarget.error));
           }}
           onSeeked={(e) => {
             currentTimeRef.current = e.currentTarget.currentTime;

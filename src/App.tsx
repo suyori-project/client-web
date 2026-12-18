@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type {
   CanonicalMedia,
   EpisodeMetadata,
@@ -44,17 +44,21 @@ export function App() {
   const [selectedEpisode, setSelectedEpisode] = useState<
     EpisodeMetadata | undefined
   >(undefined);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const detailRequestIdRef = useRef(0);
 
   const openSettings = useCallback(() => setTab("settings"), []);
   const session = useSession(openSettings);
 
   async function refreshSelectedMedia(mediaId: string) {
     if (!session.activeProfile || !mediaId) return;
+    const requestId = detailRequestIdRef.current;
     try {
       const detail = await session.client.media.getMedia({
         profileId: session.activeProfile.profileId,
         canonicalMediaId: mediaId,
       });
+      if (requestId !== detailRequestIdRef.current) return;
       if (detail.media) {
         setSelectedMedia(detail.media);
       }
@@ -67,18 +71,25 @@ export function App() {
   }
 
   async function handleSelectMedia(media: CanonicalMedia) {
+    const requestId = ++detailRequestIdRef.current;
     setSelectedMedia(media);
     setSelectedEpisode(undefined);
     setEpisodes([]);
     setTab("detail");
 
     const mediaId = media.ref?.canonicalId;
-    if (!session.activeProfile || !mediaId) return;
+    if (!session.activeProfile || !mediaId) {
+      setDetailLoading(false);
+      return;
+    }
+
+    setDetailLoading(true);
     try {
       const detail = await session.client.media.getMedia({
         profileId: session.activeProfile.profileId,
         canonicalMediaId: mediaId,
       });
+      if (requestId !== detailRequestIdRef.current) return;
       const resolvedMedia = detail.media ?? media;
       if (detail.media) {
         setSelectedMedia(detail.media);
@@ -88,6 +99,10 @@ export function App() {
       setSelectedEpisode(pickInitialEpisode(eps, resolvedMedia.profileEntry));
     } catch {
       // Fall back to summary data already on selectedMedia.
+    } finally {
+      if (requestId === detailRequestIdRef.current) {
+        setDetailLoading(false);
+      }
     }
   }
 
@@ -104,6 +119,8 @@ export function App() {
   }
 
   async function handleSignOut() {
+    detailRequestIdRef.current += 1;
+    setDetailLoading(false);
     await session.signOut();
     setSelectedMedia(null);
     setEpisodes([]);
@@ -234,6 +251,7 @@ export function App() {
               profileId={activeProfile.profileId}
               media={selectedMedia}
               episode={selectedEpisode}
+              mediaReady={!detailLoading}
               onAutoMarkedWatched={() => {
                 if (selectedMedia.ref?.canonicalId) {
                   void refreshSelectedMedia(selectedMedia.ref.canonicalId);
