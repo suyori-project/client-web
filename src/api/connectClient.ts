@@ -1,53 +1,6 @@
-import type {
-  BeginDeviceLoginRequest,
-  BeginDeviceLoginResponse,
-  BeginLoginRequest,
-  BeginLoginResponse,
-  CompleteProfileTrackerOAuthRequest,
-  CompleteProfileTrackerOAuthResponse,
-  CreateProfileRequest,
-  CreateProfileResponse,
-  CreateWatchTogetherRoomRequest,
-  CreateWatchTogetherRoomResponse,
-  EvaluateSmartViewRequest,
-  EvaluateSmartViewResponse,
-  FinishLoginRequest,
-  FinishLoginResponse,
-  GetLayoutRequest,
-  GetLayoutResponse,
-  GetLibraryEntryRequest,
-  GetLibraryEntryResponse,
-  GetMediaRequest,
-  GetMediaResponse,
-  JoinWatchTogetherRoomRequest,
-  JoinWatchTogetherRoomResponse,
-  LeaveWatchTogetherRoomRequest,
-  ListAuthProvidersResponse,
-  ListLibraryEntriesRequest,
-  ListLibraryEntriesResponse,
-  ListProfilesResponse,
-  MarkEpisodeWatchedRequest,
-  MarkEpisodeWatchedResponse,
-  PollDeviceLoginRequest,
-  PollDeviceLoginResponse,
-  ReportPlaybackProgressRequest,
-  ReportPlaybackProgressResponse,
-  ResolvePlaybackRequest,
-  ResolvePlaybackResponse,
-  ResolveSyncConflictRequest,
-  ResolveSyncConflictResponse,
-  SearchMediaRequest,
-  SearchMediaResponse,
-  StartProfileTrackerOAuthRequest,
-  StartProfileTrackerOAuthResponse,
-  SyncWatchTogetherStateRequest,
-  SyncWatchTogetherStateResponse,
-  UnlinkProfileTrackerRequest,
-  UpdateLibraryEntryRequest,
-  UpdateLibraryEntryResponse,
-  UpdatePlaybackPreferencesRequest,
-  UpdatePlaybackPreferencesResponse,
-} from "./types.ts";
+import type * as T from "./types.ts";
+
+export { generatePkcePair, makeIdempotencyKey, type PkcePair } from "./pkce.ts";
 
 export const PUBLIC_API_SERVICES = [
   "AuthService",
@@ -84,40 +37,16 @@ interface ConnectErrorBody {
   message?: string;
 }
 
+type Empty = Record<string, never>;
+
 function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
 }
 
-function toBase64Url(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
-export interface PkcePair {
-  codeVerifier: string;
-  codeChallenge: string;
-  method: "S256";
-}
-
-/** Generate RFC 7636 PKCE verifier and S256 challenge using Web Crypto. */
-export async function generatePkcePair(): Promise<PkcePair> {
-  const randomBytes = new Uint8Array(32);
-  globalThis.crypto.getRandomValues(randomBytes);
-  const codeVerifier = toBase64Url(randomBytes);
-  const digest = await globalThis.crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(codeVerifier),
-  );
-  const codeChallenge = toBase64Url(new Uint8Array(digest));
-  return { codeVerifier, codeChallenge, method: "S256" };
-}
-
 /**
  * Typed ConnectRPC JSON client strictly scoped to the 7 Suyori Public API services
- * (`suyori.api.v1.*`). Contains zero `OpsService` or operational configuration calls.
+ * (`suyori.api.v1.*`). Sends `credentials: "include"` on every call for cookie-backed
+ * OIDC sessions and contains zero `OpsService` or operational configuration calls.
  */
 export class SuyoriConnectClient {
   private readonly baseUrl: string;
@@ -159,6 +88,7 @@ export class SuyoriConnectClient {
 
     const response = await this.fetchImpl(url, {
       method: "POST",
+      credentials: "include",
       headers,
       body: JSON.stringify(payload),
       signal,
@@ -197,245 +127,184 @@ export class SuyoriConnectClient {
     return parsed as TRes;
   }
 
+  private rpc<TReq extends object, TRes>(
+    service: PublicApiServiceName,
+    method: string,
+  ): (req: TReq, signal?: AbortSignal) => Promise<TRes> {
+    return (req, signal) => this.call<TReq, TRes>(service, method, req, signal);
+  }
+
+  private emptyRpc<TRes>(
+    service: PublicApiServiceName,
+    method: string,
+  ): (signal?: AbortSignal) => Promise<TRes> {
+    return (signal) => this.call<Empty, TRes>(service, method, {}, signal);
+  }
+
   // 1. AuthService
   readonly auth = {
-    listAuthProviders: (signal?: AbortSignal) =>
-      this.call<Record<string, never>, ListAuthProvidersResponse>(
-        "AuthService",
-        "ListAuthProviders",
-        {},
-        signal,
-      ),
-    beginLogin: (req: BeginLoginRequest, signal?: AbortSignal) =>
-      this.call<BeginLoginRequest, BeginLoginResponse>(
+    listAuthProviders: this.emptyRpc<T.ListAuthProvidersResponse>(
+      "AuthService",
+      "ListAuthProviders",
+    ),
+    beginLogin: (req: T.BeginLoginRequest, signal?: AbortSignal) =>
+      this.call<T.BeginLoginRequest, T.BeginLoginResponse>(
         "AuthService",
         "BeginLogin",
-        req,
+        { ...req, codeChallengeMethod: req.codeChallengeMethod || "S256" },
         signal,
       ),
-    finishLogin: (req: FinishLoginRequest, signal?: AbortSignal) =>
-      this.call<FinishLoginRequest, FinishLoginResponse>(
+    finishLogin: this.rpc<T.FinishLoginRequest, T.FinishLoginResponse>(
+      "AuthService",
+      "FinishLogin",
+    ),
+    beginDeviceLogin: this.rpc<
+      T.BeginDeviceLoginRequest,
+      T.BeginDeviceLoginResponse
+    >("AuthService", "BeginDeviceLogin"),
+    pollDeviceLogin: this.rpc<
+      T.PollDeviceLoginRequest,
+      T.PollDeviceLoginResponse
+    >("AuthService", "PollDeviceLogin"),
+    getCurrentUser: this.emptyRpc<T.GetCurrentUserResponse>(
+      "AuthService",
+      "GetCurrentUser",
+    ),
+    refreshSession: (req: T.RefreshSessionRequest = {}, signal?: AbortSignal) =>
+      this.call<T.RefreshSessionRequest, T.RefreshSessionResponse>(
         "AuthService",
-        "FinishLogin",
+        "RefreshSession",
         req,
         signal,
       ),
-    beginDeviceLogin: (req: BeginDeviceLoginRequest, signal?: AbortSignal) =>
-      this.call<BeginDeviceLoginRequest, BeginDeviceLoginResponse>(
-        "AuthService",
-        "BeginDeviceLogin",
-        req,
-        signal,
-      ),
-    pollDeviceLogin: (req: PollDeviceLoginRequest, signal?: AbortSignal) =>
-      this.call<PollDeviceLoginRequest, PollDeviceLoginResponse>(
-        "AuthService",
-        "PollDeviceLogin",
-        req,
-        signal,
-      ),
+    logout: this.emptyRpc<T.LogoutResponse>("AuthService", "Logout"),
   };
 
   // 2. ProfileService
   readonly profile = {
-    listProfiles: (signal?: AbortSignal) =>
-      this.call<Record<string, never>, ListProfilesResponse>(
-        "ProfileService",
-        "ListProfiles",
-        {},
-        signal,
-      ),
-    createProfile: (req: CreateProfileRequest, signal?: AbortSignal) =>
-      this.call<CreateProfileRequest, CreateProfileResponse>(
-        "ProfileService",
-        "CreateProfile",
-        req,
-        signal,
-      ),
-    updatePlaybackPreferences: (
-      req: UpdatePlaybackPreferencesRequest,
-      signal?: AbortSignal,
-    ) =>
-      this.call<
-        UpdatePlaybackPreferencesRequest,
-        UpdatePlaybackPreferencesResponse
-      >("ProfileService", "UpdatePlaybackPreferences", req, signal),
-    startProfileTrackerOAuth: (
-      req: StartProfileTrackerOAuthRequest,
-      signal?: AbortSignal,
-    ) =>
-      this.call<
-        StartProfileTrackerOAuthRequest,
-        StartProfileTrackerOAuthResponse
-      >("ProfileService", "StartProfileTrackerOAuth", req, signal),
-    completeProfileTrackerOAuth: (
-      req: CompleteProfileTrackerOAuthRequest,
-      signal?: AbortSignal,
-    ) =>
-      this.call<
-        CompleteProfileTrackerOAuthRequest,
-        CompleteProfileTrackerOAuthResponse
-      >("ProfileService", "CompleteProfileTrackerOAuth", req, signal),
-    unlinkProfileTracker: (
-      req: UnlinkProfileTrackerRequest,
-      signal?: AbortSignal,
-    ) =>
-      this.call<UnlinkProfileTrackerRequest, Record<string, never>>(
-        "ProfileService",
-        "UnlinkProfileTracker",
-        req,
-        signal,
-      ),
+    listProfiles: this.emptyRpc<T.ListProfilesResponse>(
+      "ProfileService",
+      "ListProfiles",
+    ),
+    createProfile: this.rpc<T.CreateProfileRequest, T.CreateProfileResponse>(
+      "ProfileService",
+      "CreateProfile",
+    ),
+    updatePlaybackPreferences: this.rpc<
+      T.UpdatePlaybackPreferencesRequest,
+      T.UpdatePlaybackPreferencesResponse
+    >("ProfileService", "UpdatePlaybackPreferences"),
+    startProfileTrackerOAuth: this.rpc<
+      T.StartProfileTrackerOAuthRequest,
+      T.StartProfileTrackerOAuthResponse
+    >("ProfileService", "StartProfileTrackerOAuth"),
+    completeProfileTrackerOAuth: this.rpc<
+      T.CompleteProfileTrackerOAuthRequest,
+      T.CompleteProfileTrackerOAuthResponse
+    >("ProfileService", "CompleteProfileTrackerOAuth"),
+    unlinkProfileTracker: this.rpc<T.UnlinkProfileTrackerRequest, Empty>(
+      "ProfileService",
+      "UnlinkProfileTracker",
+    ),
   };
 
   // 3. LibraryService
   readonly library = {
-    getLibraryEntry: (req: GetLibraryEntryRequest, signal?: AbortSignal) =>
-      this.call<GetLibraryEntryRequest, GetLibraryEntryResponse>(
-        "LibraryService",
-        "GetLibraryEntry",
-        req,
-        signal,
-      ),
-    listLibraryEntries: (
-      req: ListLibraryEntriesRequest,
-      signal?: AbortSignal,
-    ) =>
-      this.call<ListLibraryEntriesRequest, ListLibraryEntriesResponse>(
-        "LibraryService",
-        "ListLibraryEntries",
-        req,
-        signal,
-      ),
-    updateLibraryEntry: (
-      req: UpdateLibraryEntryRequest,
-      signal?: AbortSignal,
-    ) =>
-      this.call<UpdateLibraryEntryRequest, UpdateLibraryEntryResponse>(
-        "LibraryService",
-        "UpdateLibraryEntry",
-        req,
-        signal,
-      ),
-    markEpisodeWatched: (
-      req: MarkEpisodeWatchedRequest,
-      signal?: AbortSignal,
-    ) =>
-      this.call<MarkEpisodeWatchedRequest, MarkEpisodeWatchedResponse>(
-        "LibraryService",
-        "MarkEpisodeWatched",
-        req,
-        signal,
-      ),
-    resolveSyncConflict: (
-      req: ResolveSyncConflictRequest,
-      signal?: AbortSignal,
-    ) =>
-      this.call<ResolveSyncConflictRequest, ResolveSyncConflictResponse>(
-        "LibraryService",
-        "ResolveSyncConflict",
-        req,
-        signal,
-      ),
+    getLibraryEntry: this.rpc<
+      T.GetLibraryEntryRequest,
+      T.GetLibraryEntryResponse
+    >("LibraryService", "GetLibraryEntry"),
+    listLibraryEntries: this.rpc<
+      T.ListLibraryEntriesRequest,
+      T.ListLibraryEntriesResponse
+    >("LibraryService", "ListLibraryEntries"),
+    updateLibraryEntry: this.rpc<
+      T.UpdateLibraryEntryRequest,
+      T.UpdateLibraryEntryResponse
+    >("LibraryService", "UpdateLibraryEntry"),
+    deleteLibraryEntry: this.rpc<
+      T.DeleteLibraryEntryRequest,
+      T.DeleteLibraryEntryResponse
+    >("LibraryService", "DeleteLibraryEntry"),
+    markEpisodeWatched: this.rpc<
+      T.MarkEpisodeWatchedRequest,
+      T.MarkEpisodeWatchedResponse
+    >("LibraryService", "MarkEpisodeWatched"),
+    listSyncConflicts: this.rpc<
+      T.ListSyncConflictsRequest,
+      T.ListSyncConflictsResponse
+    >("LibraryService", "ListSyncConflicts"),
+    resolveSyncConflict: this.rpc<
+      T.ResolveSyncConflictRequest,
+      T.ResolveSyncConflictResponse
+    >("LibraryService", "ResolveSyncConflict"),
+    triggerLibrarySync: this.rpc<
+      T.TriggerLibrarySyncRequest,
+      T.TriggerLibrarySyncResponse
+    >("LibraryService", "TriggerLibrarySync"),
   };
 
   // 4. MediaService
   readonly media = {
-    getMedia: (req: GetMediaRequest, signal?: AbortSignal) =>
-      this.call<GetMediaRequest, GetMediaResponse>(
-        "MediaService",
-        "GetMedia",
-        req,
-        signal,
-      ),
-    searchMedia: (req: SearchMediaRequest, signal?: AbortSignal) =>
-      this.call<SearchMediaRequest, SearchMediaResponse>(
-        "MediaService",
-        "SearchMedia",
-        req,
-        signal,
-      ),
+    getMedia: this.rpc<T.GetMediaRequest, T.GetMediaResponse>(
+      "MediaService",
+      "GetMedia",
+    ),
+    searchMedia: this.rpc<T.SearchMediaRequest, T.SearchMediaResponse>(
+      "MediaService",
+      "SearchMedia",
+    ),
   };
 
   // 5. ViewService
   readonly view = {
-    getLayout: (req: GetLayoutRequest, signal?: AbortSignal) =>
-      this.call<GetLayoutRequest, GetLayoutResponse>(
-        "ViewService",
-        "GetLayout",
-        req,
-        signal,
-      ),
-    evaluateSmartView: (
-      req: EvaluateSmartViewRequest,
-      signal?: AbortSignal,
-    ) =>
-      this.call<EvaluateSmartViewRequest, EvaluateSmartViewResponse>(
-        "ViewService",
-        "EvaluateSmartView",
-        req,
-        signal,
-      ),
+    getLayout: this.rpc<T.GetLayoutRequest, T.GetLayoutResponse>(
+      "ViewService",
+      "GetLayout",
+    ),
+    evaluateSmartView: this.rpc<
+      T.EvaluateSmartViewRequest,
+      T.EvaluateSmartViewResponse
+    >("ViewService", "EvaluateSmartView"),
   };
 
   // 6. PlaybackService
   readonly playback = {
-    resolvePlayback: (req: ResolvePlaybackRequest, signal?: AbortSignal) =>
-      this.call<ResolvePlaybackRequest, ResolvePlaybackResponse>(
-        "PlaybackService",
-        "ResolvePlayback",
-        req,
-        signal,
-      ),
-    reportPlaybackProgress: (
-      req: ReportPlaybackProgressRequest,
-      signal?: AbortSignal,
-    ) =>
-      this.call<ReportPlaybackProgressRequest, ReportPlaybackProgressResponse>(
-        "PlaybackService",
-        "ReportPlaybackProgress",
-        req,
-        signal,
-      ),
+    resolvePlayback: this.rpc<
+      T.ResolvePlaybackRequest,
+      T.ResolvePlaybackResponse
+    >("PlaybackService", "ResolvePlayback"),
+    reportPlaybackProgress: this.rpc<
+      T.ReportPlaybackProgressRequest,
+      T.ReportPlaybackProgressResponse
+    >("PlaybackService", "ReportPlaybackProgress"),
+    fetchSubtitle: this.rpc<T.FetchSubtitleRequest, T.FetchSubtitleResponse>(
+      "PlaybackService",
+      "FetchSubtitle",
+    ),
+    stopPlaybackSession: this.rpc<
+      T.StopPlaybackSessionRequest,
+      T.StopPlaybackSessionResponse
+    >("PlaybackService", "StopPlaybackSession"),
   };
 
   // 7. WatchTogetherService
   readonly watchTogether = {
-    createWatchTogetherRoom: (
-      req: CreateWatchTogetherRoomRequest,
-      signal?: AbortSignal,
-    ) =>
-      this.call<
-        CreateWatchTogetherRoomRequest,
-        CreateWatchTogetherRoomResponse
-      >("WatchTogetherService", "CreateWatchTogetherRoom", req, signal),
-    joinWatchTogetherRoom: (
-      req: JoinWatchTogetherRoomRequest,
-      signal?: AbortSignal,
-    ) =>
-      this.call<JoinWatchTogetherRoomRequest, JoinWatchTogetherRoomResponse>(
-        "WatchTogetherService",
-        "JoinWatchTogetherRoom",
-        req,
-        signal,
-      ),
-    syncWatchTogetherState: (
-      req: SyncWatchTogetherStateRequest,
-      signal?: AbortSignal,
-    ) =>
-      this.call<
-        SyncWatchTogetherStateRequest,
-        SyncWatchTogetherStateResponse
-      >("WatchTogetherService", "SyncWatchTogetherState", req, signal),
-    leaveWatchTogetherRoom: (
-      req: LeaveWatchTogetherRoomRequest,
-      signal?: AbortSignal,
-    ) =>
-      this.call<LeaveWatchTogetherRoomRequest, Record<string, never>>(
-        "WatchTogetherService",
-        "LeaveWatchTogetherRoom",
-        req,
-        signal,
-      ),
+    createWatchTogetherRoom: this.rpc<
+      T.CreateWatchTogetherRoomRequest,
+      T.CreateWatchTogetherRoomResponse
+    >("WatchTogetherService", "CreateWatchTogetherRoom"),
+    joinWatchTogetherRoom: this.rpc<
+      T.JoinWatchTogetherRoomRequest,
+      T.JoinWatchTogetherRoomResponse
+    >("WatchTogetherService", "JoinWatchTogetherRoom"),
+    syncWatchTogetherState: this.rpc<
+      T.SyncWatchTogetherStateRequest,
+      T.SyncWatchTogetherStateResponse
+    >("WatchTogetherService", "SyncWatchTogetherState"),
+    leaveWatchTogetherRoom: this.rpc<T.LeaveWatchTogetherRoomRequest, Empty>(
+      "WatchTogetherService",
+      "LeaveWatchTogetherRoom",
+    ),
   };
 }

@@ -16,7 +16,7 @@ function makeJsonFetch(responseBody: unknown, status = 200) {
 }
 
 describe("SuyoriConnectClient", () => {
-  it("frames ConnectRPC JSON POST requests with exact suyori.api.v1 paths and headers", async () => {
+  it("frames ConnectRPC JSON POST requests with exact paths, headers, and credentials: include", async () => {
     const fetchMock = makeJsonFetch({
       shelves: [
         {
@@ -44,8 +44,11 @@ describe("SuyoriConnectClient", () => {
 
     expect(fetchMock).toHaveBeenCalledOnce();
     const [url, init] = fetchMock.mock.calls[0]!;
-    expect(url).toBe("https://media.example.org/suyori.api.v1.ViewService/GetLayout");
+    expect(url).toBe(
+      "https://media.example.org/suyori.api.v1.ViewService/GetLayout",
+    );
     expect(init?.method).toBe("POST");
+    expect(init?.credentials).toBe("include");
     expect(init?.headers).toEqual({
       "Content-Type": "application/json",
       "Connect-Protocol-Version": "1",
@@ -60,14 +63,16 @@ describe("SuyoriConnectClient", () => {
   });
 
   it("covers all 7 Public API services and excludes OpsService", async () => {
-    const calledUrls: string[] = [];
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      calledUrls.push(String(input));
-      return new Response("{}", {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    });
+    const calls: Array<{ url: string; credentials?: RequestCredentials }> = [];
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({ url: String(input), credentials: init?.credentials });
+        return new Response("{}", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+    );
 
     const client = new SuyoriConnectClient({
       baseUrl: "http://127.0.0.1:8080",
@@ -92,13 +97,15 @@ describe("SuyoriConnectClient", () => {
       durationSeconds: 1440,
       paused: false,
       playbackSessionId: "sess-1",
+      idempotencyKey: "prog-1",
+      recordedAt: "2026-12-18T12:00:00.000Z",
     });
     await client.watchTogether.createWatchTogetherRoom({
       profileId: "p1",
       canonicalMediaId: "m1",
     });
 
-    expect(calledUrls).toEqual([
+    expect(calls.map((c) => c.url)).toEqual([
       "http://127.0.0.1:8080/suyori.api.v1.AuthService/ListAuthProviders",
       "http://127.0.0.1:8080/suyori.api.v1.ProfileService/ListProfiles",
       "http://127.0.0.1:8080/suyori.api.v1.LibraryService/GetLibraryEntry",
@@ -107,6 +114,7 @@ describe("SuyoriConnectClient", () => {
       "http://127.0.0.1:8080/suyori.api.v1.PlaybackService/ReportPlaybackProgress",
       "http://127.0.0.1:8080/suyori.api.v1.WatchTogetherService/CreateWatchTogetherRoom",
     ]);
+    expect(calls.every((c) => c.credentials === "include")).toBe(true);
 
     expect(PUBLIC_API_SERVICES).toHaveLength(7);
     expect("ops" in client).toBe(false);
@@ -117,6 +125,124 @@ describe("SuyoriConnectClient", () => {
         {},
       ),
     ).rejects.toThrow(ConnectRpcError);
+  });
+
+  it("sends exact ConnectRPC paths and Proto3 JSON payloads for Auth, Library, and Playback RPCs", async () => {
+    const requests: Array<{
+      url: string;
+      credentials?: RequestCredentials;
+      body: unknown;
+    }> = [];
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        requests.push({
+          url: String(input),
+          credentials: init?.credentials,
+          body: JSON.parse(String(init?.body ?? "{}")),
+        });
+        return new Response("{}", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+    );
+
+    const client = new SuyoriConnectClient({
+      baseUrl: "http://127.0.0.1:8080",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    await client.auth.beginLogin({
+      pluginId: "identity_oidc",
+      redirectUri: "http://localhost:8080/",
+      codeChallenge: "challenge-xyz",
+      codeChallengeMethod: "S256",
+    });
+    await client.auth.getCurrentUser();
+    await client.auth.refreshSession({ refreshToken: "rt-1" });
+    await client.auth.logout();
+
+    await client.library.updateLibraryEntry({
+      profileId: "p1",
+      canonicalMediaId: "m1",
+      status: "WATCH_STATUS_WATCHING",
+      progressCount: 3,
+      scoreNormalized: 88,
+      startedAt: "2026-12-18T10:00:00Z",
+      completedAt: undefined,
+      updateMask: "status,progressCount,scoreNormalized,startedAt",
+      idempotencyKey: "upd-1",
+    });
+    await client.library.deleteLibraryEntry({
+      profileId: "p1",
+      canonicalMediaId: "m1",
+    });
+    await client.library.listSyncConflicts({
+      profileId: "p1",
+      page: { pageSize: 25 },
+    });
+    await client.library.resolveSyncConflict({
+      profileId: "p1",
+      conflictId: "c1",
+      resolution: "CONFLICT_POLICY_PREFER_LOCAL",
+    });
+    await client.library.triggerLibrarySync({
+      profileId: "p1",
+      pluginId: "library_anilist",
+      pullRemote: true,
+      pushLocal: true,
+    });
+
+    await client.playback.fetchSubtitle({
+      profileId: "p1",
+      sourcePluginId: "subtitles_local",
+      trackId: "track-en-1",
+    });
+    await client.playback.stopPlaybackSession({
+      profileId: "p1",
+      playbackSessionId: "sess-99",
+    });
+
+    expect(requests.every((r) => r.credentials === "include")).toBe(true);
+    expect(requests.map((r) => r.url)).toEqual([
+      "http://127.0.0.1:8080/suyori.api.v1.AuthService/BeginLogin",
+      "http://127.0.0.1:8080/suyori.api.v1.AuthService/GetCurrentUser",
+      "http://127.0.0.1:8080/suyori.api.v1.AuthService/RefreshSession",
+      "http://127.0.0.1:8080/suyori.api.v1.AuthService/Logout",
+      "http://127.0.0.1:8080/suyori.api.v1.LibraryService/UpdateLibraryEntry",
+      "http://127.0.0.1:8080/suyori.api.v1.LibraryService/DeleteLibraryEntry",
+      "http://127.0.0.1:8080/suyori.api.v1.LibraryService/ListSyncConflicts",
+      "http://127.0.0.1:8080/suyori.api.v1.LibraryService/ResolveSyncConflict",
+      "http://127.0.0.1:8080/suyori.api.v1.LibraryService/TriggerLibrarySync",
+      "http://127.0.0.1:8080/suyori.api.v1.PlaybackService/FetchSubtitle",
+      "http://127.0.0.1:8080/suyori.api.v1.PlaybackService/StopPlaybackSession",
+    ]);
+
+    expect(requests[0]?.body).toMatchObject({
+      pluginId: "identity_oidc",
+      codeChallengeMethod: "S256",
+    });
+    expect(requests[4]?.body).toMatchObject({
+      profileId: "p1",
+      canonicalMediaId: "m1",
+      progressCount: 3,
+      startedAt: "2026-12-18T10:00:00Z",
+      updateMask: "status,progressCount,scoreNormalized,startedAt",
+    });
+    expect(requests[7]?.body).toEqual({
+      profileId: "p1",
+      conflictId: "c1",
+      resolution: "CONFLICT_POLICY_PREFER_LOCAL",
+    });
+    expect(requests[9]?.body).toEqual({
+      profileId: "p1",
+      sourcePluginId: "subtitles_local",
+      trackId: "track-en-1",
+    });
+    expect(requests[10]?.body).toEqual({
+      profileId: "p1",
+      playbackSessionId: "sess-99",
+    });
   });
 
   it("decodes ConnectRPC JSON error payloads into ConnectRpcError", async () => {
@@ -140,17 +266,19 @@ describe("SuyoriConnectClient", () => {
         client: {
           clientId: "suyori-client-web",
           platform: "web",
-          playerEngine: "html5-video-jassub",
+          playerEngine: "html5-video",
           directContainers: ["mp4"],
           videoCodecs: ["h264"],
           audioCodecs: ["aac"],
-          subtitleFormats: ["ass"],
+          subtitleFormats: ["vtt", "srt", "ass"],
           hdrProfiles: ["HDR_PROFILE_SDR"],
           maxHeight: 1080,
           maxAudioChannels: 2,
-          supportsEmbeddedFonts: true,
+          supportsEmbeddedFonts: false,
           supportsChapters: true,
           supportsDirectRedirect: true,
+          supportsCustomHeaders: false,
+          maxBitDepth: 8,
         },
       });
       expect.unreachable("Expected ConnectRpcError");

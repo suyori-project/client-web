@@ -11,7 +11,11 @@ import type {
   UserAccount,
 } from "../api/types.ts";
 
-const PKCE_STORAGE_KEY = "suyori_pkce_pending";
+export const PKCE_STORAGE_KEY = "suyori_pkce_pending";
+
+// Module-level guard prevents React <StrictMode> double-invocation from
+// redeeming a single-use OIDC authorization code twice.
+const consumedOidcCallbacks = new Set<string>();
 
 interface StoredPkceState {
   pluginId: string;
@@ -24,7 +28,7 @@ export interface LoginViewProps {
   client: SuyoriConnectClient;
   serverBaseUrl: string;
   onServerBaseUrlChange: (url: string) => void;
-  onAuthenticated: (tokens: SessionTokens, user: UserAccount) => void;
+  onAuthenticated: (user: UserAccount, tokens?: SessionTokens) => void;
 }
 
 export function LoginView({
@@ -80,13 +84,18 @@ export function LoginView({
     return () => controller.abort();
   }, [client]);
 
-  // Complete OIDC PKCE callback automatically if `?code=&state=` is present
+  // Complete OIDC PKCE callback once when `?code=&state=` matches stored PKCE state
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get("code");
     const state = params.get("state");
     const rawPending = sessionStorage.getItem(PKCE_STORAGE_KEY);
     if (!code || !state || !rawPending) {
+      return;
+    }
+
+    const callbackKey = `${code}:${state}`;
+    if (consumedOidcCallbacks.has(callbackKey)) {
       return;
     }
 
@@ -104,7 +113,12 @@ export function LoginView({
       return;
     }
 
+    // Consume synchronously BEFORE invoking FinishLogin so <StrictMode> never sends twice.
+    consumedOidcCallbacks.add(callbackKey);
+    sessionStorage.removeItem(PKCE_STORAGE_KEY);
+
     setBusy(true);
+    setError(null);
     setStatusMessage("Completing OIDC PKCE sign-in...");
     client.auth
       .finishLogin({
@@ -115,15 +129,23 @@ export function LoginView({
         codeVerifier: pending.codeVerifier,
       })
       .then((res) => {
-        sessionStorage.removeItem(PKCE_STORAGE_KEY);
         window.history.replaceState({}, document.title, window.location.pathname);
-        if (res.tokens && res.user) {
-          onAuthenticated(res.tokens, res.user);
+        if (res.user) {
+          onAuthenticated(res.user, res.tokens);
         } else {
           setError("Identity provider returned an incomplete session.");
         }
       })
       .catch((err) => {
+        const isClientError =
+          err instanceof ConnectRpcError &&
+          err.httpStatus >= 400 &&
+          err.httpStatus < 500;
+        if (!isClientError) {
+          // Restore PKCE state only for transient/network failures so retry is possible.
+          consumedOidcCallbacks.delete(callbackKey);
+          sessionStorage.setItem(PKCE_STORAGE_KEY, rawPending);
+        }
         setError(
           err instanceof Error ? err.message : "Failed to complete OIDC login.",
         );
@@ -159,6 +181,7 @@ export function LoginView({
         pluginId: selectedPluginId,
         redirectUri,
         codeChallenge: pkce.codeChallenge,
+        codeChallengeMethod: pkce.method,
       });
 
       const pending: StoredPkceState = {
@@ -201,14 +224,14 @@ export function LoginView({
             pluginId: selectedPluginId,
             deviceCode: res.deviceCode,
           });
-          if (!polled.pending && polled.tokens && polled.user) {
+          if (!polled.pending && polled.user) {
             if (pollTimerRef.current !== null) {
               window.clearInterval(pollTimerRef.current);
               pollTimerRef.current = null;
             }
             setPollingDevice(false);
             setDeviceFlow(null);
-            onAuthenticated(polled.tokens, polled.user);
+            onAuthenticated(polled.user, polled.tokens);
           }
         } catch (pollErr) {
           if (pollTimerRef.current !== null) {
@@ -257,6 +280,7 @@ export function LoginView({
           <span>Server Public API URL</span>
           <input
             type="url"
+            data-testid="server-url-input"
             value={serverBaseUrl}
             onChange={(e) => onServerBaseUrlChange(e.target.value)}
             placeholder="http://localhost:8080 (empty = same origin)"
@@ -267,14 +291,16 @@ export function LoginView({
           <p className="muted">Discovering identity providers...</p>
         ) : providers.length === 0 ? (
           <div className="banner banner-warn">
-            No identity providers returned by <code>AuthService.ListAuthProviders</code>.
-            Verify your Suyori Public API URL and configured identity plugin.
+            No identity providers returned by{" "}
+            <code>AuthService.ListAuthProviders</code>. Verify your Suyori
+            Public API URL and configured identity plugin.
           </div>
         ) : (
           <div className="auth-providers">
             <label className="field">
               <span>Identity Provider</span>
               <select
+                data-testid="auth-provider-select"
                 value={selectedPluginId}
                 onChange={(e) => setSelectedPluginId(e.target.value)}
                 disabled={busy || pollingDevice}
@@ -291,6 +317,7 @@ export function LoginView({
               {selectedProvider?.supportsOidcPkce !== false && (
                 <button
                   type="button"
+                  data-testid="login-oidc-button"
                   className="btn btn-primary"
                   onClick={handlePkceLogin}
                   disabled={busy || pollingDevice}
@@ -301,6 +328,7 @@ export function LoginView({
               {selectedProvider?.supportsDeviceFlow !== false && (
                 <button
                   type="button"
+                  data-testid="login-device-button"
                   className="btn btn-secondary"
                   onClick={handleStartDeviceFlow}
                   disabled={busy || pollingDevice}
@@ -345,7 +373,9 @@ export function LoginView({
           </div>
         )}
 
-        {statusMessage && <div className="banner banner-info">{statusMessage}</div>}
+        {statusMessage && (
+          <div className="banner banner-info">{statusMessage}</div>
+        )}
         {error && (
           <div className="banner banner-error" role="alert">
             {error}

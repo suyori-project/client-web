@@ -1,31 +1,42 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { SuyoriConnectClient } from "./api/connectClient.ts";
+import { useCallback, useState } from "react";
 import type {
   CanonicalMedia,
   EpisodeMetadata,
   LibraryEntry,
-  Profile,
-  SessionTokens,
-  UserAccount,
 } from "./api/types.ts";
+import { EpisodeList } from "./components/EpisodeList.tsx";
 import { HomeView } from "./components/HomeView.tsx";
 import { LibraryControls } from "./components/LibraryControls.tsx";
 import { LoginView } from "./components/LoginView.tsx";
 import { PlayerView } from "./components/PlayerView.tsx";
 import { ProfileSettings } from "./components/ProfileSettings.tsx";
+import { useSession } from "./hooks/useSession.ts";
 
 type ActiveTab = "home" | "detail" | "settings";
 
-export function App() {
-  const [serverBaseUrl, setServerBaseUrl] = useState(
-    () => localStorage.getItem("suyori_public_api_url") ?? "",
-  );
-  const [tokens, setTokens] = useState<SessionTokens | null>(null);
-  const [user, setUser] = useState<UserAccount | null>(null);
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [activeProfileId, setActiveProfileId] = useState<string>("");
-  const [tab, setTab] = useState<ActiveTab>("home");
+function pickInitialEpisode(
+  episodes: EpisodeMetadata[],
+  entry?: LibraryEntry,
+): EpisodeMetadata | undefined {
+  if (episodes.length === 0) return undefined;
+  const watchedIds = new Set(entry?.watchedEpisodeIds ?? []);
+  if (watchedIds.size > 0) {
+    const firstUnwatched = episodes.find(
+      (ep) =>
+        ep.episodeRef?.canonicalEpisodeId &&
+        !watchedIds.has(ep.episodeRef.canonicalEpisodeId),
+    );
+    if (firstUnwatched) return firstUnwatched;
+  }
+  const progress = entry?.progressCount ?? 0;
+  if (progress > 0 && progress < episodes.length) {
+    return episodes[progress];
+  }
+  return episodes[0];
+}
 
+export function App() {
+  const [tab, setTab] = useState<ActiveTab>("home");
   const [selectedMedia, setSelectedMedia] = useState<CanonicalMedia | null>(
     null,
   );
@@ -33,94 +44,27 @@ export function App() {
   const [selectedEpisode, setSelectedEpisode] = useState<
     EpisodeMetadata | undefined
   >(undefined);
-  const [profileError, setProfileError] = useState<string | null>(null);
 
-  const client = useMemo(
-    () =>
-      new SuyoriConnectClient({
-        baseUrl: serverBaseUrl,
-        accessToken: tokens?.accessToken,
-      }),
-    [serverBaseUrl, tokens?.accessToken],
-  );
+  const openSettings = useCallback(() => setTab("settings"), []);
+  const session = useSession(openSettings);
 
-  const handleServerUrlChange = useCallback((url: string) => {
-    setServerBaseUrl(url);
-    localStorage.setItem("suyori_public_api_url", url);
-  }, []);
-
-  const handleAuthenticated = useCallback(
-    (nextTokens: SessionTokens, nextUser: UserAccount) => {
-      setTokens(nextTokens);
-      setUser(nextUser);
-    },
-    [],
-  );
-
-  // Load profiles after authentication
-  useEffect(() => {
-    if (!tokens) return;
-    const controller = new AbortController();
-    setProfileError(null);
-
-    client.profile
-      .listProfiles(controller.signal)
-      .then((res) => {
-        const list = res.profiles ?? [];
-        setProfiles(list);
-        const def = list.find((p) => p.isDefault) ?? list[0];
-        if (def) {
-          setActiveProfileId(def.profileId);
-        }
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) {
-          setProfileError(
-            err instanceof Error ? err.message : "Failed to load profiles.",
-          );
-        }
-      });
-
-    return () => controller.abort();
-  }, [client, tokens]);
-
-  // Complete tracker OAuth callback if returning from an external tracker
-  useEffect(() => {
-    if (!tokens) return;
-    const params = new URLSearchParams(window.location.search);
-    const code = params.get("code");
-    const state = params.get("state");
-    const raw = sessionStorage.getItem("suyori_tracker_oauth");
-    if (!code || !state || !raw) return;
-
+  async function refreshSelectedMedia(mediaId: string) {
+    if (!session.activeProfile || !mediaId) return;
     try {
-      const pending = JSON.parse(raw) as {
-        profileId: string;
-        pluginId: string;
-        state: string;
-        redirectUri: string;
-      };
-      if (pending.state !== state) return;
-      sessionStorage.removeItem("suyori_tracker_oauth");
-      window.history.replaceState({}, document.title, window.location.pathname);
-
-      void client.profile
-        .completeProfileTrackerOAuth({
-          profileId: pending.profileId,
-          pluginId: pending.pluginId,
-          code,
-          state,
-          redirectUri: pending.redirectUri,
-        })
-        .then(() => client.profile.listProfiles())
-        .then((res) => setProfiles(res.profiles ?? []));
+      const detail = await session.client.media.getMedia({
+        profileId: session.activeProfile.profileId,
+        canonicalMediaId: mediaId,
+      });
+      if (detail.media) {
+        setSelectedMedia(detail.media);
+      }
+      if (detail.episodes) {
+        setEpisodes(detail.episodes);
+      }
     } catch {
-      sessionStorage.removeItem("suyori_tracker_oauth");
+      // Preserve currently loaded state on transient refresh errors.
     }
-  }, [client, tokens]);
-
-  const activeProfile =
-    profiles.find((p) => p.profileId === activeProfileId) ?? profiles[0] ?? null;
+  }
 
   async function handleSelectMedia(media: CanonicalMedia) {
     setSelectedMedia(media);
@@ -129,18 +73,19 @@ export function App() {
     setTab("detail");
 
     const mediaId = media.ref?.canonicalId;
-    if (!activeProfile || !mediaId) return;
+    if (!session.activeProfile || !mediaId) return;
     try {
-      const detail = await client.media.getMedia({
-        profileId: activeProfile.profileId,
+      const detail = await session.client.media.getMedia({
+        profileId: session.activeProfile.profileId,
         canonicalMediaId: mediaId,
       });
+      const resolvedMedia = detail.media ?? media;
       if (detail.media) {
         setSelectedMedia(detail.media);
       }
       const eps = detail.episodes ?? [];
       setEpisodes(eps);
-      setSelectedEpisode(eps[0]);
+      setSelectedEpisode(pickInitialEpisode(eps, resolvedMedia.profileEntry));
     } catch {
       // Fall back to summary data already on selectedMedia.
     }
@@ -152,24 +97,47 @@ export function App() {
     );
   }
 
-  function handleProfileUpdated(updated: Profile) {
-    setProfiles((prev) =>
-      prev.map((p) => (p.profileId === updated.profileId ? updated : p)),
+  function handleEntryDeleted() {
+    setSelectedMedia((prev) =>
+      prev ? { ...prev, profileEntry: undefined } : prev,
     );
   }
 
-  if (!tokens || !user) {
+  async function handleSignOut() {
+    await session.signOut();
+    setSelectedMedia(null);
+    setEpisodes([]);
+    setSelectedEpisode(undefined);
+    setTab("home");
+  }
+
+  if (!session.initialCheckDone && session.checkingSession) {
+    return (
+      <main className="app-frame">
+        <section className="auth-shell" aria-label="Session check">
+          <div className="panel auth-card">
+            <span className="brand-mark">Suyori</span>
+            <p className="muted">Restoring session...</p>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  if (!session.authenticated || !session.user) {
     return (
       <main className="app-frame">
         <LoginView
-          client={client}
-          serverBaseUrl={serverBaseUrl}
-          onServerBaseUrlChange={handleServerUrlChange}
-          onAuthenticated={handleAuthenticated}
+          client={session.client}
+          serverBaseUrl={session.serverBaseUrl}
+          onServerBaseUrlChange={session.handleServerUrlChange}
+          onAuthenticated={session.handleAuthenticated}
         />
       </main>
     );
   }
+
+  const { activeProfile, user } = session;
 
   return (
     <div className="app-frame">
@@ -179,6 +147,7 @@ export function App() {
           <nav className="nav-links" aria-label="Primary">
             <button
               type="button"
+              data-testid="nav-browse"
               className={`nav-link ${tab === "home" ? "active" : ""}`}
               onClick={() => setTab("home")}
             >
@@ -187,6 +156,7 @@ export function App() {
             {selectedMedia && (
               <button
                 type="button"
+                data-testid="nav-now-playing"
                 className={`nav-link ${tab === "detail" ? "active" : ""}`}
                 onClick={() => setTab("detail")}
               >
@@ -195,6 +165,7 @@ export function App() {
             )}
             <button
               type="button"
+              data-testid="nav-settings"
               className={`nav-link ${tab === "settings" ? "active" : ""}`}
               onClick={() => setTab("settings")}
             >
@@ -204,32 +175,28 @@ export function App() {
         </div>
 
         <div className="nav-right">
-          {profiles.length > 0 && (
+          {session.profiles.length > 0 && (
             <select
               aria-label="Active profile"
+              data-testid="profile-selector"
               value={activeProfile?.profileId ?? ""}
-              onChange={(e) => setActiveProfileId(e.target.value)}
+              onChange={(e) => session.setActiveProfileId(e.target.value)}
             >
-              {profiles.map((p) => (
+              {session.profiles.map((p) => (
                 <option key={p.profileId} value={p.profileId}>
                   {p.name}
                 </option>
               ))}
             </select>
           )}
-          <span className="muted user-chip">
+          <span className="muted user-chip" data-testid="user-display-name">
             {user.displayName || user.username}
           </span>
           <button
             type="button"
+            data-testid="logout-button"
             className="btn btn-ghost btn-sm"
-            onClick={() => {
-              setTokens(null);
-              setUser(null);
-              setProfiles([]);
-              setSelectedMedia(null);
-              setTab("home");
-            }}
+            onClick={() => void handleSignOut()}
           >
             Sign out
           </button>
@@ -237,15 +204,24 @@ export function App() {
       </header>
 
       <main className="main-content">
-        {profileError && (
+        {session.trackerStatus && (
+          <div
+            className="banner banner-info"
+            role="status"
+            data-testid="tracker-oauth-status"
+          >
+            {session.trackerStatus}
+          </div>
+        )}
+        {session.profileError && (
           <div className="banner banner-error" role="alert">
-            {profileError}
+            {session.profileError}
           </div>
         )}
 
         {tab === "home" && activeProfile && (
           <HomeView
-            client={client}
+            client={session.client}
             profileId={activeProfile.profileId}
             onSelectMedia={(m) => void handleSelectMedia(m)}
           />
@@ -254,20 +230,34 @@ export function App() {
         {tab === "detail" && activeProfile && selectedMedia && (
           <div className="detail-layout">
             <PlayerView
-              client={client}
+              client={session.client}
               profileId={activeProfile.profileId}
               media={selectedMedia}
               episode={selectedEpisode}
+              onAutoMarkedWatched={() => {
+                if (selectedMedia.ref?.canonicalId) {
+                  void refreshSelectedMedia(selectedMedia.ref.canonicalId);
+                }
+              }}
+            />
+            <EpisodeList
+              episodes={episodes}
+              selectedEpisodeId={
+                selectedEpisode?.episodeRef?.canonicalEpisodeId
+              }
+              watchedEpisodeIds={selectedMedia.profileEntry?.watchedEpisodeIds}
+              onSelectEpisode={setSelectedEpisode}
             />
             {selectedMedia.ref?.canonicalId && (
               <LibraryControls
-                client={client}
+                client={session.client}
                 profileId={activeProfile.profileId}
                 canonicalMediaId={selectedMedia.ref.canonicalId}
                 totalEpisodes={selectedMedia.metadata?.totalEpisodes}
                 entry={selectedMedia.profileEntry}
                 episodes={episodes}
                 onEntryUpdated={handleEntryUpdated}
+                onEntryDeleted={handleEntryDeleted}
               />
             )}
           </div>
@@ -275,13 +265,14 @@ export function App() {
 
         {tab === "settings" && activeProfile && (
           <ProfileSettings
-            client={client}
+            client={session.client}
             profile={activeProfile}
-            onProfileUpdated={handleProfileUpdated}
+            onProfileUpdated={session.handleProfileUpdated}
+            onRefreshProfiles={() => void session.refreshProfiles()}
           />
         )}
 
-        {!activeProfile && !profileError && (
+        {!activeProfile && !session.profileError && (
           <div className="panel muted">Loading profile...</div>
         )}
       </main>

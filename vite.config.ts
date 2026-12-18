@@ -10,6 +10,10 @@ export default defineConfig({
         target: process.env.SUYORI_API_TARGET ?? "http://127.0.0.1:8080",
         changeOrigin: true,
       },
+      "/plugins": {
+        target: process.env.SUYORI_PLUGIN_RUNNER_TARGET ?? "http://127.0.0.1:50051",
+        changeOrigin: true,
+      },
     },
   },
   test: {

@@ -265,6 +265,8 @@ function MediaCard({
     <button
       type="button"
       className="media-card"
+      data-testid="media-card"
+      data-media-id={media.ref?.canonicalId ?? ""}
       onClick={() => onSelect(media)}
     >
       <div className="media-poster">
