@@ -105,4 +105,14 @@ describe("probeBrowserCapabilities", () => {
     expect(result.capabilities.audioCodecs).toEqual(["aac"]);
     expect(result.capabilities.supportsCustomHeaders).toBe(false);
   });
+
+  it("floors maxHeight at 1080 so 720p displays still direct-play 1080p streams", async () => {
+    const result = await probeBrowserCapabilities({
+      createVideoElement: () => null,
+      matchMedia: undefined,
+      screenHeight: 720,
+    });
+
+    expect(result.capabilities.maxHeight).toBe(1080);
+  });
 });

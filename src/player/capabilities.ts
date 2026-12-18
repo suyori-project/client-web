@@ -170,7 +170,9 @@ export async function probeBrowserCapabilities(
   }
 
   const hdr = probeHdrProfiles(env);
-  const maxHeight = Math.max(720, Math.min(4320, env.screenHeight ?? 1080));
+  // Modern browsers decode at least 1080p streams and scale cleanly in the compositor
+  // even when the display or viewport height is 720p/768p.
+  const maxHeight = Math.max(1080, Math.min(4320, env.screenHeight ?? 1080));
 
   const capabilities: ClientCapabilities = {
     clientId: env.clientId ?? "suyori-client-web",
