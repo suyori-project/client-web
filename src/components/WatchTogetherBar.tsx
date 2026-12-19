@@ -1,6 +1,7 @@
-import { useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type { SuyoriConnectClient } from "../api/connectClient.ts";
 import type { WatchTogetherRoom } from "../api/types.ts";
+import { connectLiveRoom } from "../player/liveRoom.ts";
 
 export interface WatchTogetherBarProps {
   client: SuyoriConnectClient;
@@ -8,7 +9,7 @@ export interface WatchTogetherBarProps {
   canonicalMediaId: string;
   canonicalEpisodeId?: string;
   videoRef: RefObject<HTMLVideoElement | null>;
-  currentTime: number;
+  onFollowing: (following: boolean) => void;
 }
 
 export function WatchTogetherBar({
@@ -17,93 +18,85 @@ export function WatchTogetherBar({
   canonicalMediaId,
   canonicalEpisodeId,
   videoRef,
-  currentTime,
+  onFollowing,
 }: WatchTogetherBarProps) {
-  const [room, setRoom] = useState<WatchTogetherRoom | null>(null);
+  const [room, setRoom] = useState<WatchTogetherRoom>();
   const [joinRoomId, setJoinRoomId] = useState("");
-  const [roomStatus, setRoomStatus] = useState<string | null>(null);
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  const live = useRef<ReturnType<typeof connectLiveRoom>>(undefined);
+  const mounted = useRef(false);
+  const api = client.watchTogether;
 
-  async function handleCreateRoom() {
-    if (!canonicalMediaId) return;
-    setRoomStatus(null);
-    try {
-      const res = await client.watchTogether.createWatchTogetherRoom({
-        profileId,
-        canonicalMediaId,
-        canonicalEpisodeId,
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const roomId = room?.roomId;
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!roomId || !video) return;
+    const binding = { roomId, profileId };
+    const connection = connectLiveRoom({
+      api,
+      binding,
+      video,
+      onRoom: setRoom,
+      onStatus: setStatus,
+      onClosed: () => {
+        setRoom(undefined);
+        setStatus("Room closed.");
+      },
+    });
+    live.current = connection;
+    return () => {
+      live.current = undefined;
+      connection.close();
+      void api.leaveWatchTogetherRoom(binding).catch(() => {
+        if (mounted.current)
+          setStatus("Disconnected. Could not confirm leaving the room.");
       });
-      if (res.room) {
-        setRoom(res.room);
-        setRoomStatus(`Hosting room ${res.room.roomId}`);
+    };
+  }, [api, roomId, profileId, videoRef]);
+
+  useEffect(() => {
+    onFollowing(Boolean(room && room.hostProfileId !== profileId));
+    return () => onFollowing(false);
+  }, [profileId, room?.hostProfileId, onFollowing]);
+
+  async function enter(id?: string) {
+    setBusy(true);
+    setStatus("");
+    try {
+      const { room: joined } = id
+        ? await api.joinWatchTogetherRoom({ profileId, roomId: id })
+        : await api.createWatchTogetherRoom({
+            profileId,
+            canonicalMediaId,
+            canonicalEpisodeId,
+          });
+      if (!joined) throw new Error();
+      if (
+        !mounted.current ||
+        joined.media?.canonicalId !== canonicalMediaId ||
+        joined.episode?.canonicalEpisodeId !== canonicalEpisodeId
+      ) {
+        void api
+          .leaveWatchTogetherRoom({ profileId, roomId: joined.roomId })
+          .catch(() => {});
+        if (mounted.current)
+          setStatus("Open the same title and episode as the host to join.");
+        return;
       }
-    } catch (err) {
-      setRoomStatus(
-        err instanceof Error ? err.message : "Failed to create room.",
-      );
-    }
-  }
-
-  async function handleJoinRoom(e: React.FormEvent) {
-    e.preventDefault();
-    const id = joinRoomId.trim();
-    if (!id) return;
-    setRoomStatus(null);
-    try {
-      const res = await client.watchTogether.joinWatchTogetherRoom({
-        profileId,
-        roomId: id,
-      });
-      if (res.room) {
-        setRoom(res.room);
-        if (videoRef.current && typeof res.room.positionSeconds === "number") {
-          videoRef.current.currentTime = res.room.positionSeconds;
-        }
-        setRoomStatus(`Joined room ${res.room.roomId}`);
-      }
-    } catch (err) {
-      setRoomStatus(
-        err instanceof Error ? err.message : "Failed to join room.",
-      );
-    }
-  }
-
-  async function handleSyncRoom() {
-    if (!room) return;
-    setRoomStatus(null);
-    try {
-      const el = videoRef.current;
-      const res = await client.watchTogether.syncWatchTogetherState({
-        profileId,
-        roomId: room.roomId,
-        playing: el ? !el.paused : Boolean(room.playing),
-        positionSeconds: el?.currentTime ?? currentTime,
-        playbackRate: el?.playbackRate ?? 1.0,
-        expectedRevision: Number(room.revision ?? 0),
-      });
-      if (res.room) {
-        setRoom(res.room);
-        setRoomStatus(`Synced revision ${res.room.revision ?? 0}`);
-      }
-    } catch (err) {
-      setRoomStatus(
-        err instanceof Error ? err.message : "Watch Together sync conflict.",
-      );
-    }
-  }
-
-  async function handleLeaveRoom() {
-    if (!room) return;
-    try {
-      await client.watchTogether.leaveWatchTogetherRoom({
-        profileId,
-        roomId: room.roomId,
-      });
-      setRoom(null);
-      setRoomStatus("Left Watch Together room.");
-    } catch (err) {
-      setRoomStatus(
-        err instanceof Error ? err.message : "Failed to leave room.",
-      );
+      setRoom(joined);
+      setJoinRoomId("");
+    } catch {
+      setStatus(id ? "Unable to join that room." : "Unable to create a room.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -113,29 +106,43 @@ export function WatchTogetherBar({
         <strong>Watch Together</strong>
         {room && (
           <span className="pill pill-info">
-            Room <code>{room.roomId}</code> · rev {room.revision ?? 0} ·{" "}
+            Room <code data-testid="room-id">{room.roomId}</code> ·{" "}
             {(room.participantProfileIds ?? []).length} watching
           </span>
         )}
       </div>
-
       {!room ? (
         <div className="wt-actions">
           <button
             type="button"
+            data-testid="room-create"
             className="btn btn-secondary btn-sm"
-            onClick={handleCreateRoom}
+            disabled={busy}
+            onClick={() => void enter()}
           >
             Create Room
           </button>
-          <form className="wt-join-form" onSubmit={handleJoinRoom}>
+          <form
+            className="wt-join-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (joinRoomId.trim()) void enter(joinRoomId.trim());
+            }}
+          >
             <input
               type="text"
+              aria-label="Room ID"
+              data-testid="room-input"
               value={joinRoomId}
               onChange={(e) => setJoinRoomId(e.target.value)}
-              placeholder="Room UUID..."
+              placeholder="Room ID"
             />
-            <button type="submit" className="btn btn-ghost btn-sm">
+            <button
+              type="submit"
+              className="btn btn-ghost btn-sm"
+              data-testid="room-join"
+              disabled={busy || !joinRoomId.trim()}
+            >
               Join
             </button>
           </form>
@@ -145,20 +152,27 @@ export function WatchTogetherBar({
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            onClick={handleSyncRoom}
+            data-testid="room-sync"
+            onClick={() => live.current?.resync()}
           >
-            Sync Playback State
+            Sync Playback
           </button>
           <button
             type="button"
             className="btn btn-ghost btn-sm"
-            onClick={handleLeaveRoom}
+            data-testid="room-leave"
+            onClick={() => {
+              setRoom(undefined);
+              setStatus("Left room.");
+            }}
           >
             Leave Room
           </button>
         </div>
       )}
-      {roomStatus && <span className="muted">{roomStatus}</span>}
+      <span className="muted" role="status" data-testid="room-status">
+        {status}
+      </span>
     </div>
   );
 }

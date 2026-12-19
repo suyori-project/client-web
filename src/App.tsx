@@ -249,6 +249,7 @@ export function App() {
             <PlayerView
               client={session.client}
               profileId={activeProfile.profileId}
+              preferences={activeProfile.playbackPreferences}
               media={selectedMedia}
               episode={selectedEpisode}
               mediaReady={!detailLoading}

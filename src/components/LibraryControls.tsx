@@ -146,8 +146,18 @@ export function LibraryControls({
         status,
         progressCount: parsedProgress,
         scoreNormalized: parsedScore,
-        notes,
-        updateMask: "status,progressCount,scoreNormalized,notes",
+        notes: notes.trim() ? notes : undefined,
+        clearNotes: entry?.notes && !notes.trim() ? true : undefined,
+        clearScore:
+          entry?.scoreNormalized != null && parsedScore == null
+            ? true
+            : undefined,
+        updateMask: [
+          "status",
+          "progressCount",
+          ...(parsedScore != null ? ["scoreNormalized"] : []),
+          ...(notes.trim() ? ["notes"] : []),
+        ].join(","),
         idempotencyKey: makeIdempotencyKey("details"),
       });
       if (res.entry) {

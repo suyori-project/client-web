@@ -76,6 +76,9 @@ export interface UpdateLibraryEntryRequest {
   scoreNormalized?: number;
   rewatchCount?: number;
   notes?: string;
+  /** Client intent. Encoded as masked, absent optionals on the public wire. */
+  clearScore?: true;
+  clearNotes?: true;
   isPrivate?: boolean;
   customLists?: string[];
   idempotencyKey: string;

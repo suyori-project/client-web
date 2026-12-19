@@ -47,6 +47,8 @@ export interface SubtitleTrack {
   forced?: boolean;
   sourcePluginId?: string;
   matchConfidence?: number;
+  fontUrls?: string[];
+  url?: string;
 }
 
 export interface MediaSegment {
@@ -83,6 +85,7 @@ export interface ResolvePlaybackResponse {
   primaryStream?: MediaStreamDescriptor;
   fallbackOptions?: RankedStreamOption[];
   subtitles?: SubtitleTrack[];
+  fontUrls?: string[];
   segments?: MediaSegment[];
   chapters?: ChapterMark[];
   trickplay?: TrickplaySheet;
@@ -166,7 +169,7 @@ export interface SyncWatchTogetherStateRequest {
   playing: boolean;
   positionSeconds: number;
   playbackRate: number;
-  expectedRevision: number;
+  expectedRevision: number | string;
 }
 
 export interface SyncWatchTogetherStateResponse {
