@@ -3,6 +3,11 @@ import type {
   RankedStreamOption,
   ResolvePlaybackResponse,
 } from "../api/types.ts";
+import {
+  quickFilters,
+  versions,
+  type QuickFilter,
+} from "../player/quickFilters.ts";
 import { sanitizeMediaErrorMessage as safe } from "../player/videoError.ts";
 
 interface PickerProps {
@@ -26,20 +31,64 @@ function versionDetails(option: RankedStreamOption) {
 export function VersionPicker({ playback, disabled, onChoose }: PickerProps) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const options = playback.alternativeOptions ?? playback.fallbackOptions ?? [];
-  if (!options.length) return null;
+  const [filter, setFilter] = useState<QuickFilter>();
+  const all = versions(playback);
+  if (!all.length) return null;
+  const options = versions(playback, filter);
+  function toggle(next: QuickFilter) {
+    if (filter === next) {
+      setFilter(undefined);
+      return;
+    }
+    setFilter(next);
+    const choices = versions(playback, next);
+    if (
+      choices[0] &&
+      !choices.some((o) => o.optionId === playback.selectedOptionId)
+    ) {
+      onChoose(choices[0].optionId);
+    }
+  }
   return (
     <div className="version-picker">
-      <button
-        type="button"
-        className="btn btn-secondary btn-sm"
-        data-testid="version-picker"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => setOpen(!open)}
-      >
-        Versions ({options.length})
-      </button>
+      <div className="button-row">
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          data-testid="version-picker"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen(!open)}
+        >
+          Versions ({options.length})
+        </button>
+        {(all.length > 1 || filter) && (
+          <div
+            role="group"
+            aria-label="Quick filters"
+            className="button-row quick-filters"
+          >
+            {quickFilters.map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                data-testid={`quick-${id}`}
+                aria-pressed={filter === id}
+                className="btn btn-sm btn-ghost"
+                disabled={disabled}
+                onClick={() => toggle(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {filter && !options.length && (
+        <p className="muted" role="status">
+          No matching version. Select the filter again to show all versions.
+        </p>
+      )}
       {open && (
         <section
           id={id}

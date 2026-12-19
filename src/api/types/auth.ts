@@ -115,6 +115,7 @@ export interface Profile {
   userId: string;
   name: string;
   isDefault?: boolean;
+  defaultDomain?: MediaDomain;
   playbackPreferences?: PlaybackPreferences;
   trackerLinks?: TrackerLinkSummary[];
 }
@@ -129,6 +130,22 @@ export interface CreateProfileRequest {
 
 export interface CreateProfileResponse {
   profile?: Profile;
+}
+
+export interface UpdateProfileRequest {
+  profileId: string;
+  name?: string;
+  makeDefault?: boolean;
+  defaultDomain?: MediaDomain;
+  playbackPreferences?: PlaybackPreferences;
+}
+
+export interface UpdateProfileResponse {
+  profile?: Profile;
+}
+
+export interface DeleteProfileRequest {
+  profileId: string;
 }
 
 export interface UpdatePlaybackPreferencesRequest {

@@ -208,6 +208,14 @@ export class SuyoriConnectClient {
       "ProfileService",
       "CreateProfile",
     ),
+    updateProfile: this.rpc<T.UpdateProfileRequest, T.UpdateProfileResponse>(
+      "ProfileService",
+      "UpdateProfile",
+    ),
+    deleteProfile: this.rpc<T.DeleteProfileRequest, Empty>(
+      "ProfileService",
+      "DeleteProfile",
+    ),
     updatePlaybackPreferences: this.rpc<
       T.UpdatePlaybackPreferencesRequest,
       T.UpdatePlaybackPreferencesResponse

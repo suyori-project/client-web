@@ -125,6 +125,7 @@ describe("Player playback deduplication and HTML5 error handling", () => {
             profiles: [
               {
                 profileId: "profile-1",
+                userId: "user-1",
                 name: "Main",
                 isDefault: true,
               },
@@ -231,7 +232,7 @@ describe("Player playback deduplication and HTML5 error handling", () => {
         }
         if (url.endsWith("/suyori.api.v1.ProfileService/ListProfiles")) {
           return jsonResponse({
-            profiles: [{ profileId: "profile-1", name: "Main", isDefault: true }],
+            profiles: [{ userId: "user-1", profileId: "profile-1", name: "Main", isDefault: true }],
           });
         }
         if (url.endsWith("/suyori.api.v1.ViewService/GetLayout")) {

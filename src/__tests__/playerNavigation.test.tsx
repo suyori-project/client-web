@@ -40,6 +40,7 @@ const source = (id: string): ResolvePlaybackResponse => ({
       predictedMode: "DELIVERY_MODE_LOSSLESS_REMUX",
       badges: ["Stereo", "token=private"],
       height: 240,
+      audioChannels: 2,
     },
   ],
 });
@@ -135,6 +136,73 @@ describe("player navigation", () => {
     expect(options[1]!.getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("filters from the toolbar, keeps the episode and timestamp, and restores every choice on reset", async () => {
+    const resolve = vi
+      .spyOn(client.playback, "resolvePlayback")
+      .mockResolvedValueOnce(source("first"))
+      .mockResolvedValueOnce(source("second"))
+      .mockResolvedValueOnce(source("first"));
+    await open();
+    const video = host.querySelector("video")!;
+    video.currentTime = 8.5;
+    await act(async () => select("quick-stereo").click());
+    expect(resolve.mock.calls[1]![0]).toMatchObject({
+      profileId: "profile",
+      canonicalMediaId: "title",
+      canonicalEpisodeId: "episode",
+      preferredOptionId: "second",
+    });
+    Object.defineProperty(video, "duration", { value: 20 });
+    video.currentTime = 0;
+    await act(async () => {
+      video.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(video.currentTime).toBe(8.5);
+    expect(select("quick-stereo").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => select("version-picker").click());
+    expect(
+      host.querySelectorAll('[data-testid="version-option"]'),
+    ).toHaveLength(1);
+    expect(select("version-option").textContent).toContain("240p");
+    await act(async () => select("quick-dual").click());
+    expect(resolve.mock.calls[2]![0].preferredOptionId).toBe("first");
+    expect(select("quick-stereo").getAttribute("aria-pressed")).toBe("false");
+    expect(select("version-option").textContent).toContain("360p");
+    await act(async () => select("quick-dual").click());
+    expect(
+      host.querySelectorAll('[data-testid="version-option"]'),
+    ).toHaveLength(2);
+    expect(host.textContent).not.toMatch(/private|media\.example|\/sessions/);
+    expect(resolve).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the current source when already suitable or when no option matches", async () => {
+    const resolve = vi
+      .spyOn(client.playback, "resolvePlayback")
+      .mockResolvedValueOnce(source("first"));
+    await open();
+    await act(async () => select("quick-direct").click());
+    await act(async () => select("quick-hide-remux").click());
+    await act(async () => select("quick-sdr").click());
+    expect(host.textContent).toContain("No matching version");
+    expect(select("version-picker").textContent).toBe("Versions (0)");
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(client.playback.stopPlaybackSession).not.toHaveBeenCalled();
+  });
+
+  it("retains the previous stream on a failed filter switch and omits signed URLs from feedback", async () => {
+    vi.spyOn(client.playback, "resolvePlayback")
+      .mockResolvedValueOnce(source("first"))
+      .mockRejectedValueOnce(
+        new Error("Expired /sessions/token/file?key=private"),
+      );
+    await open();
+    await act(async () => select("quick-stereo").click());
+    expect(host.querySelector("video")!.src).toContain("first.webm");
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe("Expired");
+    expect(client.playback.stopPlaybackSession).not.toHaveBeenCalled();
+  });
+
   it("keeps the prior stream and sanitizes errors on a failed switch", async () => {
     vi.spyOn(client.playback, "resolvePlayback")
       .mockResolvedValueOnce(source("first"))
@@ -144,7 +212,11 @@ describe("player navigation", () => {
     await open();
     await act(async () => select("version-picker").click());
     await act(async () =>
-      host.querySelector<HTMLButtonElement>('[aria-pressed="false"]')!.click(),
+      host
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="version-option"][aria-pressed="false"]',
+        )!
+        .click(),
     );
     expect(host.querySelector("video")!.src).toContain("first.webm");
     expect(host.querySelector('[role="alert"]')!.textContent).toBe(

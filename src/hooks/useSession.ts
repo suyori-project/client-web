@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SuyoriConnectClient } from "../api/connectClient.ts";
 import type { Profile, SessionTokens, UserAccount } from "../api/types.ts";
+import { discardProgress } from "../player/progressQueue.ts";
 import { TRACKER_OAUTH_STORAGE_KEY } from "../components/ProfileSettings.tsx";
 
 // Prevent React <StrictMode> double-invocation from exchanging the same
@@ -22,6 +23,14 @@ export function useSession(onTrackerLinked?: () => void) {
   const [trackerStatus, setTrackerStatus] = useState<string | null>(null);
 
   const authenticated = user !== null;
+  const userId = user?.userId;
+  // Ignore replies started before a mutation or a change of account.
+  const listRequest = useRef(0);
+  const scope = useMemo(() => ({ userId }), [userId, serverBaseUrl]);
+  const currentScope = useRef(scope);
+  useEffect(() => {
+    currentScope.current = scope;
+  }, [scope]);
 
   const client = useMemo(
     () =>
@@ -75,12 +84,22 @@ export function useSession(onTrackerLinked?: () => void) {
 
   const refreshProfiles = useCallback(
     async (signal?: AbortSignal) => {
-      if (!authenticated) return;
+      if (!userId || scope !== currentScope.current) return;
+      const request = ++listRequest.current;
       setProfileError(null);
       try {
         const res = await client.profile.listProfiles(signal);
-        if (signal?.aborted) return;
-        const list = res.profiles ?? [];
+        if (
+          signal?.aborted ||
+          request !== listRequest.current ||
+          scope !== currentScope.current
+        )
+          return;
+        const list = (res.profiles ?? []).filter(
+          (p) => p.userId === userId && p.profileId,
+        );
+        if (!list.length)
+          setProfileError("No profiles are available for this account.");
         setProfiles(list);
         setActiveProfileId((prev) => {
           if (prev && list.some((p) => p.profileId === prev)) {
@@ -90,14 +109,18 @@ export function useSession(onTrackerLinked?: () => void) {
           return def?.profileId ?? "";
         });
       } catch (err) {
-        if (!signal?.aborted) {
+        if (
+          !signal?.aborted &&
+          request === listRequest.current &&
+          scope === currentScope.current
+        ) {
           setProfileError(
             err instanceof Error ? err.message : "Failed to load profiles.",
           );
         }
       }
     },
-    [authenticated, client],
+    [client, scope, userId],
   );
 
   // Load profiles once authenticated (cookie or token)
@@ -169,6 +192,8 @@ export function useSession(onTrackerLinked?: () => void) {
       })
       .then(async (res) => {
         await refreshProfiles();
+        if (scope !== currentScope.current) return;
+        setActiveProfileId(pending.profileId);
         const handle = res.link?.accountHandle || pending.pluginId;
         setTrackerStatus(
           `Linked tracker ${pending.pluginId} (${handle}). Triggering initial sync...`,
@@ -180,15 +205,18 @@ export function useSession(onTrackerLinked?: () => void) {
             pullRemote: true,
             pushLocal: true,
           });
+          if (scope !== currentScope.current) return;
           setTrackerStatus(
             `Linked tracker ${pending.pluginId} (${handle}) — synced ${sync.importedEntries ?? 0} imported, ${sync.updatedEntries ?? 0} updated.`,
           );
         } catch {
+          if (scope !== currentScope.current) return;
           setTrackerStatus(`Linked tracker ${pending.pluginId} (${handle}).`);
         }
         onTrackerLinked?.();
       })
       .catch((err) => {
+        if (scope !== currentScope.current) return;
         setTrackerStatus(null);
         setProfileError(
           err instanceof Error
@@ -196,13 +224,60 @@ export function useSession(onTrackerLinked?: () => void) {
             : "Failed to complete tracker OAuth linking.",
         );
       });
-  }, [authenticated, client, onTrackerLinked, refreshProfiles]);
+  }, [authenticated, client, onTrackerLinked, refreshProfiles, scope]);
 
-  const handleProfileUpdated = useCallback((updated: Profile) => {
-    setProfiles((prev) =>
-      prev.map((p) => (p.profileId === updated.profileId ? updated : p)),
-    );
-  }, []);
+  const handleProfileCreated = useCallback(
+    (created: Profile) => {
+      if (
+        !userId ||
+        scope !== currentScope.current ||
+        created.userId !== userId
+      )
+        return;
+      listRequest.current++;
+      setProfiles((prev) =>
+        prev.some((p) => p.profileId === created.profileId)
+          ? prev
+          : [...prev, created],
+      );
+    },
+    [scope, userId],
+  );
+
+  const handleProfileUpdated = useCallback(
+    (updated: Profile) => {
+      if (
+        !userId ||
+        scope !== currentScope.current ||
+        updated.userId !== userId
+      )
+        return;
+      listRequest.current++;
+      setProfiles((prev) => {
+        if (!prev.some((p) => p.profileId === updated.profileId)) return prev;
+        return prev.map((profile) => {
+          if (profile.profileId === updated.profileId) return updated;
+          return updated.isDefault ? { ...profile, isDefault: false } : profile;
+        });
+      });
+    },
+    [scope, userId],
+  );
+
+  const handleProfileDeleted = useCallback(
+    (profileId: string) => {
+      if (!userId || scope !== currentScope.current) return;
+      listRequest.current++;
+      if (!discardProgress({ serverBaseUrl, userId, profileId })) {
+        setProfileError(
+          "Profile deleted. Browser storage prevented removal of offline progress.",
+        );
+      }
+      setActiveProfileId((id) => (id === profileId ? "" : id));
+      setProfiles((prev) => prev.filter((p) => p.profileId !== profileId));
+    },
+    [scope, userId, serverBaseUrl],
+  );
 
   const signOut = useCallback(async () => {
     try {
@@ -211,7 +286,9 @@ export function useSession(onTrackerLinked?: () => void) {
       // Still clear local state if server session was already revoked.
     }
     setTokens(null);
+    listRequest.current++;
     setUser(null);
+    setProfileError(null);
     setProfiles([]);
     setActiveProfileId("");
     setTrackerStatus(null);
@@ -219,6 +296,7 @@ export function useSession(onTrackerLinked?: () => void) {
 
   const activeProfile =
     profiles.find((p) => p.profileId === activeProfileId) ??
+    profiles.find((p) => p.isDefault) ??
     profiles[0] ??
     null;
 
@@ -234,7 +312,9 @@ export function useSession(onTrackerLinked?: () => void) {
     profiles,
     activeProfile,
     setActiveProfileId,
+    handleProfileCreated,
     handleProfileUpdated,
+    handleProfileDeleted,
     refreshProfiles,
     profileError,
     trackerStatus,
