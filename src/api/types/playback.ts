@@ -36,6 +36,12 @@ export interface RankedStreamOption {
   availability?: AvailabilityState;
   predictedMode?: DeliveryMode;
   sizeBytes?: string | number;
+  height?: number;
+  videoCodec?: string;
+  audioCodec?: string;
+  hdrProfile?: HdrProfile;
+  audioChannels?: number;
+  dualAudio?: boolean;
 }
 
 export interface SubtitleTrack {
@@ -71,6 +77,7 @@ export interface TrickplaySheet {
   columns: number;
   rows: number;
   spriteUrls?: string[];
+  vttUrl?: string;
 }
 
 export interface ResolvePlaybackRequest {
@@ -83,6 +90,8 @@ export interface ResolvePlaybackRequest {
 
 export interface ResolvePlaybackResponse {
   primaryStream?: MediaStreamDescriptor;
+  selectedOptionId?: string;
+  alternativeOptions?: RankedStreamOption[];
   fallbackOptions?: RankedStreamOption[];
   subtitles?: SubtitleTrack[];
   fontUrls?: string[];

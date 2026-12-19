@@ -108,6 +108,19 @@ export function useSession(onTrackerLinked?: () => void) {
     return () => controller.abort();
   }, [authenticated, refreshProfiles]);
 
+  // The network can disappear after restoring the viewer but before loading
+  // profiles. Reconnect only restores a missing profile, never switches one.
+  useEffect(() => {
+    if (!authenticated || profiles.length) return;
+    const controller = new AbortController();
+    const reconnect = () => void refreshProfiles(controller.signal);
+    window.addEventListener("online", reconnect);
+    return () => {
+      window.removeEventListener("online", reconnect);
+      controller.abort();
+    };
+  }, [authenticated, profiles.length, refreshProfiles]);
+
   // Complete tracker OAuth callback once session is restored after redirect
   useEffect(() => {
     if (!authenticated) return;
@@ -135,7 +148,9 @@ export function useSession(onTrackerLinked?: () => void) {
 
     if (pending.state !== state) {
       sessionStorage.removeItem(TRACKER_OAUTH_STORAGE_KEY);
-      setProfileError("Tracker OAuth state mismatch. Please try linking again.");
+      setProfileError(
+        "Tracker OAuth state mismatch. Please try linking again.",
+      );
       return;
     }
 
@@ -203,7 +218,9 @@ export function useSession(onTrackerLinked?: () => void) {
   }, [client]);
 
   const activeProfile =
-    profiles.find((p) => p.profileId === activeProfileId) ?? profiles[0] ?? null;
+    profiles.find((p) => p.profileId === activeProfileId) ??
+    profiles[0] ??
+    null;
 
   return {
     client,

@@ -1,6 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mountAss } from "../player/assRenderer.ts";
+import { EmbeddedTrack } from "../player/matroska/embedded.ts";
+import { element, join } from "../player/matroska/ebml.ts";
+
+const processChunk = vi.hoisted(() => vi.fn(async () => {}));
 
 const { create, ready, setVideo, manualRender, destroy, terminate } =
   vi.hoisted(() => ({
@@ -15,6 +19,7 @@ const { create, ready, setVideo, manualRender, destroy, terminate } =
 vi.mock("jassub", () => ({
   default: class {
     _worker = Object.assign(new EventTarget(), { terminate });
+    renderer = { processChunk };
     ready = ready();
     setVideo = setVideo;
     manualRender = manualRender;
@@ -63,6 +68,40 @@ describe("styled subtitle renderer lifetime", () => {
     );
     vi.unstubAllGlobals();
     vi.clearAllMocks();
+  });
+
+  it("passes attached fonts and Matroska subtitle packets to libass and detaches the stream on release", async () => {
+    const encode = (text: string) => new TextEncoder().encode(text);
+    const font = Uint8Array.of(0, 1, 2, 3);
+    const embedded = new EmbeddedTrack(
+      join([
+        element(0xd7, [Uint8Array.of(3)]),
+        element(0x86, [encode("S_TEXT/ASS")]),
+        element(0x63a2, [encode("[Script Info]\n[Events]")]),
+      ]),
+      [font],
+    );
+    const packet = "0,0,Default,,0,0,0,,First";
+    embedded.add(encode(packet), 500, 3000);
+    await mountAss(
+      video,
+      embedded.header,
+      [],
+      controller.signal,
+      vi.fn(),
+      embedded,
+    );
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subContent: embedded.header,
+        fonts: [font, expect.stringContaining(".woff2")],
+      }),
+    );
+    expect(processChunk).toHaveBeenCalledWith(packet, 500, 3000);
+    embedded.add(encode("1,0,Default,,0,0,0,,Second"), 3500, 1000);
+    controller.abort();
+    embedded.add(encode("2,0,Default,,0,0,0,,Third"), 4500, 1000);
+    expect(processChunk).toHaveBeenCalledTimes(2);
   });
 
   it("loads a shared font once, paints paused seeks and removes the canvas on abort", async () => {

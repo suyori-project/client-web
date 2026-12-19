@@ -11,6 +11,7 @@ import { LoginView } from "./components/LoginView.tsx";
 import { PlayerView } from "./components/PlayerView.tsx";
 import { ProfileSettings } from "./components/ProfileSettings.tsx";
 import { useSession } from "./hooks/useSession.ts";
+import { useProgressQueue } from "./hooks/useProgressQueue.ts";
 
 type ActiveTab = "home" | "detail" | "settings";
 
@@ -49,6 +50,11 @@ export function App() {
 
   const openSettings = useCallback(() => setTab("settings"), []);
   const session = useSession(openSettings);
+  const progress = useProgressQueue(session, (mediaId) => {
+    if (selectedMedia?.ref?.canonicalId === mediaId) {
+      void refreshSelectedMedia(mediaId);
+    }
+  });
 
   async function refreshSelectedMedia(mediaId: string) {
     if (!session.activeProfile || !mediaId) return;
@@ -221,6 +227,17 @@ export function App() {
       </header>
 
       <main className="main-content">
+        {(progress.count > 0 || progress.warning) && (
+          <div
+            className="banner banner-warn"
+            role="status"
+            data-testid="pending-progress"
+          >
+            {progress.count > 0 &&
+              `${progress.count} playback update${progress.count > 1 ? "s" : ""} waiting to sync. `}
+            {progress.warning}
+          </div>
+        )}
         {session.trackerStatus && (
           <div
             className="banner banner-info"
@@ -253,11 +270,7 @@ export function App() {
               media={selectedMedia}
               episode={selectedEpisode}
               mediaReady={!detailLoading}
-              onAutoMarkedWatched={() => {
-                if (selectedMedia.ref?.canonicalId) {
-                  void refreshSelectedMedia(selectedMedia.ref.canonicalId);
-                }
-              }}
+              onProgress={progress.enqueue}
             />
             <EpisodeList
               episodes={episodes}

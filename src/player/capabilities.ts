@@ -1,6 +1,7 @@
 import type { ClientCapabilities, HdrProfile } from "../api/types.ts";
 
 import { supportsStyledSubtitles } from "./assRenderer.ts";
+import { probeDemuxSupport, type DemuxSupport } from "./matroska/support.ts";
 
 export type RendererMode = "html5";
 
@@ -15,11 +16,13 @@ export interface CapabilityProbeEnv {
   screenHeight?: number;
   maxAudioChannels?: number;
   styledSubtitles?: boolean;
+  demuxSupport?: DemuxSupport;
 }
 
 export interface CapabilityDiagnostics {
   html5VideoAvailable: boolean;
   hdrDisplaySupported: boolean;
+  demux: DemuxSupport;
 }
 
 export interface BrowserCapabilityResult {
@@ -47,10 +50,6 @@ const HTML_CONTAINER_PROBES: ReadonlyArray<{
       'video/webm; codecs="av01.0.08M.08, opus"',
       "video/webm",
     ],
-  },
-  {
-    container: "mkv",
-    mimes: ['video/x-matroska; codecs="avc1.640028, mp4a.40.2"'],
   },
 ];
 
@@ -176,6 +175,15 @@ export async function probeBrowserCapabilities(
     }
   }
 
+  const demux = env.demuxSupport ?? (await probeDemuxSupport());
+  if (
+    env.styledSubtitles &&
+    containers.has("webm") &&
+    audioCodecs.has("opus") &&
+    demux.mseCodecs.some((codec) => videoCodecs.has(codec))
+  ) {
+    containers.add("mkv");
+  }
   const hdr = probeHdrProfiles(env);
   // Modern browsers decode at least 1080p streams and scale cleanly in the compositor
   // even when the display or viewport height is 720p/768p.
@@ -207,6 +215,7 @@ export async function probeBrowserCapabilities(
     diagnostics: {
       html5VideoAvailable,
       hdrDisplaySupported: hdr.hdrDisplaySupported,
+      demux,
     },
   };
 }
