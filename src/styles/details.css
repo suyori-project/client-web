@@ -214,7 +214,7 @@
 
 .settings-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   gap: 1.25rem;
 }
 
@@ -255,4 +255,19 @@
 .oauth-connect-row input {
   flex: 1;
   min-width: 180px;
+}
+
+.profile-row {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.top-nav .nav-right select {
+  max-width: min(16rem, 70vw);
+}
+
+@media (max-width: 760px) {
+  .top-nav {
+    flex-wrap: wrap;
+  }
 }

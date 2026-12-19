@@ -81,7 +81,14 @@
   border-radius: 4px;
 }
 
-.version-picker:has(.version-drawer) {
+.quick-filters [aria-pressed="true"] {
+  background: rgba(124, 108, 242, 0.22);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.version-picker:has(.version-drawer),
+.version-picker:has(.quick-filters) {
   flex: 1 1 100%;
   min-width: 0;
 }

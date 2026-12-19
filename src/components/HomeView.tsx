@@ -24,6 +24,7 @@ const PLACEMENTS: ReadonlyArray<{ id: PlacementName; label: string }> = [
 export interface HomeViewProps {
   client: SuyoriConnectClient;
   profileId: string;
+  defaultDomain?: MediaDomain;
   onSelectMedia: (media: CanonicalMedia) => void;
 }
 
@@ -52,8 +53,21 @@ export function formatDomain(domain?: MediaDomain): string {
   }
 }
 
-export function HomeView({ client, profileId, onSelectMedia }: HomeViewProps) {
-  const [placement, setPlacement] = useState<PlacementName>("home");
+const domainPlacements: Partial<Record<MediaDomain, PlacementName>> = {
+  MEDIA_DOMAIN_ANIME: "anime_home",
+  MEDIA_DOMAIN_SHOW: "shows_home",
+  MEDIA_DOMAIN_MOVIE: "movies_home",
+};
+
+export function HomeView({
+  client,
+  profileId,
+  defaultDomain,
+  onSelectMedia,
+}: HomeViewProps) {
+  const [placement, setPlacement] = useState<PlacementName>(
+    (defaultDomain && domainPlacements[defaultDomain]) ?? "home",
+  );
   const [shelves, setShelves] = useState<RenderedShelf[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

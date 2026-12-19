@@ -55,19 +55,42 @@ function parseEvent(input: Progress, owner: string): Progress | undefined {
   };
 }
 
-/** One storage entry per event avoids losing another tab's writes. The server
- * handles duplicate deliveries by idempotency key, including after a crash
- * between an accepted RPC and removal of its local entry. */
-export function createProgressQueue(scope: ProgressScope) {
-  const { client, userId, profileId, serverBaseUrl, onChange, onWatched } =
-    scope;
+type ProgressOwner = Pick<
+  ProgressScope,
+  "userId" | "profileId" | "serverBaseUrl"
+>;
+
+function progressPrefix({ userId, profileId, serverBaseUrl }: ProgressOwner) {
   if (!identifier(userId) || !identifier(profileId))
     throw new Error("Invalid progress scope.");
   const server = new URL(serverBaseUrl || "/", location.origin);
   const service = encodeURIComponent(
     server.origin + server.pathname.replace(/\/+$/, ""),
   );
-  const prefix = `suyori.progress.v1:${service}:${userId}:${profileId}:`;
+  return `suyori.progress.v1:${service}:${userId}:${profileId}:`;
+}
+
+// Only discard records after the owner has confirmed deletion and the
+// profile RPC has succeeded. Switching profiles still retains queued events.
+export function discardProgress(scope: ProgressOwner): boolean {
+  try {
+    const prefix = progressPrefix(scope);
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(prefix)) localStorage.removeItem(key);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** One storage entry per event avoids losing another tab's writes. The server
+ * handles duplicate deliveries by idempotency key, including after a crash
+ * between an accepted RPC and removal of its local entry. */
+export function createProgressQueue(scope: ProgressScope) {
+  const { client, profileId, onChange, onWatched } = scope;
+  const prefix = progressPrefix(scope);
   const pending = new Map<string, Progress>();
   let warning: string | undefined;
   let disposed = false;

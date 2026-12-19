@@ -310,6 +310,7 @@ export function PlayerView({
 
         {playback && (
           <VersionPicker
+            key={JSON.stringify([profileId, canonicalMediaId, canonicalEpisodeId])}
             playback={playback}
             disabled={loading}
             onChoose={selectVersion}

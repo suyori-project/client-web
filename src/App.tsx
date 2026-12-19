@@ -38,6 +38,58 @@ function pickInitialEpisode(
 
 export function App() {
   const [tab, setTab] = useState<ActiveTab>("home");
+  const openSettings = useCallback(() => setTab("settings"), []);
+  const session = useSession(openSettings);
+  if (!session.initialCheckDone && session.checkingSession) {
+    return (
+      <main className="app-frame">
+        <section className="auth-shell" aria-label="Session check">
+          <div className="panel auth-card">
+            <span className="brand-mark">Suyori</span>
+            <p className="muted">Restoring session...</p>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  if (!session.authenticated || !session.user) {
+    return (
+      <main className="app-frame">
+        <LoginView
+          client={session.client}
+          serverBaseUrl={session.serverBaseUrl}
+          onServerBaseUrlChange={session.handleServerUrlChange}
+          onAuthenticated={session.handleAuthenticated}
+        />
+      </main>
+    );
+  }
+
+  return (
+    <Viewer
+      key={JSON.stringify([
+        session.user.userId,
+        session.activeProfile?.profileId,
+      ])}
+      tab={tab}
+      setTab={setTab}
+      session={session}
+    />
+  );
+}
+
+// A different viewer must never inherit a detail request, library entry,
+// search result or playback position from the last profile.
+function Viewer({
+  tab: requestedTab,
+  setTab,
+  session,
+}: {
+  tab: ActiveTab;
+  setTab: (value: ActiveTab) => void;
+  session: ReturnType<typeof useSession>;
+}) {
   const [selectedMedia, setSelectedMedia] = useState<CanonicalMedia | null>(
     null,
   );
@@ -48,8 +100,6 @@ export function App() {
   const [detailLoading, setDetailLoading] = useState(false);
   const detailRequestIdRef = useRef(0);
 
-  const openSettings = useCallback(() => setTab("settings"), []);
-  const session = useSession(openSettings);
   const progress = useProgressQueue(session, (mediaId) => {
     if (selectedMedia?.ref?.canonicalId === mediaId) {
       void refreshSelectedMedia(mediaId);
@@ -134,33 +184,10 @@ export function App() {
     setTab("home");
   }
 
-  if (!session.initialCheckDone && session.checkingSession) {
-    return (
-      <main className="app-frame">
-        <section className="auth-shell" aria-label="Session check">
-          <div className="panel auth-card">
-            <span className="brand-mark">Suyori</span>
-            <p className="muted">Restoring session...</p>
-          </div>
-        </section>
-      </main>
-    );
-  }
-
-  if (!session.authenticated || !session.user) {
-    return (
-      <main className="app-frame">
-        <LoginView
-          client={session.client}
-          serverBaseUrl={session.serverBaseUrl}
-          onServerBaseUrlChange={session.handleServerUrlChange}
-          onAuthenticated={session.handleAuthenticated}
-        />
-      </main>
-    );
-  }
-
   const { activeProfile, user } = session;
+  if (!user) return null;
+  const tab =
+    requestedTab === "detail" && !selectedMedia ? "home" : requestedTab;
 
   return (
     <div className="app-frame">
@@ -198,7 +225,7 @@ export function App() {
         </div>
 
         <div className="nav-right">
-          {session.profiles.length > 0 && (
+          {session.profiles.length > 1 && (
             <select
               aria-label="Active profile"
               data-testid="profile-selector"
@@ -249,7 +276,16 @@ export function App() {
         )}
         {session.profileError && (
           <div className="banner banner-error" role="alert">
-            {session.profileError}
+            {session.profileError}{" "}
+            {!activeProfile && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => void session.refreshProfiles()}
+              >
+                Retry
+              </button>
+            )}
           </div>
         )}
 
@@ -257,6 +293,7 @@ export function App() {
           <HomeView
             client={session.client}
             profileId={activeProfile.profileId}
+            defaultDomain={activeProfile.defaultDomain}
             onSelectMedia={(m) => void handleSelectMedia(m)}
           />
         )}
@@ -299,7 +336,13 @@ export function App() {
           <ProfileSettings
             client={session.client}
             profile={activeProfile}
+            profiles={session.profiles}
+            canCreate={Boolean(
+              user.canManageMultipleProfiles || !user.roles?.length,
+            )}
+            onProfileCreated={session.handleProfileCreated}
             onProfileUpdated={session.handleProfileUpdated}
+            onProfileDeleted={session.handleProfileDeleted}
             onRefreshProfiles={() => void session.refreshProfiles()}
           />
         )}

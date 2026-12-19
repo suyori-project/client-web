@@ -1,6 +1,11 @@
-import { useEffect, useState } from "react";
-import type { SuyoriConnectClient } from "../api/connectClient.ts";
-import type { PlaybackPreferences, Profile } from "../api/types.ts";
+import { useState } from "react";
+import {
+  ConnectRpcError,
+  type SuyoriConnectClient,
+} from "../api/connectClient.ts";
+import type { Profile } from "../api/types.ts";
+import { ManageProfiles } from "./ManageProfiles.tsx";
+import { ProfileEditor, type ProfileChanges } from "./ProfileEditor.tsx";
 import { LibrarySyncPanel } from "./LibrarySyncPanel.tsx";
 
 export const TRACKER_OAUTH_STORAGE_KEY = "suyori_tracker_oauth";
@@ -8,94 +13,83 @@ export const TRACKER_OAUTH_STORAGE_KEY = "suyori_tracker_oauth";
 export interface ProfileSettingsProps {
   client: SuyoriConnectClient;
   profile: Profile;
+  profiles: Profile[];
+  canCreate: boolean;
+  onProfileCreated: (profile: Profile) => void;
+  onProfileDeleted: (profileId: string) => void;
   onProfileUpdated: (profile: Profile) => void;
   onRefreshProfiles?: () => void;
 }
 
-function parseLangList(raw: string): string[] {
-  return raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
-}
-
-const DEFAULT_PREFS: PlaybackPreferences = {
-  preferredAudioLanguages: ["ja", "en"],
-  preferredSubtitleLanguages: ["en"],
-  autoSkipIntro: false,
-  autoSkipOutro: false,
-  preferOriginalAudio: true,
-};
-
-/**
- * Personal profile settings — STRICTLY limited to playback preferences,
- * self-service tracker OAuth linking, and personal library sync/conflict resolution.
- * Zero operational or server configuration UI.
- */
 export function ProfileSettings({
   client,
   profile,
+  profiles,
+  canCreate,
+  onProfileCreated,
   onProfileUpdated,
+  onProfileDeleted,
   onRefreshProfiles,
 }: ProfileSettingsProps) {
-  const prefs = profile.playbackPreferences ?? DEFAULT_PREFS;
-
-  const [audioLangs, setAudioLangs] = useState(
-    prefs.preferredAudioLanguages.join(", "),
-  );
-  const [subLangs, setSubLangs] = useState(
-    prefs.preferredSubtitleLanguages.join(", "),
-  );
-  const [preferOriginalAudio, setPreferOriginalAudio] = useState(
-    prefs.preferOriginalAudio,
-  );
-  const [autoSkipIntro, setAutoSkipIntro] = useState(prefs.autoSkipIntro);
-  const [autoSkipOutro, setAutoSkipOutro] = useState(prefs.autoSkipOutro);
-
+  const [editingId, setEditingId] = useState("");
+  const editing = profiles.find((p) => p.profileId === editingId);
   const [trackerPluginId, setTrackerPluginId] = useState("library_anilist");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Keep preference fields synced if user switches active profile
-  useEffect(() => {
-    const next = profile.playbackPreferences ?? DEFAULT_PREFS;
-    setAudioLangs(next.preferredAudioLanguages.join(", "));
-    setSubLangs(next.preferredSubtitleLanguages.join(", "));
-    setPreferOriginalAudio(next.preferOriginalAudio);
-    setAutoSkipIntro(next.autoSkipIntro);
-    setAutoSkipOutro(next.autoSkipOutro);
-  }, [profile.profileId, profile.playbackPreferences]);
-
-  async function handleSavePreferences(e: React.FormEvent) {
-    e.preventDefault();
+  async function change(run: () => Promise<void>, success: string) {
+    if (saving) return false;
     setSaving(true);
     setError(null);
     setMessage(null);
     try {
-      const res = await client.profile.updatePlaybackPreferences({
-        profileId: profile.profileId,
-        preferences: {
-          preferredAudioLanguages: parseLangList(audioLangs),
-          preferredSubtitleLanguages: parseLangList(subLangs),
-          autoSkipIntro,
-          autoSkipOutro,
-          preferOriginalAudio,
-        },
-      });
-      if (res.profile) {
-        onProfileUpdated(res.profile);
-        setMessage("Playback preferences updated.");
-      }
+      await run();
+      setEditingId("");
+      setMessage(success);
+      return true;
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Failed to save playback preferences.",
-      );
+      const code = err instanceof ConnectRpcError && err.code;
+      if (code === "failed_precondition") {
+        setError(
+          "Choose a different default profile before deleting this one.",
+        );
+      } else if (code === "permission_denied") {
+        setError("Your account cannot make this profile change.");
+      } else {
+        setError("Could not save the profile change. Please try again.");
+      }
+      return false;
     } finally {
       setSaving(false);
     }
+  }
+
+  function accept(saved?: Profile, expectedId?: string) {
+    if (
+      !saved?.profileId ||
+      saved.userId !== profile.userId ||
+      (expectedId && expectedId !== saved.profileId)
+    ) {
+      throw new Error("Unexpected profile response");
+    }
+    if (expectedId) onProfileUpdated(saved);
+    else onProfileCreated(saved);
+  }
+
+  function save(request: ProfileChanges) {
+    void change(
+      async () => {
+        const result = editing
+          ? await client.profile.updateProfile(request)
+          : await client.profile.updatePlaybackPreferences({
+              profileId: request.profileId,
+              preferences: request.playbackPreferences,
+            });
+        accept(result.profile, request.profileId);
+      },
+      editing ? "Profile updated." : "Playback preferences updated.",
+    );
   }
 
   async function handleStartTrackerOAuth() {
@@ -156,78 +150,57 @@ export function ProfileSettings({
 
   return (
     <div className="settings-stack">
+      <ManageProfiles
+        profiles={profiles}
+        activeId={profile.profileId}
+        canCreate={canCreate}
+        busy={saving}
+        onEdit={(id) => {
+          setEditingId(id);
+          setError(null);
+          setMessage(null);
+        }}
+        onCreate={(name) =>
+          change(async () => {
+            const result = await client.profile.createProfile({ name });
+            accept(result.profile);
+          }, "Profile created.")
+        }
+        onDelete={(profileId) =>
+          change(async () => {
+            await client.profile.deleteProfile({ profileId });
+            onProfileDeleted(profileId);
+          }, "Profile deleted.")
+        }
+      />
+      {message && (
+        <div role="status" className="banner banner-info">
+          {message}
+        </div>
+      )}
+      {error && (
+        <div className="banner banner-error" role="alert">
+          {error}
+        </div>
+      )}
       <div className="settings-grid">
-        <section className="panel">
-          <h2>Playback Preferences</h2>
-          <p className="muted">
-            Personal audio, subtitle, and skip defaults for profile{" "}
-            <strong>{profile.name}</strong>.
-          </p>
-
-          <form className="settings-form" onSubmit={handleSavePreferences}>
-            <label className="field">
-              <span>Preferred Audio Languages (comma-separated ISO codes)</span>
-              <input
-                type="text"
-                value={audioLangs}
-                onChange={(e) => setAudioLangs(e.target.value)}
-                placeholder="ja, en"
-              />
-            </label>
-
-            <label className="field">
-              <span>Preferred Subtitle Languages</span>
-              <input
-                type="text"
-                value={subLangs}
-                onChange={(e) => setSubLangs(e.target.value)}
-                placeholder="en"
-              />
-            </label>
-
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={preferOriginalAudio}
-                onChange={(e) => setPreferOriginalAudio(e.target.checked)}
-              />
-              <span>Prefer original release audio track</span>
-            </label>
-
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={autoSkipIntro}
-                onChange={(e) => setAutoSkipIntro(e.target.checked)}
-              />
-              <span>Automatically skip intro segments</span>
-            </label>
-
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={autoSkipOutro}
-                onChange={(e) => setAutoSkipOutro(e.target.checked)}
-              />
-              <span>Automatically skip outro segments</span>
-            </label>
-
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={saving}
-            >
-              {saving ? "Saving..." : "Save Preferences"}
-            </button>
-          </form>
-        </section>
-
+        <ProfileEditor
+          key={editing?.profileId ?? "preferences"}
+          profile={editing ?? profile}
+          editing={Boolean(editing)}
+          busy={saving}
+          onSubmit={save}
+          onCancel={() => {
+            setEditingId("");
+            setError(null);
+          }}
+        />
         <section className="panel">
           <h2>Linked Library Trackers</h2>
           <p className="muted">
-            Connect your personal external tracker accounts via OAuth.
-            Declaratively managed bindings are controlled by your server
-            configuration.
+            Connect external tracker accounts for{" "}
+            <strong>{profile.name}</strong> via OAuth. Declaratively managed
+            bindings are controlled by your server configuration.
           </p>
 
           {(profile.trackerLinks ?? []).length === 0 ? (
@@ -281,13 +254,6 @@ export function ProfileSettings({
               Link Tracker via OAuth
             </button>
           </div>
-
-          {message && <div className="banner banner-info">{message}</div>}
-          {error && (
-            <div className="banner banner-error" role="alert">
-              {error}
-            </div>
-          )}
         </section>
       </div>
 

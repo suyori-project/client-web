@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectRpcError, SuyoriConnectClient } from "../api/connectClient.ts";
-import { createProgressQueue } from "../player/progressQueue.ts";
+import {
+  createProgressQueue,
+  discardProgress,
+} from "../player/progressQueue.ts";
 
 const event = {
   profileId: "profile-a",
@@ -111,6 +114,22 @@ describe("offline progress", () => {
       "progress-1",
       "progress-2",
     ]);
+  });
+
+  it("discards only the confirmed profile's own local events", () => {
+    online = false;
+    start().enqueue(event);
+    start({ userId: "other" }).enqueue(event);
+    start({ profileId: "profile-b" }).enqueue({
+      ...event,
+      profileId: "profile-b",
+    });
+    start({ serverBaseUrl: "https://other.example.org" }).enqueue(event);
+    expect(localStorage.length).toBe(4);
+    expect(discardProgress(defaults)).toBe(true);
+    expect(localStorage.length).toBe(3);
+    expect(discardProgress(defaults)).toBe(true);
+    expect(localStorage.length).toBe(3);
   });
 
   it("aborts an in-flight replay on profile change and retains unconfirmed progress", async () => {
