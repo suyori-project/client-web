@@ -6,13 +6,10 @@ import {
 import type {
   CanonicalMedia,
   EpisodeMetadata,
-  MediaSegment,
-  ResolvePlaybackResponse,
+  PlaybackPreferences,
 } from "../api/types.ts";
-import {
-  probeBrowserCapabilities,
-  type BrowserCapabilityResult,
-} from "../player/capabilities.ts";
+import { usePlaybackSession } from "../player/usePlaybackSession.ts";
+import { SkipSegment } from "./SkipSegment.tsx";
 import { useSubtitleTrack } from "../player/useSubtitleTrack.ts";
 import { formatVideoPlaybackError } from "../player/videoError.ts";
 import { formatEpisodeCode } from "./EpisodeList.tsx";
@@ -28,24 +25,8 @@ export interface PlayerViewProps {
   media: CanonicalMedia;
   episode?: EpisodeMetadata;
   mediaReady?: boolean;
+  preferences?: PlaybackPreferences;
   onAutoMarkedWatched?: () => void;
-}
-
-function segmentLabel(segment: MediaSegment): string {
-  switch (segment.kind) {
-    case "MEDIA_SEGMENT_KIND_INTRO":
-      return "Skip Intro";
-    case "MEDIA_SEGMENT_KIND_OUTRO":
-      return "Skip Outro";
-    case "MEDIA_SEGMENT_KIND_RECAP":
-      return "Skip Recap";
-    case "MEDIA_SEGMENT_KIND_CREDITS":
-      return "Skip Credits";
-    case "MEDIA_SEGMENT_KIND_PREVIEW":
-      return "Skip Preview";
-    default:
-      return "Skip Segment";
-  }
 }
 
 export function PlayerView({
@@ -53,6 +34,7 @@ export function PlayerView({
   profileId,
   media,
   episode,
+  preferences,
   mediaReady = true,
   onAutoMarkedWatched,
 }: PlayerViewProps) {
@@ -62,124 +44,38 @@ export function PlayerView({
   const onAutoMarkedWatchedRef = useRef(onAutoMarkedWatched);
   onAutoMarkedWatchedRef.current = onAutoMarkedWatched;
 
-  const [capResult, setCapResult] = useState<BrowserCapabilityResult | null>(
-    null,
-  );
-  const [playback, setPlayback] = useState<ResolvePlaybackResponse | null>(null);
-  const [selectedSubtitleId, setSelectedSubtitleId] = useState<string>("");
+  const [following, setFollowing] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [showTrace, setShowTrace] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [videoError, setVideoError] = useState<string | null>(null);
 
   const canonicalMediaId = media.ref?.canonicalId ?? "";
   const canonicalEpisodeId = episode?.episodeRef?.canonicalEpisodeId;
+  const {
+    playback,
+    selectedSubtitleId,
+    setSelectedSubtitleId,
+    loading,
+    error,
+  } = usePlaybackSession(client, {
+    profileId,
+    canonicalMediaId,
+    canonicalEpisodeId,
+    mediaReady,
+  });
   const activeSessionId = playback?.primaryStream?.sessionId ?? "";
   const streamUrl = playback?.primaryStream?.streamUrl;
 
   useEffect(() => {
     setVideoError(null);
-  }, [streamUrl]);
-
-  // Probe real HTML5 <video> capabilities on mount
-  useEffect(() => {
-    let cancelled = false;
-    probeBrowserCapabilities().then((result) => {
-      if (!cancelled) {
-        setCapResult(result);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Resolve playback whenever media detail is ready and capabilities, profile,
-  // media, or episode changes
-  useEffect(() => {
-    if (!mediaReady) {
-      setPlayback(null);
-      setSelectedSubtitleId("");
-      setLoading(false);
-      setError(null);
-      setVideoError(null);
-      currentTimeRef.current = 0;
-      durationRef.current = 0;
-      setCurrentTime(0);
-      return;
-    }
-    if (!capResult || !profileId || !canonicalMediaId) return;
-    const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    setVideoError(null);
     currentTimeRef.current = 0;
     durationRef.current = 0;
     setCurrentTime(0);
-
-    client.playback
-      .resolvePlayback(
-        {
-          profileId,
-          canonicalMediaId,
-          canonicalEpisodeId,
-          client: capResult.capabilities,
-        },
-        controller.signal,
-      )
-      .then((res) => {
-        setPlayback(res);
-        const firstSub = res.subtitles?.[0];
-        setSelectedSubtitleId(firstSub?.trackId ?? "");
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) {
-          setPlayback(null);
-          setSelectedSubtitleId("");
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Unable to resolve playback stream.",
-          );
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      });
-
-    return () => controller.abort();
-  }, [
-    client,
-    capResult,
-    profileId,
-    canonicalMediaId,
-    canonicalEpisodeId,
-    mediaReady,
-  ]);
-
-  // Release playback session on episode switch, media switch, or unmount
-  useEffect(() => {
-    if (!activeSessionId || !profileId) return;
-    return () => {
-      void client.playback
-        .stopPlaybackSession({
-          profileId,
-          playbackSessionId: activeSessionId,
-        })
-        .catch(() => {
-          // Best-effort cleanup on unmount or episode switch.
-        });
-    };
-  }, [client, profileId, activeSessionId]);
+  }, [streamUrl]);
 
   const selectedTrack = useMemo(
     () =>
-      (playback?.subtitles ?? []).find(
-        (t) => t.trackId === selectedSubtitleId,
-      ),
+      (playback?.subtitles ?? []).find((t) => t.trackId === selectedSubtitleId),
     [playback, selectedSubtitleId],
   );
 
@@ -189,6 +85,7 @@ export function PlayerView({
     selectedTrack,
     videoRef,
     currentTime,
+    playback?.fontUrls,
   );
 
   const reportProgress = useCallback(
@@ -219,13 +116,7 @@ export function PlayerView({
         // Non-fatal telemetry error; next heartbeat or lifecycle event will retry.
       }
     },
-    [
-      activeSessionId,
-      canonicalMediaId,
-      canonicalEpisodeId,
-      client,
-      profileId,
-    ],
+    [activeSessionId, canonicalMediaId, canonicalEpisodeId, client, profileId],
   );
 
   // Periodic 10s progress heartbeat while playing
@@ -239,20 +130,6 @@ export function PlayerView({
     }, PROGRESS_HEARTBEAT_MS);
     return () => window.clearInterval(timer);
   }, [activeSessionId, reportProgress]);
-
-  const activeSegment = useMemo(() => {
-    const segments = playback?.segments ?? [];
-    return segments.find(
-      (seg) => currentTime >= seg.startSeconds && currentTime < seg.endSeconds,
-    );
-  }, [playback, currentTime]);
-
-  function handleSkipSegment(segment: MediaSegment) {
-    if (videoRef.current) {
-      videoRef.current.currentTime = segment.endSeconds;
-      setCurrentTime(segment.endSeconds);
-    }
-  }
 
   return (
     <section className="panel player-panel" aria-label="Video player">
@@ -375,14 +252,14 @@ export function PlayerView({
           </div>
         )}
 
-        {activeSegment && (
-          <button
-            type="button"
-            className="skip-segment-btn"
-            onClick={() => handleSkipSegment(activeSegment)}
-          >
-            {segmentLabel(activeSegment)}
-          </button>
+        {!following && playback?.segments && (
+          <SkipSegment
+            key={activeSessionId}
+            videoRef={videoRef}
+            segments={playback.segments}
+            preferences={preferences}
+            currentTime={currentTime}
+          />
         )}
       </div>
 
@@ -397,7 +274,8 @@ export function PlayerView({
             <option value="">Off</option>
             {(playback?.subtitles ?? []).map((track) => (
               <option key={track.trackId} value={track.trackId}>
-                {track.label} ({track.language} · {track.format.toUpperCase()})
+                {track.label} ({track.language} ·{" "}
+                {(track.format || "text").toUpperCase()})
               </option>
             ))}
           </select>
@@ -424,14 +302,17 @@ export function PlayerView({
         )}
       </div>
 
-      <WatchTogetherBar
-        client={client}
-        profileId={profileId}
-        canonicalMediaId={canonicalMediaId}
-        canonicalEpisodeId={canonicalEpisodeId}
-        videoRef={videoRef}
-        currentTime={currentTime}
-      />
+      {activeSessionId && (
+        <WatchTogetherBar
+          key={[profileId, canonicalMediaId, canonicalEpisodeId].join(":")}
+          client={client}
+          profileId={profileId}
+          canonicalMediaId={canonicalMediaId}
+          canonicalEpisodeId={canonicalEpisodeId}
+          videoRef={videoRef}
+          onFollowing={setFollowing}
+        />
+      )}
 
       {showTrace && <FallbackTraceDrawer trace={playback?.trace} />}
     </section>

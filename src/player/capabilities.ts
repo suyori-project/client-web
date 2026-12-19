@@ -1,5 +1,7 @@
 import type { ClientCapabilities, HdrProfile } from "../api/types.ts";
 
+import { supportsStyledSubtitles } from "./assRenderer.ts";
+
 export type RendererMode = "html5";
 
 export interface VideoElementProbeLike {
@@ -12,6 +14,7 @@ export interface CapabilityProbeEnv {
   matchMedia?: (query: string) => { matches: boolean };
   screenHeight?: number;
   maxAudioChannels?: number;
+  styledSubtitles?: boolean;
 }
 
 export interface CapabilityDiagnostics {
@@ -31,11 +34,19 @@ const HTML_CONTAINER_PROBES: ReadonlyArray<{
 }> = [
   {
     container: "mp4",
-    mimes: ['video/mp4; codecs="avc1.640028, mp4a.40.2"', "video/mp4"],
+    mimes: [
+      'video/mp4; codecs="avc1.640028, mp4a.40.2"',
+      'video/mp4; codecs="av01.0.08M.08, opus"',
+      "video/mp4",
+    ],
   },
   {
     container: "webm",
-    mimes: ['video/webm; codecs="vp9, opus"', "video/webm"],
+    mimes: [
+      'video/webm; codecs="vp9, opus"',
+      'video/webm; codecs="av01.0.08M.08, opus"',
+      "video/webm",
+    ],
   },
   {
     container: "mkv",
@@ -73,7 +84,10 @@ const HTML_AUDIO_CODEC_PROBES: ReadonlyArray<{
   mimes: string[];
 }> = [
   { canonical: "aac", mimes: ['audio/mp4; codecs="mp4a.40.2"'] },
-  { canonical: "opus", mimes: ['audio/webm; codecs="opus"'] },
+  {
+    canonical: "opus",
+    mimes: ['audio/webm; codecs="opus"', 'audio/mp4; codecs="opus"'],
+  },
   { canonical: "flac", mimes: ["audio/flac", 'audio/mp4; codecs="flac"'] },
   { canonical: "eac3", mimes: ['audio/mp4; codecs="ec-3"'] },
   { canonical: "ac3", mimes: ['audio/mp4; codecs="ac-3"'] },
@@ -88,9 +102,12 @@ function defaultEnv(): CapabilityProbeEnv {
   return {
     clientId: "suyori-client-web",
     createVideoElement: () =>
-      typeof g.document !== "undefined" ? g.document.createElement("video") : null,
+      typeof g.document !== "undefined"
+        ? g.document.createElement("video")
+        : null,
     matchMedia:
-      typeof g.window !== "undefined" && typeof g.window.matchMedia === "function"
+      typeof g.window !== "undefined" &&
+      typeof g.window.matchMedia === "function"
         ? (q: string) => g.window!.matchMedia(q)
         : undefined,
     screenHeight:
@@ -98,6 +115,7 @@ function defaultEnv(): CapabilityProbeEnv {
         ? Math.round(g.window.screen.height * (g.window.devicePixelRatio || 1))
         : 1080,
     maxAudioChannels: 2,
+    styledSubtitles: supportsStyledSubtitles(),
   };
 }
 
@@ -158,17 +176,6 @@ export async function probeBrowserCapabilities(
     }
   }
 
-  // Ensure safe baseline container/codecs in headless environments.
-  if (containers.size === 0) {
-    containers.add("mp4");
-  }
-  if (videoCodecs.size === 0) {
-    videoCodecs.add("h264");
-  }
-  if (audioCodecs.size === 0) {
-    audioCodecs.add("aac");
-  }
-
   const hdr = probeHdrProfiles(env);
   // Modern browsers decode at least 1080p streams and scale cleanly in the compositor
   // even when the display or viewport height is 720p/768p.
@@ -181,11 +188,13 @@ export async function probeBrowserCapabilities(
     directContainers: Array.from(containers),
     videoCodecs: Array.from(videoCodecs),
     audioCodecs: Array.from(audioCodecs),
-    subtitleFormats: ["vtt", "srt", "ass"],
+    subtitleFormats: env.styledSubtitles
+      ? ["webvtt", "vtt", "srt", "ass", "ssa"]
+      : ["webvtt", "vtt", "srt"],
     hdrProfiles: hdr.profiles,
     maxHeight,
     maxAudioChannels: env.maxAudioChannels ?? 2,
-    supportsEmbeddedFonts: false,
+    supportsEmbeddedFonts: Boolean(env.styledSubtitles),
     supportsChapters: true,
     supportsDirectRedirect: true,
     supportsCustomHeaders: false,

@@ -43,6 +43,23 @@ function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
 }
 
+// The public LibraryService uses FieldMask. Core turns these masked,
+// absent optionals into explicit clear flags on its tracker requests.
+function encodeLibraryUpdate(request: T.UpdateLibraryEntryRequest) {
+  const { clearNotes, clearScore, ...wire } = request;
+  if (!clearNotes && !clearScore) return wire;
+  const mask = new Set(wire.updateMask?.split(",").filter(Boolean));
+  if (clearNotes) {
+    mask.add("notes");
+    delete wire.notes;
+  }
+  if (clearScore) {
+    mask.add("scoreNormalized");
+    delete wire.scoreNormalized;
+  }
+  return { ...wire, updateMask: [...mask].join(",") };
+}
+
 /**
  * Typed ConnectRPC JSON client strictly scoped to the 7 Suyori Public API services
  * (`suyori.api.v1.*`). Sends `credentials: "include"` on every call for cookie-backed
@@ -119,7 +136,8 @@ export class SuyoriConnectClient {
       const errBody = parsed as ConnectErrorBody;
       throw new ConnectRpcError(
         errBody.code ?? "unknown",
-        errBody.message ?? `ConnectRPC request failed with HTTP ${response.status}`,
+        errBody.message ??
+          `ConnectRPC request failed with HTTP ${response.status}`,
         response.status,
       );
     }
@@ -218,10 +236,16 @@ export class SuyoriConnectClient {
       T.ListLibraryEntriesRequest,
       T.ListLibraryEntriesResponse
     >("LibraryService", "ListLibraryEntries"),
-    updateLibraryEntry: this.rpc<
-      T.UpdateLibraryEntryRequest,
-      T.UpdateLibraryEntryResponse
-    >("LibraryService", "UpdateLibraryEntry"),
+    updateLibraryEntry: (
+      req: T.UpdateLibraryEntryRequest,
+      signal?: AbortSignal,
+    ) =>
+      this.call<T.UpdateLibraryEntryRequest, T.UpdateLibraryEntryResponse>(
+        "LibraryService",
+        "UpdateLibraryEntry",
+        encodeLibraryUpdate(req),
+        signal,
+      ),
     deleteLibraryEntry: this.rpc<
       T.DeleteLibraryEntryRequest,
       T.DeleteLibraryEntryResponse
@@ -290,6 +314,20 @@ export class SuyoriConnectClient {
 
   // 7. WatchTogetherService
   readonly watchTogether = {
+    getServerTime: this.emptyRpc<{ serverTime: string }>(
+      "WatchTogetherService",
+      "GetServerTime",
+    ),
+    connect: ({ profileId, roomId }: T.JoinWatchTogetherRoomRequest) => {
+      const url = new URL(
+        `${this.baseUrl}/ws/watch-together/${encodeURIComponent(roomId)}`,
+        window.location.href,
+      );
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      url.searchParams.set("profile_id", profileId);
+      // The browser supplies the HttpOnly session cookie on the handshake.
+      return new WebSocket(url);
+    },
     createWatchTogetherRoom: this.rpc<
       T.CreateWatchTogetherRoomRequest,
       T.CreateWatchTogetherRoomResponse

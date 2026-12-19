@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import type { SuyoriConnectClient } from "../api/connectClient.ts";
 import type { SubtitleTrack } from "../api/types.ts";
+import { fetchMediaAsset, mountAss, readAssetBytes } from "./assRenderer.ts";
 import {
   decodeSubtitlePayload,
   findActiveCueText,
@@ -15,17 +16,15 @@ export interface UseSubtitleTrackResult {
   subtitleError: string | null;
 }
 
-/**
- * Fetches the active subtitle track via `PlaybackService/FetchSubtitle`, converts
- * SRT/ASS/VTT payloads to a WebVTT Blob URL (revoking on change/unmount), activates
- * the mounted `<track>` on `<video>`, and exposes the current active cue text.
- */
+/** Styled tracks use libass. Native WebVTT handles WebVTT, converted
+ * SRT, and a readable fallback when the worker cannot start. */
 export function useSubtitleTrack(
   client: SuyoriConnectClient,
   profileId: string,
   selectedTrack: SubtitleTrack | undefined,
   videoRef: RefObject<HTMLVideoElement | null>,
   currentTime: number,
+  sharedFontUrls?: string[],
 ): UseSubtitleTrackResult {
   const [subtitleBlobUrl, setSubtitleBlobUrl] = useState<string | null>(null);
   const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
@@ -35,57 +34,70 @@ export function useSubtitleTrack(
   useEffect(() => {
     setNativeActiveCue("");
     setSubtitleError(null);
-
-    if (!selectedTrack || !profileId) {
-      setSubtitleBlobUrl(null);
-      setSubtitleCues([]);
-      return;
-    }
+    setSubtitleBlobUrl(null);
+    setSubtitleCues([]);
+    const video = videoRef.current;
+    if (!selectedTrack || !profileId || !video) return;
 
     const controller = new AbortController();
+    const { signal } = controller;
     let createdBlobUrl: string | null = null;
-
-    client.playback
-      .fetchSubtitle(
-        {
-          profileId,
-          sourcePluginId: selectedTrack.sourcePluginId ?? "",
-          trackId: selectedTrack.trackId,
-        },
-        controller.signal,
-      )
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        const rawText = decodeSubtitlePayload(res.payload ?? "");
-        const vtt = normalizeToWebVtt(
-          rawText,
-          res.format || selectedTrack.format,
-          res.contentType,
-        );
+    const load = async (track: SubtitleTrack) => {
+      const res = track.url
+        ? {
+            payload: new TextDecoder().decode(
+              await readAssetBytes(
+                await fetchMediaAsset(track.url, signal),
+                16 * 1024 * 1024,
+              ),
+            ),
+            format: track.format,
+          }
+        : await client.playback.fetchSubtitle(
+            {
+              profileId,
+              sourcePluginId: track.sourcePluginId ?? "",
+              trackId: track.trackId,
+            },
+            signal,
+          );
+      if (signal.aborted) return;
+      const rawText = decodeSubtitlePayload(res.payload ?? "");
+      const format = (res.format || track.format || "").toLowerCase();
+      const native = () => {
+        if (signal.aborted || createdBlobUrl) return;
+        const vtt = normalizeToWebVtt(rawText, format, res.contentType);
         const blob = new Blob([vtt], { type: "text/vtt;charset=utf-8" });
         createdBlobUrl = URL.createObjectURL(blob);
         setSubtitleCues(parseWebVttCues(vtt));
         setSubtitleBlobUrl(createdBlobUrl);
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) {
-          setSubtitleBlobUrl(null);
-          setSubtitleCues([]);
-          setSubtitleError(
-            err instanceof Error
-              ? err.message
-              : "Unable to load selected subtitle track.",
-          );
-        }
-      });
-
-    return () => {
-      controller.abort();
-      if (createdBlobUrl) {
-        URL.revokeObjectURL(createdBlobUrl);
+      };
+      if (
+        format === "ass" ||
+        format === "ssa" ||
+        /^\[Script Info\]/im.test(rawText)
+      ) {
+        const fallback = () => {
+          if (signal.aborted) return;
+          setSubtitleError("Styled subtitles unavailable. Showing plain text.");
+          native();
+        };
+        const fonts = [...(track.fontUrls ?? []), ...(sharedFontUrls ?? [])];
+        await mountAss(video, rawText, fonts, signal, fallback).catch(fallback);
+      } else {
+        native();
       }
     };
-  }, [client, profileId, selectedTrack]);
+
+    void load(selectedTrack).catch(() => {
+      if (!signal.aborted)
+        setSubtitleError("Unable to load the selected subtitle track.");
+    });
+    return () => {
+      controller.abort();
+      if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
+    };
+  }, [client, profileId, selectedTrack, sharedFontUrls, videoRef]);
 
   useEffect(() => {
     const video = videoRef.current;

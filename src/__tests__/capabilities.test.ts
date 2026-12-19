@@ -9,8 +9,8 @@ describe("probeBrowserCapabilities", () => {
           if (
             mime.includes("video/mp4") ||
             mime.includes("video/webm") ||
-            mime.includes("audio/mp4; codecs=\"mp4a.40.2\"") ||
-            mime.includes("audio/webm; codecs=\"opus\"")
+            mime.includes('audio/mp4; codecs="mp4a.40.2"') ||
+            mime.includes('audio/webm; codecs="opus"')
           ) {
             return "probably";
           }
@@ -24,6 +24,7 @@ describe("probeBrowserCapabilities", () => {
       }),
       screenHeight: 2160,
       maxAudioChannels: 6,
+      styledSubtitles: true,
     });
 
     expect(result.rendererMode).toBe("html5");
@@ -36,7 +37,7 @@ describe("probeBrowserCapabilities", () => {
       playerEngine: "html5-video",
       maxHeight: 2160,
       maxAudioChannels: 6,
-      supportsEmbeddedFonts: false,
+      supportsEmbeddedFonts: true,
       supportsChapters: true,
       supportsDirectRedirect: true,
       supportsCustomHeaders: false,
@@ -51,7 +52,13 @@ describe("probeBrowserCapabilities", () => {
     expect(result.capabilities.audioCodecs).toEqual(
       expect.arrayContaining(["aac", "opus"]),
     );
-    expect(result.capabilities.subtitleFormats).toContain("vtt");
+    expect(result.capabilities.subtitleFormats).toEqual([
+      "webvtt",
+      "vtt",
+      "srt",
+      "ass",
+      "ssa",
+    ]);
     expect(result.capabilities.hdrProfiles).toEqual([
       "HDR_PROFILE_SDR",
       "HDR_PROFILE_HDR10",
@@ -59,7 +66,7 @@ describe("probeBrowserCapabilities", () => {
     ]);
   });
 
-  it("produces safe SDR baseline capabilities when document/video element is unavailable", async () => {
+  it("does not fabricate codecs, container or styled subtitle support without browser APIs", async () => {
     const result = await probeBrowserCapabilities({
       createVideoElement: () => null,
       matchMedia: () => ({ matches: false }),
@@ -69,10 +76,15 @@ describe("probeBrowserCapabilities", () => {
     expect(result.rendererMode).toBe("html5");
     expect(result.diagnostics.html5VideoAvailable).toBe(false);
     expect(result.diagnostics.hdrDisplaySupported).toBe(false);
-    expect(result.capabilities.directContainers).toEqual(["mp4"]);
-    expect(result.capabilities.videoCodecs).toEqual(["h264"]);
-    expect(result.capabilities.audioCodecs).toEqual(["aac"]);
-    expect(result.capabilities.subtitleFormats).toEqual(["vtt", "srt", "ass"]);
+    expect(result.capabilities.directContainers).toEqual([]);
+    expect(result.capabilities.videoCodecs).toEqual([]);
+    expect(result.capabilities.audioCodecs).toEqual([]);
+    expect(result.capabilities.subtitleFormats).toEqual([
+      "webvtt",
+      "vtt",
+      "srt",
+    ]);
+    expect(result.capabilities.supportsEmbeddedFonts).toBe(false);
     expect(result.capabilities.hdrProfiles).toEqual(["HDR_PROFILE_SDR"]);
     expect(result.capabilities.supportsCustomHeaders).toBe(false);
     expect(result.capabilities.maxBitDepth).toBe(8);
@@ -104,6 +116,21 @@ describe("probeBrowserCapabilities", () => {
     expect(result.capabilities.videoCodecs).toEqual(["h264"]);
     expect(result.capabilities.audioCodecs).toEqual(["aac"]);
     expect(result.capabilities.supportsCustomHeaders).toBe(false);
+  });
+
+  it("can negotiate AV1 + Opus in MP4 independently of WebM or H.264/AAC", async () => {
+    const { capabilities } = await probeBrowserCapabilities({
+      createVideoElement: () => ({
+        canPlayType: (mime) =>
+          mime.includes("/mp4") &&
+          (mime.includes("av01") || mime.includes("opus"))
+            ? "probably"
+            : "",
+      }),
+    });
+    expect(capabilities.directContainers).toEqual(["mp4"]);
+    expect(capabilities.videoCodecs).toEqual(["av1"]);
+    expect(capabilities.audioCodecs).toEqual(["opus"]);
   });
 
   it("floors maxHeight at 1080 so 720p displays still direct-play 1080p streams", async () => {

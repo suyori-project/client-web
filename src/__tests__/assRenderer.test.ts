@@ -1,0 +1,138 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mountAss } from "../player/assRenderer.ts";
+
+const { create, ready, setVideo, manualRender, destroy, terminate } =
+  vi.hoisted(() => ({
+    create: vi.fn(),
+    ready: vi.fn(async () => {}),
+    setVideo: vi.fn(async () => {}),
+    manualRender: vi.fn(async () => {}),
+    destroy: vi.fn(async () => {}),
+    terminate: vi.fn(),
+  }));
+
+vi.mock("jassub", () => ({
+  default: class {
+    _worker = Object.assign(new EventTarget(), { terminate });
+    ready = ready();
+    setVideo = setVideo;
+    manualRender = manualRender;
+    destroy = destroy;
+    constructor(options: unknown) {
+      create(options);
+    }
+  },
+}));
+
+describe("styled subtitle renderer lifetime", () => {
+  let video: HTMLVideoElement;
+  let controller: AbortController;
+
+  beforeEach(() => {
+    vi.stubGlobal("OffscreenCanvas", class {});
+    vi.stubGlobal("Worker", class {});
+    Object.defineProperty(
+      HTMLCanvasElement.prototype,
+      "transferControlToOffscreen",
+      {
+        configurable: true,
+        value: vi.fn(),
+      },
+    );
+    Object.defineProperty(document, "baseURI", {
+      configurable: true,
+      value: "https://media.example.org/",
+    });
+    video = document.createElement("video");
+    Object.defineProperties(video, {
+      videoWidth: { value: 640 },
+      videoHeight: { value: 360 },
+    });
+    video.currentTime = 2;
+    document.body.append(video);
+    controller = new AbortController();
+  });
+
+  afterEach(() => {
+    controller.abort();
+    video.remove();
+    Reflect.deleteProperty(
+      HTMLCanvasElement.prototype,
+      "transferControlToOffscreen",
+    );
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  it("loads a shared font once, paints paused seeks and removes the canvas on abort", async () => {
+    const fetchFont = vi.fn(async () => new Response(Uint8Array.of(1, 2)));
+    vi.stubGlobal("fetch", fetchFont);
+    const failed = vi.fn();
+    await mountAss(
+      video,
+      "[Script Info]",
+      ["/a.ttf", "/a.ttf"],
+      controller.signal,
+      failed,
+    );
+    expect(fetchFont).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subContent: "[Script Info]",
+        queryFonts: false,
+        fonts: [Uint8Array.of(1, 2), expect.stringContaining(".woff2")],
+      }),
+    );
+    expect(setVideo).toHaveBeenCalledWith(video);
+    expect(video.nextElementSibling?.getAttribute("data-testid")).toBe(
+      "ass-overlay",
+    );
+    expect(manualRender).toHaveBeenCalledWith(
+      expect.objectContaining({ mediaTime: 2 }),
+      true,
+    );
+    video.currentTime = 8;
+    video.dispatchEvent(new Event("seeked"));
+    expect(manualRender).toHaveBeenCalledWith(
+      expect.objectContaining({ mediaTime: 8 }),
+      true,
+    );
+    controller.abort();
+    expect(video.nextElementSibling).toBeNull();
+    expect(destroy).toHaveBeenCalledOnce();
+    video.dispatchEvent(new Event("seeked"));
+    expect(manualRender).toHaveBeenCalledTimes(2);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it("requests plain captions after worker failure and frees the incomplete renderer", async () => {
+    ready.mockRejectedValueOnce(new Error("libass unavailable"));
+    const fallback = vi.fn();
+    await mountAss(video, "bad track", [], controller.signal, fallback);
+    expect(fallback).toHaveBeenCalledOnce();
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(terminate).toHaveBeenCalledOnce();
+    expect(video.nextElementSibling).toBeNull();
+  });
+
+  it("never reattaches an overlay after a track change during startup", async () => {
+    let resolve!: () => void;
+    ready.mockImplementationOnce(
+      () =>
+        new Promise<void>((done) => {
+          resolve = done;
+        }),
+    );
+    const fallback = vi.fn();
+    const mounting = mountAss(video, "script", [], controller.signal, fallback);
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+    controller.abort();
+    resolve();
+    await mounting;
+    expect(fallback).not.toHaveBeenCalled();
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(terminate).toHaveBeenCalledOnce();
+    expect(setVideo).not.toHaveBeenCalled();
+  });
+});
