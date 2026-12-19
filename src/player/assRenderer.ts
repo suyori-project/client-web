@@ -1,5 +1,7 @@
+import { fetchMediaAsset, readAssetBytes } from "./mediaAssets.ts";
 import type JASSUB from "jassub";
 import defaultFont from "jassub/dist/default.woff2?url";
+import type { EmbeddedTrack } from "./matroska/embedded.ts";
 
 export function supportsStyledSubtitles(): boolean {
   return (
@@ -10,53 +12,6 @@ export function supportsStyledSubtitles(): boolean {
     typeof HTMLCanvasElement !== "undefined" &&
     typeof HTMLCanvasElement.prototype.transferControlToOffscreen === "function"
   );
-}
-
-/** Resolve a signed asset without ever forwarding a Connect bearer token. */
-export async function fetchMediaAsset(url: string, signal: AbortSignal) {
-  const asset = new URL(url, document.baseURI);
-  if (
-    !["https:", "http:"].includes(asset.protocol) ||
-    asset.username ||
-    asset.password
-  ) {
-    throw new Error("Unsupported media asset.");
-  }
-  const res = await fetch(asset, {
-    signal,
-    credentials: "same-origin",
-    referrerPolicy: "no-referrer",
-  });
-  if (!res.ok) throw new Error("Media asset unavailable.");
-  return res;
-}
-
-export async function readAssetBytes(response: Response, limit: number) {
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error("Empty media asset.");
-  const parts: Uint8Array[] = [];
-  let length = 0;
-  try {
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      length += chunk.value.byteLength;
-      if (length > limit) {
-        await reader.cancel();
-        throw new Error("Media asset too large.");
-      }
-      parts.push(chunk.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const result = new Uint8Array(length);
-  let offset = 0;
-  for (const bytes of parts) {
-    result.set(bytes, offset);
-    offset += bytes.byteLength;
-  }
-  return result;
 }
 
 async function loadFonts(urls: string[], signal: AbortSignal) {
@@ -87,6 +42,7 @@ export async function mountAss(
   fontUrls: string[],
   signal: AbortSignal,
   onFailure: () => void,
+  embedded?: EmbeddedTrack,
 ) {
   if (!supportsStyledSubtitles())
     throw new Error("Styled subtitles unavailable.");
@@ -106,16 +62,22 @@ export async function mountAss(
   const renderer: JASSUB = new Renderer({
     canvas,
     subContent,
-    fonts: [...fonts, new URL(defaultFont, document.baseURI).href],
+    fonts: [
+      ...(embedded?.fonts ?? []),
+      ...fonts,
+      new URL(defaultFont, document.baseURI).href,
+    ],
     queryFonts: false,
   });
   let closed = false;
   let initialized = false;
+  let unsubscribe: (() => void) | undefined;
   const startupTimer = window.setTimeout(fail, 15_000);
 
   function close() {
     if (closed) return;
     closed = true;
+    unsubscribe?.();
     window.clearTimeout(startupTimer);
     signal.removeEventListener("abort", close);
     video.removeEventListener("loadeddata", repaint);
@@ -157,6 +119,15 @@ export async function mountAss(
     video.insertAdjacentElement("afterend", canvas);
     await renderer.setVideo(video);
     if (closed) return;
+    unsubscribe = embedded?.subscribe(({ data, start, duration }) => {
+      void renderer.renderer
+        .processChunk(data, start, duration)
+        .then(() => {
+          const time = video.currentTime * 1000;
+          if (time >= start && time < start + duration) repaint();
+        })
+        .catch(fail);
+    });
     window.clearTimeout(startupTimer);
     video.addEventListener("loadeddata", repaint);
     video.addEventListener("seeked", repaint);

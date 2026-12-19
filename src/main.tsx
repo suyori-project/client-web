@@ -4,6 +4,7 @@ import { App } from "./App.tsx";
 import "./styles.css";
 import "./styles/browse.css";
 import "./styles/details.css";
+import "./styles/playback.css";
 
 const rootEl = document.getElementById("root");
 if (rootEl) {

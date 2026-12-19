@@ -7,6 +7,7 @@ import type {
   CanonicalMedia,
   EpisodeMetadata,
   PlaybackPreferences,
+  ReportPlaybackProgressRequest,
 } from "../api/types.ts";
 import { usePlaybackSession } from "../player/usePlaybackSession.ts";
 import { SkipSegment } from "./SkipSegment.tsx";
@@ -16,6 +17,8 @@ import { formatEpisodeCode } from "./EpisodeList.tsx";
 import { FallbackTraceDrawer } from "./FallbackTraceDrawer.tsx";
 import { primaryTitle } from "./HomeView.tsx";
 import { WatchTogetherBar } from "./WatchTogetherBar.tsx";
+import { PlayerTimeline } from "./PlayerTimeline.tsx";
+import { VersionPicker } from "./VersionPicker.tsx";
 
 const PROGRESS_HEARTBEAT_MS = 10_000;
 
@@ -26,7 +29,7 @@ export interface PlayerViewProps {
   episode?: EpisodeMetadata;
   mediaReady?: boolean;
   preferences?: PlaybackPreferences;
-  onAutoMarkedWatched?: () => void;
+  onProgress?: (event: ReportPlaybackProgressRequest) => void;
 }
 
 export function PlayerView({
@@ -36,13 +39,10 @@ export function PlayerView({
   episode,
   preferences,
   mediaReady = true,
-  onAutoMarkedWatched,
+  onProgress,
 }: PlayerViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const currentTimeRef = useRef(0);
-  const durationRef = useRef(0);
-  const onAutoMarkedWatchedRef = useRef(onAutoMarkedWatched);
-  onAutoMarkedWatchedRef.current = onAutoMarkedWatched;
+  const [duration, setDuration] = useState(0);
 
   const [following, setFollowing] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -57,19 +57,23 @@ export function PlayerView({
     setSelectedSubtitleId,
     loading,
     error,
+    demuxed,
+    selectVersion,
+    recoverVideoError,
+    resumePlayback,
   } = usePlaybackSession(client, {
     profileId,
     canonicalMediaId,
     canonicalEpisodeId,
     mediaReady,
+    videoRef,
   });
   const activeSessionId = playback?.primaryStream?.sessionId ?? "";
   const streamUrl = playback?.primaryStream?.streamUrl;
 
   useEffect(() => {
     setVideoError(null);
-    currentTimeRef.current = 0;
-    durationRef.current = 0;
+    setDuration(0);
     setCurrentTime(0);
   }, [streamUrl]);
 
@@ -89,34 +93,37 @@ export function PlayerView({
   );
 
   const reportProgress = useCallback(
-    async (paused: boolean) => {
+    (paused: boolean) => {
       if (!activeSessionId || !canonicalMediaId || !profileId) return;
       const el = videoRef.current;
-      const pos = el?.currentTime ?? currentTimeRef.current;
-      const dur =
-        el && Number.isFinite(el.duration) && el.duration > 0
-          ? el.duration
-          : durationRef.current;
-      try {
-        const res = await client.playback.reportPlaybackProgress({
-          profileId,
-          canonicalMediaId,
-          canonicalEpisodeId,
-          positionSeconds: pos,
-          durationSeconds: dur || 0,
-          paused,
-          playbackSessionId: activeSessionId,
-          idempotencyKey: makeIdempotencyKey("progress"),
-          recordedAt: new Date().toISOString(),
-        });
-        if (res.autoMarkedWatched) {
-          onAutoMarkedWatchedRef.current?.();
-        }
-      } catch {
-        // Non-fatal telemetry error; next heartbeat or lifecycle event will retry.
-      }
+      // Switching src can emit pause after the browser has reset the clock.
+      // Wait for the new stream's own metadata before recording progress.
+      if (
+        !el ||
+        !el.readyState ||
+        !Number.isFinite(el.duration) ||
+        el.duration <= 0
+      )
+        return;
+      onProgress?.({
+        profileId,
+        canonicalMediaId,
+        canonicalEpisodeId,
+        positionSeconds: el.currentTime,
+        durationSeconds: el.duration,
+        paused,
+        playbackSessionId: activeSessionId,
+        idempotencyKey: makeIdempotencyKey("progress"),
+        recordedAt: new Date().toISOString(),
+      });
     },
-    [activeSessionId, canonicalMediaId, canonicalEpisodeId, client, profileId],
+    [
+      activeSessionId,
+      canonicalMediaId,
+      canonicalEpisodeId,
+      onProgress,
+      profileId,
+    ],
   );
 
   // Periodic 10s progress heartbeat while playing
@@ -140,7 +147,10 @@ export function PlayerView({
             {episode ? ` — ${formatEpisodeCode(episode)}` : ""}
           </h2>
           <p className="muted">
-            Renderer: <strong>HTML5 &lt;video&gt;</strong>
+            Renderer:{" "}
+            <strong data-testid="player-engine">
+              {demuxed ? "Matroska · MSE" : "HTML5 <video>"}
+            </strong>
           </p>
         </div>
         <div className="button-row">
@@ -209,21 +219,26 @@ export function PlayerView({
           controls
           playsInline
           onTimeUpdate={(e) => {
-            currentTimeRef.current = e.currentTarget.currentTime;
             setCurrentTime(e.currentTarget.currentTime);
           }}
           onLoadedMetadata={(e) => {
             setVideoError(null);
-            durationRef.current = Number.isFinite(e.currentTarget.duration)
-              ? e.currentTarget.duration
-              : 0;
+            setDuration(
+              Number.isFinite(e.currentTarget.duration)
+                ? e.currentTarget.duration
+                : 0,
+            );
+            resumePlayback(e.currentTarget);
+          }}
+          onDurationChange={(e) => {
+            if (Number.isFinite(e.currentTarget.duration))
+              setDuration(e.currentTarget.duration);
           }}
           onError={(e) => {
-            if (!streamUrl) return;
+            if (!streamUrl || recoverVideoError()) return;
             setVideoError(formatVideoPlaybackError(e.currentTarget.error));
           }}
           onSeeked={(e) => {
-            currentTimeRef.current = e.currentTarget.currentTime;
             setCurrentTime(e.currentTarget.currentTime);
             void reportProgress(e.currentTarget.paused);
           }}
@@ -263,6 +278,18 @@ export function PlayerView({
         )}
       </div>
 
+      {duration > 0 && playback && (
+        <PlayerTimeline
+          duration={duration}
+          currentTime={currentTime}
+          chapters={playback.chapters}
+          trickplay={playback.trickplay}
+          onSeek={(time) => {
+            if (videoRef.current) videoRef.current.currentTime = time;
+          }}
+        />
+      )}
+
       <div className="player-controls-row">
         <label className="field inline-field">
           <span>Subtitle Track</span>
@@ -281,24 +308,12 @@ export function PlayerView({
           </select>
         </label>
 
-        {(playback?.chapters ?? []).length > 0 && (
-          <div className="chapter-bar">
-            {(playback?.chapters ?? []).map((ch) => (
-              <button
-                key={`${ch.title}-${ch.startSeconds}`}
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => {
-                  if (videoRef.current) {
-                    videoRef.current.currentTime = ch.startSeconds;
-                    setCurrentTime(ch.startSeconds);
-                  }
-                }}
-              >
-                {ch.title}
-              </button>
-            ))}
-          </div>
+        {playback && (
+          <VersionPicker
+            playback={playback}
+            disabled={loading}
+            onChoose={selectVersion}
+          />
         )}
       </div>
 

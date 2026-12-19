@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import type { SuyoriConnectClient } from "../api/connectClient.ts";
 import type { SubtitleTrack } from "../api/types.ts";
-import { fetchMediaAsset, mountAss, readAssetBytes } from "./assRenderer.ts";
+import { fetchMediaAsset, readAssetBytes } from "./mediaAssets.ts";
+import { mountAss } from "./assRenderer.ts";
+import { EmbeddedTrack } from "./matroska/embedded.ts";
 import {
   decodeSubtitlePayload,
   findActiveCueText,
@@ -42,31 +44,41 @@ export function useSubtitleTrack(
     const controller = new AbortController();
     const { signal } = controller;
     let createdBlobUrl: string | null = null;
+    let unsubscribe: (() => void) | undefined;
+    let refreshTimer: number | undefined;
     const load = async (track: SubtitleTrack) => {
-      const res = track.url
-        ? {
-            payload: new TextDecoder().decode(
-              await readAssetBytes(
-                await fetchMediaAsset(track.url, signal),
-                16 * 1024 * 1024,
+      const embedded = track instanceof EmbeddedTrack ? track : undefined;
+      const res = embedded
+        ? { payload: embedded.header, format: embedded.format }
+        : track.url
+          ? {
+              payload: new TextDecoder().decode(
+                await readAssetBytes(
+                  await fetchMediaAsset(track.url, signal),
+                  16 * 1024 * 1024,
+                ),
               ),
-            ),
-            format: track.format,
-          }
-        : await client.playback.fetchSubtitle(
-            {
-              profileId,
-              sourcePluginId: track.sourcePluginId ?? "",
-              trackId: track.trackId,
-            },
-            signal,
-          );
+              format: track.format,
+            }
+          : await client.playback.fetchSubtitle(
+              {
+                profileId,
+                sourcePluginId: track.sourcePluginId ?? "",
+                trackId: track.trackId,
+              },
+              signal,
+            );
       if (signal.aborted) return;
       const rawText = decodeSubtitlePayload(res.payload ?? "");
       const format = (res.format || track.format || "").toLowerCase();
       const native = () => {
-        if (signal.aborted || createdBlobUrl) return;
-        const vtt = normalizeToWebVtt(rawText, format, res.contentType);
+        if (signal.aborted) return;
+        if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
+        const vtt = normalizeToWebVtt(
+          embedded?.toScript() ?? rawText,
+          format,
+          res.contentType,
+        );
         const blob = new Blob([vtt], { type: "text/vtt;charset=utf-8" });
         createdBlobUrl = URL.createObjectURL(blob);
         setSubtitleCues(parseWebVttCues(vtt));
@@ -78,12 +90,18 @@ export function useSubtitleTrack(
         /^\[Script Info\]/im.test(rawText)
       ) {
         const fallback = () => {
-          if (signal.aborted) return;
+          if (signal.aborted || createdBlobUrl) return;
           setSubtitleError("Styled subtitles unavailable. Showing plain text.");
           native();
+          unsubscribe = embedded?.subscribe(() => {
+            window.clearTimeout(refreshTimer);
+            refreshTimer = window.setTimeout(native, 100);
+          }, false);
         };
         const fonts = [...(track.fontUrls ?? []), ...(sharedFontUrls ?? [])];
-        await mountAss(video, rawText, fonts, signal, fallback).catch(fallback);
+        await mountAss(video, rawText, fonts, signal, fallback, embedded).catch(
+          fallback,
+        );
       } else {
         native();
       }
@@ -95,6 +113,8 @@ export function useSubtitleTrack(
     });
     return () => {
       controller.abort();
+      unsubscribe?.();
+      window.clearTimeout(refreshTimer);
       if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
     };
   }, [client, profileId, selectedTrack, sharedFontUrls, videoRef]);

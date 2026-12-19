@@ -1,4 +1,5 @@
 import type { FallbackTrace } from "../api/types.ts";
+import { sanitizeMediaErrorMessage as safe } from "../player/videoError.ts";
 
 export interface FallbackTraceDrawerProps {
   trace?: FallbackTrace;
@@ -14,18 +15,22 @@ export function FallbackTraceDrawer({ trace }: FallbackTraceDrawerProps) {
         <>
           <div className="trace-summary">
             <span>
-              Trace ID: <code>{trace.traceId}</code>
+              Trace ID: <code>{safe(trace.traceId)}</code>
             </span>
             <span>
               Mode:{" "}
-              <code>{trace.selectedMode ?? "DELIVERY_MODE_UNSPECIFIED"}</code>
+              <code>
+                {safe(trace.selectedMode) || "DELIVERY_MODE_UNSPECIFIED"}
+              </code>
             </span>
             <span>
-              Source: <code>{trace.selectedSourcePluginId || "none"}</code>
+              Source:{" "}
+              <code>{safe(trace.selectedSourcePluginId) || "none"}</code>
             </span>
             {trace.transformWorkerPluginId && (
               <span>
-                Transform Worker: <code>{trace.transformWorkerPluginId}</code>
+                Transform Worker:{" "}
+                <code>{safe(trace.transformWorkerPluginId)}</code>
               </span>
             )}
           </div>
@@ -42,17 +47,17 @@ export function FallbackTraceDrawer({ trace }: FallbackTraceDrawerProps) {
               {(trace.decisions ?? []).map((decision, idx) => (
                 <tr key={`${decision.step}-${decision.candidateId}-${idx}`}>
                   <td>
-                    <code>{decision.step}</code>
+                    <code>{safe(decision.step)}</code>
                   </td>
                   <td>
-                    <code>{decision.candidateId}</code>
+                    <code>{safe(decision.candidateId)}</code>
                   </td>
                   <td>
-                    <span className={`pill pill-${decision.outcome}`}>
-                      {decision.outcome}
+                    <span className={`pill pill-${safe(decision.outcome)}`}>
+                      {safe(decision.outcome)}
                     </span>
                   </td>
-                  <td>{decision.reason}</td>
+                  <td>{safe(decision.reason)}</td>
                 </tr>
               ))}
             </tbody>
