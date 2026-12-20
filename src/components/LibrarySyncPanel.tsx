@@ -1,11 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SuyoriConnectClient } from "../api/connectClient.ts";
-import type {
-  ConflictPolicy,
-  SyncConflict,
-  TriggerLibrarySyncResponse,
-} from "../api/types.ts";
+import type { TriggerLibrarySyncResponse } from "../api/types.ts";
 import { ConflictBanner } from "./ConflictBanner.tsx";
+import { useSyncConflicts } from "../hooks/useSyncConflicts.ts";
 
 export interface LibrarySyncPanelProps {
   client: SuyoriConnectClient;
@@ -18,100 +15,46 @@ export function LibrarySyncPanel({
   profileId,
   onSyncCompleted,
 }: LibrarySyncPanelProps) {
-  const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
-  const [loadingConflicts, setLoadingConflicts] = useState(false);
+  const review = useSyncConflicts(client, profileId);
+  const request = useRef<AbortController | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const busy = syncing || review.loading || review.resolving;
   const [syncSummary, setSyncSummary] =
     useState<TriggerLibrarySyncResponse | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const loadConflicts = useCallback(
-    async (signal?: AbortSignal) => {
-      if (!profileId) return;
-      setLoadingConflicts(true);
-      try {
-        const res = await client.library.listSyncConflicts(
-          { profileId, page: { pageSize: 50 } },
-          signal,
-        );
-        setConflicts(res.conflicts ?? []);
-      } catch (err) {
-        if (!signal?.aborted) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Failed to load sync conflicts.",
-          );
-        }
-      } finally {
-        if (!signal?.aborted) {
-          setLoadingConflicts(false);
-        }
-      }
-    },
-    [client, profileId],
-  );
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setSyncSummary(null);
-    setMessage(null);
-    setError(null);
-    void loadConflicts(controller.signal);
-    return () => controller.abort();
-  }, [loadConflicts]);
+  useEffect(() => () => request.current?.abort(), [client, profileId]);
 
   async function handleSyncNow() {
+    if (busy) return;
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
     setSyncing(true);
     setError(null);
     setMessage(null);
     try {
-      const res = await client.library.triggerLibrarySync({
-        profileId,
-        pullRemote: true,
-        pushLocal: true,
-      });
+      const res = await client.library.triggerLibrarySync(
+        {
+          profileId,
+          pullRemote: true,
+          pushLocal: true,
+        },
+        signal,
+      );
+      if (signal.aborted) return;
       setSyncSummary(res);
       setMessage(
         `Sync complete: ${res.importedEntries ?? 0} imported, ${res.updatedEntries ?? 0} updated, ${res.pushedEntries ?? 0} pushed, ${res.openConflicts ?? 0} open conflicts.`,
       );
-      await loadConflicts();
-      onSyncCompleted?.();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to trigger library sync.",
-      );
+      await review.load();
+      if (!signal.aborted) onSyncCompleted?.();
+    } catch {
+      if (!signal.aborted)
+        setError("Could not sync your library. Please try again.");
     } finally {
-      setSyncing(false);
-    }
-  }
-
-  async function handleResolveConflict(
-    conflict: SyncConflict,
-    resolution: ConflictPolicy,
-  ) {
-    setResolvingId(conflict.conflictId);
-    setError(null);
-    setMessage(null);
-    try {
-      await client.library.resolveSyncConflict({
-        profileId,
-        conflictId: conflict.conflictId,
-        resolution,
-      });
-      setConflicts((prev) =>
-        prev.filter((c) => c.conflictId !== conflict.conflictId),
-      );
-      setMessage(`Resolved conflict on ${conflict.fieldName}.`);
-      onSyncCompleted?.();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to resolve sync conflict.",
-      );
-    } finally {
-      setResolvingId(null);
+      if (!signal.aborted) setSyncing(false);
     }
   }
 
@@ -129,7 +72,7 @@ export function LibrarySyncPanel({
           type="button"
           data-testid="sync-now-button"
           className="btn btn-primary btn-sm"
-          disabled={syncing}
+          disabled={busy}
           onClick={() => void handleSyncNow()}
         >
           {syncing ? "Syncing..." : "Sync Now"}
@@ -144,7 +87,11 @@ export function LibrarySyncPanel({
       )}
 
       {message && (
-        <div className="banner banner-info" data-testid="sync-status-message">
+        <div
+          className="banner banner-info"
+          role="status"
+          data-testid="sync-status-message"
+        >
           {message}
         </div>
       )}
@@ -154,22 +101,44 @@ export function LibrarySyncPanel({
         </div>
       )}
 
-      {loadingConflicts ? (
+      {review.error && (
+        <div role="alert" className="banner banner-error">
+          {review.error}{" "}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={busy}
+            onClick={() => void review.load()}
+          >
+            Refresh
+          </button>
+        </div>
+      )}
+      {review.loading ? (
         <p className="muted">Checking open sync conflicts...</p>
-      ) : conflicts.length === 0 ? (
-        <p className="muted" data-testid="no-conflicts-message">
-          No open sync conflicts for this profile.
-        </p>
+      ) : !review.conflicts.length ? (
+        !review.error && (
+          <p className="muted" data-testid="no-conflicts-message">
+            No open sync conflicts for this profile.
+          </p>
+        )
       ) : (
         <div className="conflict-list" data-testid="sync-conflicts-list">
-          {conflicts.map((conflict) => (
+          {review.conflicts.map((conflict) => (
             <ConflictBanner
               key={conflict.conflictId}
               conflict={conflict}
-              busy={resolvingId === conflict.conflictId}
+              busy={busy}
               showMediaId
               testId="sync-conflict-item"
-              onResolve={(c, res) => void handleResolveConflict(c, res)}
+              onResolve={async (item, decision) => {
+                setMessage(null);
+                setError(null);
+                if (await review.resolve(item, decision)) {
+                  setMessage(`Resolved conflict on ${item.fieldName}.`);
+                  onSyncCompleted?.();
+                }
+              }}
             />
           ))}
         </div>

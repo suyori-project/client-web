@@ -1,9 +1,7 @@
-import { useCallback, useRef, useState } from "react";
-import type {
-  CanonicalMedia,
-  EpisodeMetadata,
-  LibraryEntry,
-} from "./api/types.ts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CanonicalMedia } from "./api/types.ts";
+import { RelatedMedia } from "./components/RelatedMedia.tsx";
+import { useMediaDetail } from "./hooks/useMediaDetail.ts";
 import { EpisodeList } from "./components/EpisodeList.tsx";
 import { HomeView } from "./components/HomeView.tsx";
 import { LibraryControls } from "./components/LibraryControls.tsx";
@@ -14,27 +12,6 @@ import { useSession } from "./hooks/useSession.ts";
 import { useProgressQueue } from "./hooks/useProgressQueue.ts";
 
 type ActiveTab = "home" | "detail" | "settings";
-
-function pickInitialEpisode(
-  episodes: EpisodeMetadata[],
-  entry?: LibraryEntry,
-): EpisodeMetadata | undefined {
-  if (episodes.length === 0) return undefined;
-  const watchedIds = new Set(entry?.watchedEpisodeIds ?? []);
-  if (watchedIds.size > 0) {
-    const firstUnwatched = episodes.find(
-      (ep) =>
-        ep.episodeRef?.canonicalEpisodeId &&
-        !watchedIds.has(ep.episodeRef.canonicalEpisodeId),
-    );
-    if (firstUnwatched) return firstUnwatched;
-  }
-  const progress = entry?.progressCount ?? 0;
-  if (progress > 0 && progress < episodes.length) {
-    return episodes[progress];
-  }
-  return episodes[0];
-}
 
 export function App() {
   const [tab, setTab] = useState<ActiveTab>("home");
@@ -56,6 +33,11 @@ export function App() {
   if (!session.authenticated || !session.user) {
     return (
       <main className="app-frame">
+        {session.trackerStatus && (
+          <div role="alert" className="banner banner-error">
+            {session.trackerStatus}
+          </div>
+        )}
         <LoginView
           client={session.client}
           serverBaseUrl={session.serverBaseUrl}
@@ -90,101 +72,26 @@ function Viewer({
   setTab: (value: ActiveTab) => void;
   session: ReturnType<typeof useSession>;
 }) {
-  const [selectedMedia, setSelectedMedia] = useState<CanonicalMedia | null>(
-    null,
-  );
-  const [episodes, setEpisodes] = useState<EpisodeMetadata[]>([]);
-  const [selectedEpisode, setSelectedEpisode] = useState<
-    EpisodeMetadata | undefined
-  >(undefined);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const detailRequestIdRef = useRef(0);
+  const { activeProfile, user } = session;
+  const detail = useMediaDetail(session.client, activeProfile?.profileId);
+  const { media: selectedMedia, episodes, episode: selectedEpisode } = detail;
+  const detailPanel = useRef<HTMLDivElement>(null);
+  const progress = useProgressQueue(session, detail.refresh);
 
-  const progress = useProgressQueue(session, (mediaId) => {
-    if (selectedMedia?.ref?.canonicalId === mediaId) {
-      void refreshSelectedMedia(mediaId);
-    }
-  });
+  useEffect(() => {
+    if (requestedTab === "detail") detailPanel.current?.focus();
+  }, [requestedTab, selectedMedia?.ref?.canonicalId]);
 
-  async function refreshSelectedMedia(mediaId: string) {
-    if (!session.activeProfile || !mediaId) return;
-    const requestId = detailRequestIdRef.current;
-    try {
-      const detail = await session.client.media.getMedia({
-        profileId: session.activeProfile.profileId,
-        canonicalMediaId: mediaId,
-      });
-      if (requestId !== detailRequestIdRef.current) return;
-      if (detail.media) {
-        setSelectedMedia(detail.media);
-      }
-      if (detail.episodes) {
-        setEpisodes(detail.episodes);
-      }
-    } catch {
-      // Preserve currently loaded state on transient refresh errors.
-    }
-  }
-
-  async function handleSelectMedia(media: CanonicalMedia) {
-    const requestId = ++detailRequestIdRef.current;
-    setSelectedMedia(media);
-    setSelectedEpisode(undefined);
-    setEpisodes([]);
+  function handleSelectMedia(media: CanonicalMedia) {
     setTab("detail");
-
-    const mediaId = media.ref?.canonicalId;
-    if (!session.activeProfile || !mediaId) {
-      setDetailLoading(false);
-      return;
-    }
-
-    setDetailLoading(true);
-    try {
-      const detail = await session.client.media.getMedia({
-        profileId: session.activeProfile.profileId,
-        canonicalMediaId: mediaId,
-      });
-      if (requestId !== detailRequestIdRef.current) return;
-      const resolvedMedia = detail.media ?? media;
-      if (detail.media) {
-        setSelectedMedia(detail.media);
-      }
-      const eps = detail.episodes ?? [];
-      setEpisodes(eps);
-      setSelectedEpisode(pickInitialEpisode(eps, resolvedMedia.profileEntry));
-    } catch {
-      // Fall back to summary data already on selectedMedia.
-    } finally {
-      if (requestId === detailRequestIdRef.current) {
-        setDetailLoading(false);
-      }
-    }
-  }
-
-  function handleEntryUpdated(entry: LibraryEntry) {
-    setSelectedMedia((prev) =>
-      prev ? { ...prev, profileEntry: entry } : prev,
-    );
-  }
-
-  function handleEntryDeleted() {
-    setSelectedMedia((prev) =>
-      prev ? { ...prev, profileEntry: undefined } : prev,
-    );
+    void detail.load(media);
   }
 
   async function handleSignOut() {
-    detailRequestIdRef.current += 1;
-    setDetailLoading(false);
     await session.signOut();
-    setSelectedMedia(null);
-    setEpisodes([]);
-    setSelectedEpisode(undefined);
     setTab("home");
   }
 
-  const { activeProfile, user } = session;
   if (!user) return null;
   const tab =
     requestedTab === "detail" && !selectedMedia ? "home" : requestedTab;
@@ -294,19 +201,31 @@ function Viewer({
             client={session.client}
             profileId={activeProfile.profileId}
             defaultDomain={activeProfile.defaultDomain}
-            onSelectMedia={(m) => void handleSelectMedia(m)}
+            onSelectMedia={handleSelectMedia}
           />
         )}
 
         {tab === "detail" && activeProfile && selectedMedia && (
-          <div className="detail-layout">
+          <div className="detail-layout" ref={detailPanel} tabIndex={-1}>
+            {detail.status === "failed" && (
+              <div role="alert" className="banner banner-error">
+                Could not load this title.{" "}
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => handleSelectMedia(selectedMedia)}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
             <PlayerView
               client={session.client}
               profileId={activeProfile.profileId}
               preferences={activeProfile.playbackPreferences}
               media={selectedMedia}
               episode={selectedEpisode}
-              mediaReady={!detailLoading}
+              mediaReady={detail.status === "ready"}
               onProgress={progress.enqueue}
             />
             <EpisodeList
@@ -315,18 +234,24 @@ function Viewer({
                 selectedEpisode?.episodeRef?.canonicalEpisodeId
               }
               watchedEpisodeIds={selectedMedia.profileEntry?.watchedEpisodeIds}
-              onSelectEpisode={setSelectedEpisode}
+              onSelectEpisode={detail.selectEpisode}
             />
-            {selectedMedia.ref?.canonicalId && (
+            <RelatedMedia
+              media={selectedMedia}
+              relations={detail.relations}
+              onSelect={handleSelectMedia}
+            />
+            {detail.status === "ready" && selectedMedia.ref?.canonicalId && (
               <LibraryControls
+                key={selectedMedia.ref.canonicalId}
                 client={session.client}
                 profileId={activeProfile.profileId}
                 canonicalMediaId={selectedMedia.ref.canonicalId}
                 totalEpisodes={selectedMedia.metadata?.totalEpisodes}
                 entry={selectedMedia.profileEntry}
                 episodes={episodes}
-                onEntryUpdated={handleEntryUpdated}
-                onEntryDeleted={handleEntryDeleted}
+                onEntryUpdated={detail.updateEntry}
+                onEntryDeleted={() => detail.updateEntry()}
               />
             )}
           </div>
@@ -337,6 +262,9 @@ function Viewer({
             client={session.client}
             profile={activeProfile}
             profiles={session.profiles}
+            availableTrackers={session.availableTrackers}
+            serverBaseUrl={session.serverBaseUrl}
+            resetTracker={session.resetTracker}
             canCreate={Boolean(
               user.canManageMultipleProfiles || !user.roles?.length,
             )}
