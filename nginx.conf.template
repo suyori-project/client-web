@@ -52,7 +52,30 @@ server {
         error_log /dev/null;
     }
 
+    # Match exactly one opaque session path. Only the runner validates the
+    # signature. Keep the raw URI intact and pass just the media headers.
+    location /plugins/source_nntp/streams {
+        access_log off;
+        error_log /dev/null;
+        if ($request_uri !~ "^/plugins/source_nntp/streams/[A-Za-z0-9_-]+(?:[?]|$)") {
+            return 404;
+        }
+        limit_except GET { deny all; }
+        set $plugin_runner_upstream "${SUYORI_PLUGIN_RUNNER_UPSTREAM}";
+        proxy_pass http://$plugin_runner_upstream;
+        proxy_http_version 1.1;
+        proxy_pass_request_headers off;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Range $http_range;
+        proxy_set_header If-Range $http_if_range;
+        proxy_hide_header Set-Cookie;
+        proxy_buffering off;
+    }
+
     location /plugins/ {
+        access_log off;
+        error_log /dev/null;
         return 404;
     }
 

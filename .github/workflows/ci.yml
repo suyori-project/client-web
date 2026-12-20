@@ -25,11 +25,14 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Run unit tests
+      - name: Test the browser client and development proxy
         run: npm test
 
       - name: Build production bundle
         run: npm run build
+
+      - name: Test signed media routes in the production image
+        run: bash tests/media-proxy-image.sh
 
   hygiene:
     uses: suyori-project/.github/.github/workflows/reusable-public-hygiene.yml@main
