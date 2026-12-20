@@ -17,6 +17,12 @@ Browser client for [Suyori](https://github.com/suyori-project), licensed under `
 - **Watch Together** lets a host share a room ID with viewers who have opened the same title and episode. The host's player publishes play, pause, speed and seek changes. Guests follow the room clock and can use Sync Playback to catch up.
 - **Profile Settings** lets you choose a starting page, audio and subtitle languages, skip preferences, and linked library trackers. Accounts with multiple profiles can switch between them in the header. Use **Manage Profiles** to rename a profile, add one when your account allows it, or change which opens by default. To delete your default profile, first make a different one the default.
 
+## Playback sharing
+
+Sharing starts off for each profile. If your server offers a destination, select the profile in the header, open **Profile Settings**, choose a destination under **Playback sharing**, and select **Share playback**. People who can see your activity on that service may see the title, episode, progress and whether playback is paused.
+
+Select **Off** and then **Turn off sharing** to revoke that profile’s choice, even if the destination is offline. Saving audio or subtitle preferences is a separate action. [Integration tracking](https://github.com/suyori-project/client-web/issues/15).
+
 ## Linking a tracker
 
 Choose a profile in the header, then open **Profile Settings**. Select an available tracker and choose **Link Tracker via OAuth**. Approve access and return in the same browser tab. The initial sync applies to that profile and tracker. Repeat for additional services. **Unlink** removes a single connection. Your server manages any links marked **Server managed**.

@@ -99,6 +99,7 @@ export interface PlaybackPreferences {
   autoSkipIntro: boolean;
   autoSkipOutro: boolean;
   preferOriginalAudio: boolean;
+  presencePluginId?: string;
 }
 
 export interface TrackerLinkSummary {
@@ -117,6 +118,7 @@ export interface Profile {
   isDefault?: boolean;
   defaultDomain?: MediaDomain;
   playbackPreferences?: PlaybackPreferences;
+  availablePresencePluginIds?: string[];
   trackerLinks?: TrackerLinkSummary[];
 }
 

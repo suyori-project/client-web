@@ -62,6 +62,24 @@ describe("SuyoriConnectClient", () => {
     expect(res.shelves?.[0]?.shelfId).toBe("home_next_up");
   });
 
+  it("keeps only the bounded session release alive on page exit", async () => {
+    const request = makeJsonFetch({});
+    const client = new SuyoriConnectClient({
+      fetchImpl: request as typeof fetch,
+    });
+    await client.profile.listProfiles();
+    await client.playback.stopPlaybackSession({
+      profileId: "profile",
+      playbackSessionId: "playing",
+    });
+    expect(request.mock.calls[0]?.[1]?.keepalive).toBeUndefined();
+    expect(request.mock.calls[1]?.[1]).toMatchObject({
+      credentials: "include",
+      keepalive: true,
+      signal: expect.any(AbortSignal),
+    });
+  });
+
   it("covers all 7 Public API services and excludes OpsService", async () => {
     const calls: Array<{ url: string; credentials?: RequestCredentials }> = [];
     const fetchMock = vi.fn(

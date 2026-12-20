@@ -1,13 +1,21 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ConnectRpcError,
   type SuyoriConnectClient,
 } from "../api/connectClient.ts";
 import type { Profile, TrackerProvider } from "../api/types.ts";
+import {
+  playbackPreferences,
+  PreferenceRefreshError,
+  presenceDestinations,
+  readOwnedProfile,
+} from "../api/playbackPreferences.ts";
 import { ManageProfiles } from "./ManageProfiles.tsx";
 import { ProfileEditor, type ProfileChanges } from "./ProfileEditor.tsx";
 import { LibrarySyncPanel } from "./LibrarySyncPanel.tsx";
 import { TrackerLinks } from "./TrackerLinks.tsx";
+
+class SharingChanged extends Error {}
 
 export interface ProfileSettingsProps {
   client: SuyoriConnectClient;
@@ -39,22 +47,48 @@ export function ProfileSettings({
   const [editingId, setEditingId] = useState("");
   const editing = profiles.find((p) => p.profileId === editingId);
   const [saving, setSaving] = useState(false);
+  const [sharingFeedback, setSharingFeedback] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function change(run: () => Promise<void>, success: string) {
-    if (saving) return false;
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), [client, profile.profileId]);
+
+  async function change(
+    run: (signal: AbortSignal) => Promise<void>,
+    success: string,
+    action?: "delete" | "sharing",
+  ) {
+    if (saving || pending.current) return false;
+    const operation = new AbortController();
+    const { signal } = operation;
+    pending.current = operation;
     setSaving(true);
+    setSharingFeedback(action === "sharing");
     setError(null);
     setMessage(null);
     try {
-      await run();
+      await run(signal);
+      signal.throwIfAborted();
       setEditingId("");
       setMessage(success);
       return true;
     } catch (err) {
+      if (signal.aborted) return false;
       const code = err instanceof ConnectRpcError && err.code;
-      if (code === "failed_precondition") {
+      if (err instanceof PreferenceRefreshError) {
+        setError(
+          "Could not refresh this profile. No changes were sent. Please try again.",
+        );
+      } else if (err instanceof SharingChanged) {
+        setError(
+          "Your sharing options changed. Review the current settings and try again.",
+        );
+      } else if (action === "sharing") {
+        setError(
+          "Could not confirm your playback sharing choice. Please try again.",
+        );
+      } else if (action === "delete" && code === "failed_precondition") {
         setError(
           "Choose a different default profile before deleting this one.",
         );
@@ -65,6 +99,7 @@ export function ProfileSettings({
       }
       return false;
     } finally {
+      pending.current = null;
       setSaving(false);
     }
   }
@@ -82,19 +117,83 @@ export function ProfileSettings({
   }
 
   function save(request: ProfileChanges) {
-    void change(
-      async () => {
+    return change(
+      async (signal) => {
+        const latest = await readOwnedProfile(
+          client,
+          editing ?? profile,
+          signal,
+        );
+        signal.throwIfAborted();
+        const preferences = {
+          ...playbackPreferences(latest),
+          ...request.playbackPreferences,
+        };
         const result = editing
-          ? await client.profile.updateProfile(request)
-          : await client.profile.updatePlaybackPreferences({
-              profileId: request.profileId,
-              preferences: request.playbackPreferences,
-            });
+          ? await client.profile.updateProfile(
+              { ...request, playbackPreferences: preferences },
+              signal,
+            )
+          : await client.profile.updatePlaybackPreferences(
+              {
+                profileId: request.profileId,
+                preferences,
+              },
+              signal,
+            );
+        signal.throwIfAborted();
         accept(result.profile, request.profileId);
       },
       editing ? "Profile updated." : "Playback preferences updated.",
     );
   }
+
+  function share(destination: string) {
+    return change(
+      async (signal) => {
+        const latest = await readOwnedProfile(client, profile, signal);
+        signal.throwIfAborted();
+        const preferences = playbackPreferences(latest);
+        if (
+          (preferences.presencePluginId ?? "") !==
+            (profile.playbackPreferences?.presencePluginId ?? "") ||
+          (destination && !presenceDestinations(latest).includes(destination))
+        ) {
+          onProfileUpdated(latest);
+          throw new SharingChanged();
+        }
+        const result = await client.profile.updatePlaybackPreferences(
+          {
+            profileId: profile.profileId,
+            preferences: { ...preferences, presencePluginId: destination },
+          },
+          signal,
+        );
+        signal.throwIfAborted();
+        if (
+          (result.profile?.playbackPreferences?.presencePluginId ?? "") !==
+          destination
+        ) {
+          throw new Error("Unexpected sharing response");
+        }
+        accept(result.profile, profile.profileId);
+      },
+      destination
+        ? "Playback sharing updated."
+        : "Playback sharing turned off.",
+      "sharing",
+    );
+  }
+
+  const feedback = error ? (
+    <div className="banner banner-error" role="alert">
+      {error}
+    </div>
+  ) : message ? (
+    <div role="status" className="banner banner-info">
+      {message}
+    </div>
+  ) : null;
 
   return (
     <div className="settings-stack">
@@ -109,28 +208,25 @@ export function ProfileSettings({
           setMessage(null);
         }}
         onCreate={(name) =>
-          change(async () => {
-            const result = await client.profile.createProfile({ name });
+          change(async (signal) => {
+            const result = await client.profile.createProfile({ name }, signal);
+            signal.throwIfAborted();
             accept(result.profile);
           }, "Profile created.")
         }
         onDelete={(profileId) =>
-          change(async () => {
-            await client.profile.deleteProfile({ profileId });
-            onProfileDeleted(profileId);
-          }, "Profile deleted.")
+          change(
+            async (signal) => {
+              await client.profile.deleteProfile({ profileId }, signal);
+              signal.throwIfAborted();
+              onProfileDeleted(profileId);
+            },
+            "Profile deleted.",
+            "delete",
+          )
         }
       />
-      {message && (
-        <div role="status" className="banner banner-info">
-          {message}
-        </div>
-      )}
-      {error && (
-        <div className="banner banner-error" role="alert">
-          {error}
-        </div>
-      )}
+      {!sharingFeedback && feedback}
       <div className="settings-grid">
         <ProfileEditor
           key={editing?.profileId ?? "preferences"}
@@ -138,6 +234,8 @@ export function ProfileSettings({
           editing={Boolean(editing)}
           busy={saving}
           onSubmit={save}
+          onShare={share}
+          sharingFeedback={sharingFeedback && feedback}
           onCancel={() => {
             setEditingId("");
             setError(null);

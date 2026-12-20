@@ -6,7 +6,7 @@ import { EpisodeList } from "./components/EpisodeList.tsx";
 import { HomeView } from "./components/HomeView.tsx";
 import { LibraryControls } from "./components/LibraryControls.tsx";
 import { LoginView } from "./components/LoginView.tsx";
-import { PlayerView } from "./components/PlayerView.tsx";
+import { PlayerView, type PlayerHandle } from "./components/PlayerView.tsx";
 import { ProfileSettings } from "./components/ProfileSettings.tsx";
 import { useSession } from "./hooks/useSession.ts";
 import { useProgressQueue } from "./hooks/useProgressQueue.ts";
@@ -72,9 +72,11 @@ function Viewer({
   setTab: (value: ActiveTab) => void;
   session: ReturnType<typeof useSession>;
 }) {
-  const { activeProfile, user } = session;
+  const { activeProfile, user, refreshProfiles } = session;
+  const [signingOut, setSigningOut] = useState(false);
   const detail = useMediaDetail(session.client, activeProfile?.profileId);
   const { media: selectedMedia, episodes, episode: selectedEpisode } = detail;
+  const player = useRef<PlayerHandle>(null);
   const detailPanel = useRef<HTMLDivElement>(null);
   const progress = useProgressQueue(session, detail.refresh);
 
@@ -82,12 +84,25 @@ function Viewer({
     if (requestedTab === "detail") detailPanel.current?.focus();
   }, [requestedTab, selectedMedia?.ref?.canonicalId]);
 
+  // A prior write may have reached the server while the viewer switched
+  // profiles. Refresh eligibility and current consent whenever settings open.
+  useEffect(() => {
+    if (requestedTab !== "settings") return;
+    const controller = new AbortController();
+    void refreshProfiles(controller.signal);
+    return () => controller.abort();
+  }, [requestedTab, refreshProfiles]);
+
   function handleSelectMedia(media: CanonicalMedia) {
     setTab("detail");
     void detail.load(media);
   }
 
   async function handleSignOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    // Release playback while the session cookie is still valid.
+    await player.current?.stop();
     await session.signOut();
     setTab("home");
   }
@@ -97,7 +112,7 @@ function Viewer({
     requestedTab === "detail" && !selectedMedia ? "home" : requestedTab;
 
   return (
-    <div className="app-frame">
+    <div className="app-frame" inert={signingOut}>
       <header className="top-nav">
         <div className="nav-left">
           <span className="brand-mark">Suyori</span>
@@ -155,7 +170,7 @@ function Viewer({
             className="btn btn-ghost btn-sm"
             onClick={() => void handleSignOut()}
           >
-            Sign out
+            {signingOut ? "Signing out…" : "Sign out"}
           </button>
         </div>
       </header>
@@ -220,6 +235,7 @@ function Viewer({
               </div>
             )}
             <PlayerView
+              ref={player}
               client={session.client}
               profileId={activeProfile.profileId}
               preferences={activeProfile.playbackPreferences}

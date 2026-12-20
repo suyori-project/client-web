@@ -108,7 +108,8 @@ describe("Personal profiles", () => {
   }
 
   it("creates an owned profile, updates defaults, and deletes the old profile after confirmation", async () => {
-    await open();
+    const owned = [primary];
+    await open(owned);
     expect(control("profile-selector")).toBeNull();
     expect(control("manage-profiles")).toBeTruthy();
     expect(control("profile-delete")).toBeNull();
@@ -117,6 +118,7 @@ describe("Personal profiles", () => {
     await fill("profile-new-name", "  Evening  ");
     mutations.mockReturnValueOnce(Response.json({ profile: other }));
     await click("profile-create");
+    owned.push(other);
     expect(mutations).toHaveBeenCalledWith("CreateProfile", {
       name: "Evening",
     });
@@ -129,21 +131,18 @@ describe("Personal profiles", () => {
     await fill("profile-subtitle-languages", " en, fr");
     await click("profile-default");
     const prefs = {
-      ...other.playbackPreferences,
+      ...other.playbackPreferences!,
       preferredAudioLanguages: ["ja", "en"],
       preferredSubtitleLanguages: ["en", "fr"],
     };
-    mutations.mockReturnValueOnce(
-      Response.json({
-        profile: {
-          ...other,
-          name: "Film nights",
-          defaultDomain: "MEDIA_DOMAIN_MOVIE",
-          isDefault: true,
-          playbackPreferences: prefs,
-        },
-      }),
-    );
+    const saved: Profile = {
+      ...other,
+      name: "Film nights",
+      defaultDomain: "MEDIA_DOMAIN_MOVIE",
+      isDefault: true,
+      playbackPreferences: prefs,
+    };
+    mutations.mockReturnValueOnce(Response.json({ profile: saved }));
     await click("profile-save");
     expect(mutations).toHaveBeenLastCalledWith("UpdateProfile", {
       profileId: "second",
@@ -157,7 +156,10 @@ describe("Personal profiles", () => {
     expect(rows()[0]?.textContent).not.toContain("Default");
     await click("profile-delete", rows()[0]);
     expect(mutations).toHaveBeenCalledTimes(2);
-    mutations.mockReturnValueOnce(Response.json({}));
+    mutations.mockImplementationOnce(() => {
+      owned.splice(0, owned.length, saved);
+      return Response.json({});
+    });
     await click("profile-delete-confirm");
     expect(mutations).toHaveBeenLastCalledWith("DeleteProfile", {
       profileId: "first",
