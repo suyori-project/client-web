@@ -103,12 +103,16 @@ export class SuyoriConnectClient {
       headers.Authorization = `Bearer ${this.accessToken}`;
     }
 
+    // Best-effort release on pagehide, with a bound on logout waiting for it.
+    const ending =
+      service === "PlaybackService" && method === "StopPlaybackSession";
     const response = await this.fetchImpl(url, {
       method: "POST",
       credentials: "include",
       headers,
       body: JSON.stringify(payload),
-      signal,
+      ...(ending ? { keepalive: true } : {}),
+      signal: signal ?? (ending ? AbortSignal.timeout(2500) : undefined),
     });
 
     const text = await response.text();

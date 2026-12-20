@@ -63,6 +63,14 @@
   object-fit: contain;
 }
 
+.player-replay {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: fit-content;
+  height: fit-content;
+}
+
 .ass-overlay {
   position: absolute;
   z-index: 3;
@@ -283,6 +291,23 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   gap: 1.25rem;
+}
+
+.playback-sharing {
+  display: grid;
+  gap: 0.7rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+}
+
+.playback-sharing h3,
+.playback-sharing p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.playback-sharing h3 {
+  font-size: 1rem;
 }
 
 .checkbox-row {

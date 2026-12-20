@@ -1,4 +1,11 @@
-import { useState, type FormEvent } from "react";
+import {
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import { playbackPreferences } from "../api/playbackPreferences.ts";
+import { PlaybackSharing } from "./PlaybackSharing.tsx";
 import type {
   MediaDomain,
   PlaybackPreferences,
@@ -6,20 +13,30 @@ import type {
   UpdateProfileRequest,
 } from "../api/types.ts";
 
-export type ProfileChanges = UpdateProfileRequest & {
-  playbackPreferences: PlaybackPreferences;
+type Toggles = Pick<
+  PlaybackPreferences,
+  "preferOriginalAudio" | "autoSkipIntro" | "autoSkipOutro"
+>;
+
+export type ProfileChanges = Omit<
+  UpdateProfileRequest,
+  "playbackPreferences"
+> & {
+  playbackPreferences: Partial<Omit<PlaybackPreferences, "presencePluginId">>;
 };
 
 interface EditorProps {
   profile: Profile;
   busy: boolean;
   editing: boolean;
-  onSubmit: (changes: ProfileChanges) => void;
+  onSubmit: (changes: ProfileChanges) => Promise<boolean>;
   onCancel: () => void;
+  sharingFeedback?: ReactNode;
+  onShare?: (id: string) => Promise<boolean>;
 }
 
-function languages(value: FormDataEntryValue | null) {
-  return String(value ?? "")
+function languages(value: string) {
+  return value
     .split(",")
     .map((code) => code.trim())
     .filter(Boolean);
@@ -31,30 +48,41 @@ export function ProfileEditor({
   editing,
   onSubmit,
   onCancel,
+  onShare,
+  sharingFeedback,
 }: EditorProps) {
-  // ProtoJSON can omit empty lists and false flags. An absent preferences
-  // message is a new profile, while an empty message clears every preference.
-  const prefs = profile.playbackPreferences ?? {
-    preferredAudioLanguages: ["ja", "en"],
-    preferredSubtitleLanguages: ["en"],
-    preferOriginalAudio: true,
-    autoSkipIntro: false,
-    autoSkipOutro: false,
-  };
+  const prefs = playbackPreferences(profile);
   const [name, setName] = useState(profile.name);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  // Keep edits local. A separate sharing save can refresh any untouched field.
+  const [audio, setAudio] = useState<string>();
+  const [subtitles, setSubtitles] = useState<string>();
+  const [flags, setFlags] = useState<Partial<Toggles>>({});
+
+  function toggle(key: keyof Toggles) {
+    return {
+      checked: flags[key] ?? prefs[key],
+      disabled: busy,
+      onChange: (event: ChangeEvent<HTMLInputElement>) => {
+        setFlags({ ...flags, [key]: event.target.checked });
+      },
+    };
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || (editing && !name.trim())) return;
     const fields = new FormData(event.currentTarget);
     const changes: ProfileChanges = {
       profileId: profile.profileId,
       playbackPreferences: {
-        preferredAudioLanguages: languages(fields.get("audio")),
-        preferredSubtitleLanguages: languages(fields.get("subtitles")),
-        autoSkipIntro: fields.has("intro"),
-        autoSkipOutro: fields.has("outro"),
-        preferOriginalAudio: fields.has("original"),
+        ...flags,
+        ...(audio === undefined
+          ? {}
+          : { preferredAudioLanguages: languages(audio) }),
+        ...(subtitles === undefined
+          ? {}
+          : { preferredSubtitleLanguages: languages(subtitles) }),
       },
     };
     if (editing) {
@@ -62,7 +90,11 @@ export function ProfileEditor({
       changes.defaultDomain = fields.get("domain") as MediaDomain;
       changes.makeDefault = fields.has("makeDefault");
     }
-    onSubmit(changes);
+    if (await onSubmit(changes)) {
+      setAudio(undefined);
+      setSubtitles(undefined);
+      setFlags({});
+    }
   }
 
   return (
@@ -125,7 +157,9 @@ export function ProfileEditor({
             name="audio"
             type="text"
             data-testid="profile-audio-languages"
-            defaultValue={prefs.preferredAudioLanguages?.join(", ") ?? ""}
+            disabled={busy}
+            value={audio ?? prefs.preferredAudioLanguages.join(", ")}
+            onChange={(e) => setAudio(e.target.value)}
             placeholder="ja, en"
           />
         </label>
@@ -135,7 +169,9 @@ export function ProfileEditor({
             name="subtitles"
             type="text"
             data-testid="profile-subtitle-languages"
-            defaultValue={prefs.preferredSubtitleLanguages?.join(", ") ?? ""}
+            disabled={busy}
+            value={subtitles ?? prefs.preferredSubtitleLanguages.join(", ")}
+            onChange={(e) => setSubtitles(e.target.value)}
             placeholder="en"
           />
         </label>
@@ -143,24 +179,16 @@ export function ProfileEditor({
           <input
             type="checkbox"
             name="original"
-            defaultChecked={prefs.preferOriginalAudio}
+            {...toggle("preferOriginalAudio")}
           />
           <span>Prefer original release audio track</span>
         </label>
         <label className="checkbox-row">
-          <input
-            type="checkbox"
-            name="intro"
-            defaultChecked={prefs.autoSkipIntro}
-          />
+          <input type="checkbox" name="intro" {...toggle("autoSkipIntro")} />
           <span>Automatically skip intro segments</span>
         </label>
         <label className="checkbox-row">
-          <input
-            type="checkbox"
-            name="outro"
-            defaultChecked={prefs.autoSkipOutro}
-          />
+          <input type="checkbox" name="outro" {...toggle("autoSkipOutro")} />
           <span>Automatically skip outro segments</span>
         </label>
         <div className="button-row">
@@ -184,6 +212,19 @@ export function ProfileEditor({
           )}
         </div>
       </form>
+      {!editing && onShare && (
+        <PlaybackSharing
+          key={JSON.stringify([
+            profile.profileId,
+            prefs.presencePluginId,
+            profile.availablePresencePluginIds,
+          ])}
+          profile={profile}
+          busy={busy}
+          onSave={onShare}
+        />
+      )}
+      {sharingFeedback}
     </section>
   );
 }

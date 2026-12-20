@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import {
   makeIdempotencyKey,
   type SuyoriConnectClient,
@@ -22,7 +30,12 @@ import { VersionPicker } from "./VersionPicker.tsx";
 
 const PROGRESS_HEARTBEAT_MS = 10_000;
 
+export interface PlayerHandle {
+  stop: () => Promise<void>;
+}
+
 export interface PlayerViewProps {
+  ref?: Ref<PlayerHandle>;
   client: SuyoriConnectClient;
   profileId: string;
   media: CanonicalMedia;
@@ -33,6 +46,7 @@ export interface PlayerViewProps {
 }
 
 export function PlayerView({
+  ref,
   client,
   profileId,
   media,
@@ -61,6 +75,11 @@ export function PlayerView({
     selectVersion,
     recoverVideoError,
     resumePlayback,
+    isCurrent,
+    stop,
+    finish,
+    restart,
+    replay,
   } = usePlaybackSession(client, {
     profileId,
     canonicalMediaId,
@@ -68,14 +87,15 @@ export function PlayerView({
     mediaReady,
     videoRef,
   });
+  useImperativeHandle(ref, () => ({ stop }), [stop]);
   const activeSessionId = playback?.primaryStream?.sessionId ?? "";
   const streamUrl = playback?.primaryStream?.streamUrl;
 
   useEffect(() => {
-    setVideoError(null);
+    if (restart !== "Retry") setVideoError(null);
     setDuration(0);
     setCurrentTime(0);
-  }, [streamUrl]);
+  }, [streamUrl, restart]);
 
   const selectedTrack = useMemo(
     () =>
@@ -94,7 +114,13 @@ export function PlayerView({
 
   const reportProgress = useCallback(
     (paused: boolean) => {
-      if (!activeSessionId || !canonicalMediaId || !profileId) return;
+      if (
+        !activeSessionId ||
+        !isCurrent(activeSessionId) ||
+        !canonicalMediaId ||
+        !profileId
+      )
+        return;
       const el = videoRef.current;
       // Switching src can emit pause after the browser has reset the clock.
       // Wait for the new stream's own metadata before recording progress.
@@ -119,6 +145,7 @@ export function PlayerView({
     },
     [
       activeSessionId,
+      isCurrent,
       canonicalMediaId,
       canonicalEpisodeId,
       onProgress,
@@ -216,6 +243,7 @@ export function PlayerView({
           className="video-surface"
           src={streamUrl}
           crossOrigin="anonymous"
+          hidden={Boolean(restart)}
           controls
           playsInline
           onTimeUpdate={(e) => {
@@ -235,15 +263,32 @@ export function PlayerView({
               setDuration(e.currentTarget.duration);
           }}
           onError={(e) => {
-            if (!streamUrl || recoverVideoError()) return;
+            if (
+              !streamUrl ||
+              !isCurrent(activeSessionId) ||
+              recoverVideoError()
+            )
+              return;
             setVideoError(formatVideoPlaybackError(e.currentTarget.error));
+            finish("Retry");
           }}
           onSeeked={(e) => {
             setCurrentTime(e.currentTarget.currentTime);
-            void reportProgress(e.currentTarget.paused);
+            if (!e.currentTarget.ended) reportProgress(e.currentTarget.paused);
           }}
-          onPause={() => void reportProgress(true)}
-          onEnded={() => void reportProgress(true)}
+          onPlaying={(e) => {
+            if (!e.currentTarget.paused && !e.currentTarget.ended)
+              reportProgress(false);
+          }}
+          onPause={(e) => {
+            if (e.currentTarget.paused && !e.currentTarget.ended)
+              reportProgress(true);
+          }}
+          onEnded={(e) => {
+            if (!e.currentTarget.ended || !isCurrent(activeSessionId)) return;
+            reportProgress(true);
+            finish("Replay");
+          }}
         >
           {subtitleBlobUrl && selectedTrack && (
             <track
@@ -256,6 +301,18 @@ export function PlayerView({
             />
           )}
         </video>
+
+        {restart && (
+          <button
+            type="button"
+            className="btn btn-primary player-replay"
+            data-testid="player-replay"
+            disabled={loading}
+            onClick={replay}
+          >
+            {restart}
+          </button>
+        )}
 
         {displayedCue && (
           <div
