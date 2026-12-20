@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { probeBrowserCapabilities } from "../player/capabilities.ts";
 
 describe("probeBrowserCapabilities", () => {
-  it("reports honest html5 renderer mode, real codecs/containers, supportsCustomHeaders=false, and maxBitDepth=8", async () => {
+  it("reports HTML5 codecs and keeps 8 bits without MediaCapabilities", async () => {
     const result = await probeBrowserCapabilities({
+      decodingInfo: undefined,
       createVideoElement: () => ({
         canPlayType: (mime) => {
           if (

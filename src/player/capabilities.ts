@@ -12,6 +12,7 @@ export interface VideoElementProbeLike {
 export interface CapabilityProbeEnv {
   clientId?: string;
   createVideoElement?: () => VideoElementProbeLike | null;
+  decodingInfo?: MediaCapabilities["decodingInfo"];
   matchMedia?: (query: string) => { matches: boolean };
   screenHeight?: number;
   maxAudioChannels?: number;
@@ -104,6 +105,8 @@ function defaultEnv(): CapabilityProbeEnv {
       typeof g.document !== "undefined"
         ? g.document.createElement("video")
         : null,
+    // Read the optional API inside the guarded probe. Access itself can throw.
+    decodingInfo: (config) => navigator.mediaCapabilities.decodingInfo(config),
     matchMedia:
       typeof g.window !== "undefined" &&
       typeof g.window.matchMedia === "function"
@@ -141,10 +144,94 @@ function probeHdrProfiles(env: CapabilityProbeEnv): {
   return { profiles, hdrDisplaySupported: false };
 }
 
+function playability(video: VideoElementProbeLike, mime: string) {
+  try {
+    const answer = video.canPlayType(mime);
+    return answer === "probably" || answer === "maybe" ? answer : "";
+  } catch {
+    return "";
+  }
+}
+
+const HEVC_MAIN_10 = 'video/mp4; codecs="hvc1.2.4.L120.B0"';
+const AV1_10_MP4 = 'video/mp4; codecs="av01.0.08M.10"';
+const AV1_10_WEBM = 'video/webm; codecs="av01.0.08M.10"';
+const VP9_10_WEBM = 'video/webm; codecs="vp09.02.41.10"';
+
+// Core receives one ceiling for the device. Cross-check AV1 and VP9 before
+// raising it for Main 10. The AVC probe covers the 8-bit High profile only.
+async function probeBitDepth(
+  video: VideoElementProbeLike | null,
+  decode: CapabilityProbeEnv["decodingInfo"],
+  containers: ReadonlySet<string>,
+  codecs: ReadonlySet<string>,
+  demux: DemuxSupport,
+): Promise<8 | 10> {
+  if (!video || !decode || !containers.has("mp4") || !codecs.has("hevc")) {
+    return 8;
+  }
+  const files = [HEVC_MAIN_10];
+  const mse: string[] = [];
+  if (codecs.has("av1")) {
+    files.push(AV1_10_MP4);
+    if (containers.has("webm")) files.push(AV1_10_WEBM);
+    if (containers.has("mkv") && demux.mseCodecs.includes("av1")) {
+      mse.push(AV1_10_WEBM);
+    }
+  }
+  if (codecs.has("vp9")) {
+    files.push(VP9_10_WEBM);
+    if (containers.has("mkv") && demux.mseCodecs.includes("vp9")) {
+      mse.push(VP9_10_WEBM);
+    }
+  }
+  if (files.some((mime) => playability(video, mime) !== "probably")) return 8;
+
+  const confirm = async (type: MediaDecodingType, contentType: string) => {
+    const response = decode({
+      type,
+      video: {
+        contentType,
+        width: 1920,
+        height: 1080,
+        bitrate: 8_000_000,
+        framerate: 30,
+      },
+    });
+    if (typeof response?.then !== "function") return false;
+    const info = await response;
+    return (
+      info?.supported === true &&
+      info.smooth === true &&
+      typeof info.powerEfficient === "boolean" &&
+      info.keySystemAccess === null
+    );
+  };
+
+  // One deadline for the whole batch so an unresponsive decoder cannot
+  // block the user's playback request.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const results = await Promise.race([
+      Promise.all([
+        ...files.map((mime) => confirm("file", mime)),
+        ...mse.map((mime) => confirm("media-source", mime)),
+      ]),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), 300);
+      }),
+    ]);
+    return results?.every(Boolean) ? 10 : 8;
+  } catch {
+    return 8;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
- * Probes real browser HTML5 `<video>` container and codec support via
- * `HTMLVideoElement.canPlayType`, returning honest `ClientCapabilities`
- * for `PlaybackService.ResolvePlayback`.
+ * Probe HTML5 containers and codecs and confirm 10-bit decoding with
+ * MediaCapabilities before resolving playback.
  */
 export async function probeBrowserCapabilities(
   overrideEnv?: CapabilityProbeEnv,
@@ -159,17 +246,17 @@ export async function probeBrowserCapabilities(
   const html5VideoAvailable = videoEl !== null;
   if (videoEl) {
     for (const probe of HTML_CONTAINER_PROBES) {
-      if (probe.mimes.some((mime) => videoEl.canPlayType(mime) !== "")) {
+      if (probe.mimes.some((mime) => playability(videoEl, mime) !== "")) {
         containers.add(probe.container);
       }
     }
     for (const probe of HTML_VIDEO_CODEC_PROBES) {
-      if (probe.mimes.some((mime) => videoEl.canPlayType(mime) !== "")) {
+      if (probe.mimes.some((mime) => playability(videoEl, mime) !== "")) {
         videoCodecs.add(probe.canonical);
       }
     }
     for (const probe of HTML_AUDIO_CODEC_PROBES) {
-      if (probe.mimes.some((mime) => videoEl.canPlayType(mime) !== "")) {
+      if (probe.mimes.some((mime) => playability(videoEl, mime) !== "")) {
         audioCodecs.add(probe.canonical);
       }
     }
@@ -206,7 +293,13 @@ export async function probeBrowserCapabilities(
     supportsChapters: true,
     supportsDirectRedirect: true,
     supportsCustomHeaders: false,
-    maxBitDepth: 8,
+    maxBitDepth: await probeBitDepth(
+      videoEl,
+      env.decodingInfo,
+      containers,
+      videoCodecs,
+      demux,
+    ),
   };
 
   return {
