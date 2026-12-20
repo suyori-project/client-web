@@ -31,7 +31,7 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
-      - name: Test signed media routes in the production image
+      - name: Test media routes and streaming library transfers in the production image
         run: bash tests/media-proxy-image.sh
 
   hygiene:
