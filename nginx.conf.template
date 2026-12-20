@@ -29,6 +29,19 @@ server {
 
     resolver ${NGINX_LOCAL_RESOLVERS} valid=5s;
 
+    # Only import needs room for 34 MiB of compressed data plus Connect
+    # envelopes, options and base64 expansion across up to 4,096 chunks.
+    location = /suyori.api.v1.DataPortabilityService/ImportUserData {
+        client_max_body_size 48m;
+        set $core_upstream "${SUYORI_CORE_UPSTREAM}";
+        include /etc/nginx/transfer-proxy.conf;
+    }
+
+    location = /suyori.api.v1.DataPortabilityService/ExportUserData {
+        set $core_upstream "${SUYORI_CORE_UPSTREAM}";
+        include /etc/nginx/transfer-proxy.conf;
+    }
+
     location /suyori.api.v1. {
         set $core_upstream "${SUYORI_CORE_UPSTREAM}";
         proxy_pass http://$core_upstream;
