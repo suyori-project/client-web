@@ -38,6 +38,8 @@ npm test
 npm run build
 ```
 
+The test suite includes a local HTTP fixture for signed media. To repeat those checks against the production container before and after restart, run `bash tests/media-proxy-image.sh` with Docker or `bash tests/media-proxy-image.sh podman` with Podman.
+
 Run the local development server against a running `suyori-core` public listener (`http://127.0.0.1:8080` by default):
 
 ```bash
@@ -49,10 +51,12 @@ The container exposes `/healthz` and proxies the following paths.
 | Path | Upstream | Default |
 | --- | --- | --- |
 | `/suyori.api.v1.` and `/ws/watch-together/` | `SUYORI_CORE_UPSTREAM` | `core:8080` |
-| `/plugins/storage_local/files/` | `SUYORI_PLUGIN_RUNNER_UPSTREAM` | `plugin-runner:50051` |
+| `/plugins/storage_local/files/` and `/plugins/source_nntp/streams/` | `SUYORI_PLUGIN_RUNNER_UPSTREAM` | `plugin-runner:50051` |
 | `/sessions/` | `SUYORI_WORKER_UPSTREAM` | `worker-ffmpeg:8081` |
 
 For tracker OAuth, register the exact callback `https://<web-host>/auth/tracker/callback` with each provider and allow the web origin in Core. Route the callback to this client. Keep its query parameters out of proxy logs. The sign-in callback remains at the root path.
+
+For local development, set `SUYORI_PLUGIN_RUNNER_TARGET` to the runner origin (default `http://127.0.0.1:50051`). Both proxies pass signed media requests to the runner without browser credentials. Configure the NNTP mount to issue URLs under `/plugins/source_nntp/streams/` on the web origin. Route each request to the runner that issued its URL. The runner validates the signature and expiration.
 
 Watch Together requires a session cookie and the web origin in the server's `cors_allowed_origins`. Forward WebSocket upgrades at any outer proxy. Media routes accept GET and HEAD for seeking and resolve the optional worker only on demand. Keep signed media paths out of access logs.
 
