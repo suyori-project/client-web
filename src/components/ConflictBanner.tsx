@@ -18,7 +18,9 @@ export function ConflictBanner({
   return (
     <div
       className="banner banner-warn conflict-banner"
-      role="alert"
+      data-conflict-id={conflict.conflictId}
+      role="group"
+      aria-label={`Review ${conflict.fieldName} conflict`}
       data-testid={testId}
     >
       <div>
@@ -30,8 +32,16 @@ export function ConflictBanner({
             (media <code>{conflict.media?.canonicalId ?? "unknown"}</code>)
           </>
         )}
-        : local <code>{conflict.localValue}</code> vs. remote{" "}
-        <code>{conflict.remoteValue}</code>
+        <dl className="conflict-values">
+          <div>
+            <dt>Local</dt>
+            <dd>{conflict.localValue || "Empty"}</dd>
+          </div>
+          <div>
+            <dt>Remote</dt>
+            <dd>{conflict.remoteValue || "Empty"}</dd>
+          </div>
+        </dl>
       </div>
       <div className="button-row">
         <button
@@ -48,7 +58,7 @@ export function ConflictBanner({
           disabled={busy}
           onClick={() => onResolve(conflict, "CONFLICT_POLICY_PREFER_REMOTE")}
         >
-          Accept Remote
+          Keep Remote
         </button>
         <button
           type="button"
@@ -58,7 +68,7 @@ export function ConflictBanner({
             onResolve(conflict, "CONFLICT_POLICY_NON_REGRESSIVE_MERGE")
           }
         >
-          Non-Regressive Merge
+          Keep Merged
         </button>
       </div>
     </div>

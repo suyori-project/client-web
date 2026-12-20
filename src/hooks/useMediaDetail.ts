@@ -1,0 +1,116 @@
+import { useEffect, useRef, useState } from "react";
+import type { SuyoriConnectClient } from "../api/connectClient.ts";
+import type {
+  CanonicalMedia,
+  CanonicalMediaRelation,
+  EpisodeMetadata,
+  LibraryEntry,
+} from "../api/types.ts";
+
+function pickInitialEpisode(
+  episodes: EpisodeMetadata[],
+  entry?: LibraryEntry,
+): EpisodeMetadata | undefined {
+  if (episodes.length === 0) return undefined;
+  const watchedIds = new Set(entry?.watchedEpisodeIds ?? []);
+  if (watchedIds.size > 0) {
+    const firstUnwatched = episodes.find(
+      (ep) =>
+        ep.episodeRef?.canonicalEpisodeId &&
+        !watchedIds.has(ep.episodeRef.canonicalEpisodeId),
+    );
+    if (firstUnwatched) return firstUnwatched;
+  }
+  const progress = entry?.progressCount ?? 0;
+  if (progress > 0 && progress < episodes.length) {
+    return episodes[progress];
+  }
+  return episodes[0];
+}
+
+export function useMediaDetail(
+  client: SuyoriConnectClient,
+  profileId?: string,
+) {
+  const [media, setMedia] = useState<CanonicalMedia | null>(null);
+  const [relations, setRelations] = useState<CanonicalMediaRelation[]>([]);
+  const [episodes, setEpisodes] = useState<EpisodeMetadata[]>([]);
+  const [episode, selectEpisode] = useState<EpisodeMetadata>();
+  const [status, setStatus] = useState<"loading" | "ready" | "failed">(
+    "loading",
+  );
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), [client, profileId]);
+
+  async function load(summary: CanonicalMedia, refresh = false) {
+    const canonicalMediaId = summary.ref?.canonicalId;
+    const domain = summary.ref?.domain ?? summary.metadata?.domain;
+    if (!profileId || !canonicalMediaId) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    if (!refresh) {
+      setMedia(summary);
+      setStatus("loading");
+      selectEpisode(undefined);
+      setEpisodes([]);
+      setRelations([]);
+    }
+    try {
+      const detail = await client.media.getMedia(
+        { profileId, canonicalMediaId },
+        signal,
+      );
+      if (signal.aborted) return;
+      const next = detail.media;
+      if (
+        next?.ref?.canonicalId !== canonicalMediaId ||
+        (domain && (next.ref.domain ?? next.metadata?.domain) !== domain) ||
+        (next.profileEntry && next.profileEntry.profileId !== profileId)
+      )
+        throw new Error("Unexpected media detail");
+      setMedia(next);
+      const list = detail.episodes ?? [];
+      setEpisodes(list);
+      setRelations(detail.relations ?? []);
+      if (!refresh) selectEpisode(pickInitialEpisode(list, next.profileEntry));
+      setStatus("ready");
+    } catch {
+      // A failed progress refresh leaves known state in place. A new selection
+      // must resolve successfully before playback or library changes.
+      if (!refresh && !signal.aborted) setStatus("failed");
+    }
+  }
+
+  function refresh(mediaId: string) {
+    if (status === "ready" && media?.ref?.canonicalId === mediaId)
+      void load(media, true);
+  }
+
+  function updateEntry(entry?: LibraryEntry) {
+    const id = media?.ref?.canonicalId;
+    if (
+      entry &&
+      (entry.profileId !== profileId || entry.media?.canonicalId !== id)
+    )
+      return;
+    setMedia((current) =>
+      current && current.ref?.canonicalId === id
+        ? { ...current, profileEntry: entry }
+        : current,
+    );
+  }
+
+  return {
+    media,
+    relations,
+    episodes,
+    episode,
+    selectEpisode,
+    status,
+    load,
+    refresh,
+    updateEntry,
+  };
+}

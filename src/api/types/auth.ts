@@ -120,8 +120,15 @@ export interface Profile {
   trackerLinks?: TrackerLinkSummary[];
 }
 
+export interface TrackerProvider {
+  pluginId: string;
+  displayName: string;
+  domains?: MediaDomain[];
+}
+
 export interface ListProfilesResponse {
   profiles?: Profile[];
+  availableTrackers?: TrackerProvider[];
 }
 
 export interface CreateProfileRequest {

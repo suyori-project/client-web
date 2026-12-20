@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SuyoriConnectClient } from "../api/connectClient.ts";
-import type { Profile, SessionTokens, UserAccount } from "../api/types.ts";
+import type {
+  Profile,
+  SessionTokens,
+  TrackerProvider,
+  UserAccount,
+} from "../api/types.ts";
 import { discardProgress } from "../player/progressQueue.ts";
-import { TRACKER_OAUTH_STORAGE_KEY } from "../components/ProfileSettings.tsx";
-
-// Prevent React <StrictMode> double-invocation from exchanging the same
-// single-use tracker OAuth code twice.
-const consumedTrackerCallbacks = new Set<string>();
+import { clearPendingTrackerLinks } from "../api/trackerOAuth.ts";
+import { useTrackerReturn } from "./useTrackerReturn.ts";
 
 export function useSession(onTrackerLinked?: () => void) {
   const [serverBaseUrl, setServerBaseUrl] = useState(
@@ -20,7 +22,9 @@ export function useSession(onTrackerLinked?: () => void) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [activeProfileId, setActiveProfileId] = useState<string>("");
   const [profileError, setProfileError] = useState<string | null>(null);
-  const [trackerStatus, setTrackerStatus] = useState<string | null>(null);
+  const [availableTrackers, setAvailableTrackers] = useState<TrackerProvider[]>(
+    [],
+  );
 
   const authenticated = user !== null;
   const userId = user?.userId;
@@ -45,16 +49,6 @@ export function useSession(onTrackerLinked?: () => void) {
     setServerBaseUrl(url);
     localStorage.setItem("suyori_public_api_url", url);
   }, []);
-
-  const handleAuthenticated = useCallback(
-    (nextUser: UserAccount, nextTokens?: SessionTokens) => {
-      setUser(nextUser);
-      setTokens(nextTokens ?? null);
-      setCheckingSession(false);
-      setInitialCheckDone(true);
-    },
-    [],
-  );
 
   // Restore cookie-backed session on mount and whenever serverBaseUrl changes
   useEffect(() => {
@@ -101,6 +95,9 @@ export function useSession(onTrackerLinked?: () => void) {
         if (!list.length)
           setProfileError("No profiles are available for this account.");
         setProfiles(list);
+        setAvailableTrackers(
+          (res.availableTrackers ?? []).filter((provider) => provider.pluginId),
+        );
         setActiveProfileId((prev) => {
           if (prev && list.some((p) => p.profileId === prev)) {
             return prev;
@@ -108,15 +105,13 @@ export function useSession(onTrackerLinked?: () => void) {
           const def = list.find((p) => p.isDefault) ?? list[0];
           return def?.profileId ?? "";
         });
-      } catch (err) {
+      } catch {
         if (
           !signal?.aborted &&
           request === listRequest.current &&
           scope === currentScope.current
         ) {
-          setProfileError(
-            err instanceof Error ? err.message : "Failed to load profiles.",
-          );
+          setProfileError("Failed to load profiles. Please try again.");
         }
       }
     },
@@ -144,87 +139,36 @@ export function useSession(onTrackerLinked?: () => void) {
     };
   }, [authenticated, profiles.length, refreshProfiles]);
 
-  // Complete tracker OAuth callback once session is restored after redirect
-  useEffect(() => {
-    if (!authenticated) return;
-    const params = new URLSearchParams(window.location.search);
-    const code = params.get("code");
-    const state = params.get("state");
-    const raw = sessionStorage.getItem(TRACKER_OAUTH_STORAGE_KEY);
-    if (!code || !state || !raw) return;
+  const { status: trackerStatus, reset: resetTracker } = useTrackerReturn({
+    client,
+    serverBaseUrl,
+    userId,
+    profiles,
+    providers: availableTrackers,
+    restored: initialCheckDone && !checkingSession,
+    select: setActiveProfileId,
+    refresh: refreshProfiles,
+    openSettings: onTrackerLinked,
+  });
 
-    const callbackKey = `${code}:${state}`;
-    if (consumedTrackerCallbacks.has(callbackKey)) return;
+  const handleAuthenticated = useCallback(
+    (nextUser: UserAccount, nextTokens?: SessionTokens) => {
+      resetTracker();
+      setUser(nextUser);
+      setTokens(nextTokens ?? null);
+      setCheckingSession(false);
+      setInitialCheckDone(true);
+    },
+    [resetTracker],
+  );
 
-    let pending: {
-      profileId: string;
-      pluginId: string;
-      state: string;
-      redirectUri: string;
-    };
-    try {
-      pending = JSON.parse(raw);
-    } catch {
-      sessionStorage.removeItem(TRACKER_OAUTH_STORAGE_KEY);
-      return;
-    }
-
-    if (pending.state !== state) {
-      sessionStorage.removeItem(TRACKER_OAUTH_STORAGE_KEY);
-      setProfileError(
-        "Tracker OAuth state mismatch. Please try linking again.",
-      );
-      return;
-    }
-
-    consumedTrackerCallbacks.add(callbackKey);
-    sessionStorage.removeItem(TRACKER_OAUTH_STORAGE_KEY);
-    window.history.replaceState({}, document.title, window.location.pathname);
-
-    setTrackerStatus(`Completing tracker OAuth for ${pending.pluginId}...`);
-    void client.profile
-      .completeProfileTrackerOAuth({
-        profileId: pending.profileId,
-        pluginId: pending.pluginId,
-        code,
-        state,
-        redirectUri: pending.redirectUri,
-      })
-      .then(async (res) => {
-        await refreshProfiles();
-        if (scope !== currentScope.current) return;
-        setActiveProfileId(pending.profileId);
-        const handle = res.link?.accountHandle || pending.pluginId;
-        setTrackerStatus(
-          `Linked tracker ${pending.pluginId} (${handle}). Triggering initial sync...`,
-        );
-        try {
-          const sync = await client.library.triggerLibrarySync({
-            profileId: pending.profileId,
-            pluginId: pending.pluginId,
-            pullRemote: true,
-            pushLocal: true,
-          });
-          if (scope !== currentScope.current) return;
-          setTrackerStatus(
-            `Linked tracker ${pending.pluginId} (${handle}) — synced ${sync.importedEntries ?? 0} imported, ${sync.updatedEntries ?? 0} updated.`,
-          );
-        } catch {
-          if (scope !== currentScope.current) return;
-          setTrackerStatus(`Linked tracker ${pending.pluginId} (${handle}).`);
-        }
-        onTrackerLinked?.();
-      })
-      .catch((err) => {
-        if (scope !== currentScope.current) return;
-        setTrackerStatus(null);
-        setProfileError(
-          err instanceof Error
-            ? err.message
-            : "Failed to complete tracker OAuth linking.",
-        );
-      });
-  }, [authenticated, client, onTrackerLinked, refreshProfiles, scope]);
+  const selectProfile = useCallback(
+    (id: string) => {
+      resetTracker();
+      setActiveProfileId(id);
+    },
+    [resetTracker],
+  );
 
   const handleProfileCreated = useCallback(
     (created: Profile) => {
@@ -273,13 +217,16 @@ export function useSession(onTrackerLinked?: () => void) {
           "Profile deleted. Browser storage prevented removal of offline progress.",
         );
       }
+      resetTracker();
       setActiveProfileId((id) => (id === profileId ? "" : id));
       setProfiles((prev) => prev.filter((p) => p.profileId !== profileId));
     },
-    [scope, userId, serverBaseUrl],
+    [scope, userId, serverBaseUrl, resetTracker],
   );
 
   const signOut = useCallback(async () => {
+    resetTracker();
+    clearPendingTrackerLinks();
     try {
       await client.auth.logout();
     } catch {
@@ -291,8 +238,8 @@ export function useSession(onTrackerLinked?: () => void) {
     setProfileError(null);
     setProfiles([]);
     setActiveProfileId("");
-    setTrackerStatus(null);
-  }, [client]);
+    setAvailableTrackers([]);
+  }, [client, resetTracker]);
 
   const activeProfile =
     profiles.find((p) => p.profileId === activeProfileId) ??
@@ -311,7 +258,9 @@ export function useSession(onTrackerLinked?: () => void) {
     handleAuthenticated,
     profiles,
     activeProfile,
-    setActiveProfileId,
+    setActiveProfileId: selectProfile,
+    availableTrackers,
+    resetTracker,
     handleProfileCreated,
     handleProfileUpdated,
     handleProfileDeleted,

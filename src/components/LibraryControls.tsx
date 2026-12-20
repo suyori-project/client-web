@@ -5,13 +5,12 @@ import {
 } from "../api/connectClient.ts";
 import {
   NATIVE_WATCH_STATUSES,
-  type ConflictPolicy,
   type EpisodeMetadata,
   type LibraryEntry,
-  type SyncConflict,
   type WatchStatus,
 } from "../api/types.ts";
 import { ConflictBanner } from "./ConflictBanner.tsx";
+import { useSyncConflicts } from "../hooks/useSyncConflicts.ts";
 
 export interface LibraryControlsProps {
   client: SuyoriConnectClient;
@@ -44,9 +43,9 @@ export function LibraryControls({
     entry?.scoreNormalized !== undefined ? String(entry.scoreNormalized) : "",
   );
   const [notes, setNotes] = useState(entry?.notes ?? "");
-  const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
+  const review = useSyncConflicts(client, profileId, canonicalMediaId);
   const [saving, setSaving] = useState(false);
-  const [resolving, setResolving] = useState(false);
+  const busy = saving || review.resolving;
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -65,29 +64,8 @@ export function LibraryControls({
     entry?.notes,
   ]);
 
-  useEffect(() => {
-    if (!profileId || !canonicalMediaId) return;
-    const controller = new AbortController();
-    client.library
-      .listSyncConflicts(
-        { profileId, page: { pageSize: 50 } },
-        controller.signal,
-      )
-      .then((res) => {
-        const matching = (res.conflicts ?? []).filter(
-          (c) => c.media?.canonicalId === canonicalMediaId,
-        );
-        setConflicts(matching);
-      })
-      .catch(() => {
-        // Non-fatal: keep controls interactive if conflicts list fails.
-      });
-    return () => controller.abort();
-  }, [client, profileId, canonicalMediaId]);
-
   const progressCount = entry?.progressCount ?? 0;
   const watchedIds = new Set(entry?.watchedEpisodeIds ?? []);
-  const activeConflict = conflicts[0] ?? null;
 
   async function persistStatus(nextStatus: WatchStatus) {
     setStatus(nextStatus);
@@ -117,6 +95,7 @@ export function LibraryControls({
 
   async function handleSaveDetails(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setSaving(true);
     setError(null);
     setFeedback(null);
@@ -223,34 +202,6 @@ export function LibraryControls({
     }
   }
 
-  async function handleResolveConflict(
-    conflict: SyncConflict,
-    resolution: ConflictPolicy,
-  ) {
-    setResolving(true);
-    setError(null);
-    try {
-      const res = await client.library.resolveSyncConflict({
-        profileId,
-        conflictId: conflict.conflictId,
-        resolution,
-      });
-      setConflicts((prev) =>
-        prev.filter((c) => c.conflictId !== conflict.conflictId),
-      );
-      if (res.entry) {
-        onEntryUpdated(res.entry);
-      }
-      setFeedback("Sync conflict resolved.");
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to resolve sync conflict.",
-      );
-    } finally {
-      setResolving(false);
-    }
-  }
-
   return (
     <div className="panel library-controls">
       <div className="section-heading">
@@ -261,14 +212,35 @@ export function LibraryControls({
         </span>
       </div>
 
-      {activeConflict && (
-        <ConflictBanner
-          conflict={activeConflict}
-          busy={resolving}
-          testId="media-conflict-banner"
-          onResolve={(c, res) => void handleResolveConflict(c, res)}
-        />
+      {review.error && (
+        <div role="alert" className="banner banner-error">
+          {review.error}{" "}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => void review.load()}
+          >
+            Refresh
+          </button>
+        </div>
       )}
+      {review.conflicts.map((conflict) => (
+        <ConflictBanner
+          key={conflict.conflictId}
+          conflict={conflict}
+          busy={busy || review.loading}
+          testId="media-conflict-banner"
+          onResolve={async (item, decision) => {
+            setFeedback(null);
+            setError(null);
+            const result = await review.resolve(item, decision);
+            if (!result) return;
+            if (result.entry) onEntryUpdated(result.entry);
+            else onEntryDeleted?.();
+            setFeedback("Sync conflict resolved.");
+          }}
+        />
+      ))}
 
       <div className="status-switcher" role="group" aria-label="Watch status">
         {NATIVE_WATCH_STATUSES.map((item) => (
@@ -277,7 +249,7 @@ export function LibraryControls({
             type="button"
             data-testid={`library-status-${item.value}`}
             className={`status-chip ${status === item.value ? "active" : ""}`}
-            disabled={saving}
+            disabled={busy}
             onClick={() => void persistStatus(item.value)}
           >
             {item.label}
@@ -339,7 +311,7 @@ export function LibraryControls({
             type="submit"
             data-testid="library-save-button"
             className="btn btn-primary"
-            disabled={saving}
+            disabled={busy}
           >
             {saving ? "Saving..." : "Save Entry"}
           </button>
@@ -348,7 +320,7 @@ export function LibraryControls({
               type="button"
               data-testid="library-delete-button"
               className="btn btn-danger"
-              disabled={saving}
+              disabled={busy}
               onClick={() => void handleDeleteEntry()}
             >
               Remove from Library
@@ -374,7 +346,7 @@ export function LibraryControls({
                   key={epId}
                   type="button"
                   className={`ep-chip ${isWatched ? "watched" : ""}`}
-                  disabled={saving}
+                  disabled={busy}
                   onClick={() => void handleToggleEpisode(epId, !isWatched)}
                 >
                   {label}

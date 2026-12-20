@@ -11,6 +11,7 @@ import type {
   MediaDomain,
   PageRequest,
   PageResponse,
+  RelationType,
   ReleaseStatus,
   WatchStatus,
 } from "./common.ts";
@@ -193,7 +194,14 @@ export interface GetMediaRequest {
   canonicalMediaId: string;
 }
 
+export interface CanonicalMediaRelation {
+  relationType?: RelationType;
+  target?: CanonicalRef;
+  titles?: LocalizedText[];
+}
+
 export interface GetMediaResponse {
+  relations?: CanonicalMediaRelation[];
   media?: CanonicalMedia;
   episodes?: EpisodeMetadata[];
 }

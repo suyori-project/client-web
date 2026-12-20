@@ -96,6 +96,7 @@ describe("Personal profiles", () => {
           return Response.json({ profiles });
         case "GetLayout":
           return Response.json(layouts(body) ?? {});
+        case "SearchMedia":
         case "ListSyncConflicts":
           return Response.json({});
         default:

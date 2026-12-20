@@ -3,17 +3,19 @@ import {
   ConnectRpcError,
   type SuyoriConnectClient,
 } from "../api/connectClient.ts";
-import type { Profile } from "../api/types.ts";
+import type { Profile, TrackerProvider } from "../api/types.ts";
 import { ManageProfiles } from "./ManageProfiles.tsx";
 import { ProfileEditor, type ProfileChanges } from "./ProfileEditor.tsx";
 import { LibrarySyncPanel } from "./LibrarySyncPanel.tsx";
-
-export const TRACKER_OAUTH_STORAGE_KEY = "suyori_tracker_oauth";
+import { TrackerLinks } from "./TrackerLinks.tsx";
 
 export interface ProfileSettingsProps {
   client: SuyoriConnectClient;
   profile: Profile;
   profiles: Profile[];
+  availableTrackers: TrackerProvider[];
+  serverBaseUrl: string;
+  resetTracker: () => void;
   canCreate: boolean;
   onProfileCreated: (profile: Profile) => void;
   onProfileDeleted: (profileId: string) => void;
@@ -25,6 +27,9 @@ export function ProfileSettings({
   client,
   profile,
   profiles,
+  availableTrackers,
+  serverBaseUrl,
+  resetTracker,
   canCreate,
   onProfileCreated,
   onProfileUpdated,
@@ -33,7 +38,6 @@ export function ProfileSettings({
 }: ProfileSettingsProps) {
   const [editingId, setEditingId] = useState("");
   const editing = profiles.find((p) => p.profileId === editingId);
-  const [trackerPluginId, setTrackerPluginId] = useState("library_anilist");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -92,62 +96,6 @@ export function ProfileSettings({
     );
   }
 
-  async function handleStartTrackerOAuth() {
-    const pluginId = trackerPluginId.trim();
-    if (!pluginId) return;
-    setSaving(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const redirectUri = `${window.location.origin}${window.location.pathname}`;
-      const res = await client.profile.startProfileTrackerOAuth({
-        profileId: profile.profileId,
-        pluginId,
-        redirectUri,
-      });
-      sessionStorage.setItem(
-        TRACKER_OAUTH_STORAGE_KEY,
-        JSON.stringify({
-          profileId: profile.profileId,
-          pluginId,
-          state: res.state,
-          redirectUri,
-        }),
-      );
-      window.location.assign(res.authorizationUrl);
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Self-service tracker OAuth could not be started.",
-      );
-      setSaving(false);
-    }
-  }
-
-  async function handleUnlinkTracker(pluginId: string) {
-    setSaving(true);
-    setError(null);
-    setMessage(null);
-    try {
-      await client.profile.unlinkProfileTracker({
-        profileId: profile.profileId,
-        pluginId,
-      });
-      const updatedLinks = (profile.trackerLinks ?? []).filter(
-        (link) => link.pluginId !== pluginId,
-      );
-      onProfileUpdated({ ...profile, trackerLinks: updatedLinks });
-      setMessage(`Unlinked tracker ${pluginId}.`);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Unable to unlink tracker.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  }
-
   return (
     <div className="settings-stack">
       <ManageProfiles
@@ -195,69 +143,20 @@ export function ProfileSettings({
             setError(null);
           }}
         />
-        <section className="panel">
-          <h2>Linked Library Trackers</h2>
-          <p className="muted">
-            Connect external tracker accounts for{" "}
-            <strong>{profile.name}</strong> via OAuth. Declaratively managed
-            bindings are controlled by your server configuration.
-          </p>
-
-          {(profile.trackerLinks ?? []).length === 0 ? (
-            <p className="muted">No trackers linked to this profile yet.</p>
-          ) : (
-            <ul className="tracker-list">
-              {(profile.trackerLinks ?? []).map((link) => (
-                <li key={link.pluginId} className="tracker-item">
-                  <div>
-                    <strong>{link.pluginId}</strong>
-                    <div className="muted">
-                      Account: {link.accountHandle || "linked"} ·{" "}
-                      {(link.syncRole ?? "SYNC_ROLE_UNSPECIFIED").replace(
-                        "SYNC_ROLE_",
-                        "",
-                      )}
-                    </div>
-                  </div>
-                  {link.declarativelyManaged ? (
-                    <span className="pill pill-neutral">Declarative</span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      disabled={saving}
-                      onClick={() => void handleUnlinkTracker(link.pluginId)}
-                    >
-                      Unlink
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <div className="oauth-connect-row">
-            <input
-              type="text"
-              data-testid="tracker-plugin-input"
-              value={trackerPluginId}
-              onChange={(e) => setTrackerPluginId(e.target.value)}
-              placeholder="Tracker plugin ID (e.g. library_anilist)"
-            />
-            <button
-              type="button"
-              data-testid="link-tracker-button"
-              className="btn btn-secondary"
-              disabled={saving}
-              onClick={() => void handleStartTrackerOAuth()}
-            >
-              Link Tracker via OAuth
-            </button>
-          </div>
-        </section>
+        <TrackerLinks
+          client={client}
+          profile={profile}
+          providers={availableTrackers}
+          serverBaseUrl={serverBaseUrl}
+          busy={saving}
+          setBusy={setSaving}
+          resetTracker={resetTracker}
+          onChange={onProfileUpdated}
+        />
       </div>
 
       <LibrarySyncPanel
+        key={JSON.stringify(profile.trackerLinks?.map((link) => link.pluginId))}
         client={client}
         profileId={profile.profileId}
         onSyncCompleted={onRefreshProfiles}

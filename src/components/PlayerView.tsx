@@ -15,7 +15,7 @@ import { useSubtitleTrack } from "../player/useSubtitleTrack.ts";
 import { formatVideoPlaybackError } from "../player/videoError.ts";
 import { formatEpisodeCode } from "./EpisodeList.tsx";
 import { FallbackTraceDrawer } from "./FallbackTraceDrawer.tsx";
-import { primaryTitle } from "./HomeView.tsx";
+import { primaryTitle } from "./MediaCard.tsx";
 import { WatchTogetherBar } from "./WatchTogetherBar.tsx";
 import { PlayerTimeline } from "./PlayerTimeline.tsx";
 import { VersionPicker } from "./VersionPicker.tsx";
@@ -310,7 +310,11 @@ export function PlayerView({
 
         {playback && (
           <VersionPicker
-            key={JSON.stringify([profileId, canonicalMediaId, canonicalEpisodeId])}
+            key={JSON.stringify([
+              profileId,
+              canonicalMediaId,
+              canonicalEpisodeId,
+            ])}
             playback={playback}
             disabled={loading}
             onChoose={selectVersion}
