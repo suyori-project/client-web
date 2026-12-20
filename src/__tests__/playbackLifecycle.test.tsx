@@ -28,6 +28,19 @@ describe("Playback lifecycle", () => {
     await ui.click("media-card");
     return ui.find("video") as unknown as HTMLVideoElement;
   };
+  const openPending = async () => {
+    const late = deferred();
+    const normal = ui.rpc.getMockImplementation()!;
+    ui.rpc.mockImplementation((name, body) => {
+      if (name !== "ResolvePlayback") return normal(name, body);
+      ui.rpc.mockImplementation(normal);
+      return late.promise;
+    });
+    const video = await open();
+    expect(ui.calls("ResolvePlayback")).toHaveLength(1);
+    expect(video.getAttribute("src")).toBeNull();
+    return late;
+  };
 
   beforeEach(() => {
     let next = 0;
@@ -139,17 +152,43 @@ describe("Playback lifecycle", () => {
   });
 
   it("releases a late session in its original profile without replacing the new viewer", async () => {
-    const late = deferred();
-    await ui.open();
-    ui.rpc
-      .mockImplementationOnce(() => ({ media }))
-      .mockImplementationOnce(() => late.promise);
-    await ui.click("media-card");
-    expect(ui.calls("ResolvePlayback")).toHaveLength(1);
+    const late = await openPending();
     await ui.select("profile-selector", second.profileId);
+    expect(stops()).toHaveLength(0);
     await act(async () => late.resolve(stream("s1")));
     expect(stops()).toEqual([session]);
     expect(ui.find("video")).toBeNull();
+    expect(reports()).toHaveLength(0);
+  });
+
+  it("keeps the new player active when a previous visit resolves late", async () => {
+    const late = await openPending();
+    await ui.click("nav-browse");
+    await ui.click("nav-now-playing");
+    const video = ui.find("video")!;
+    expect(video.getAttribute("src")).toContain("s1.webm");
+    await act(async () => late.resolve(stream("old")));
+    const old = { ...session, playbackSessionId: "old" };
+    expect(stops()).toEqual([old]);
+    expect(video.getAttribute("src")).toContain("s1.webm");
+    await ui.click("nav-browse");
+    expect(stops()).toEqual([old, session]);
+  });
+
+  it("finishes late cleanup after returning to Browse before signing out", async () => {
+    const late = await openPending();
+    const release = deferred();
+    await ui.click("nav-browse");
+    expect(ui.find("video")).toBeNull();
+    await ui.click("logout-button");
+    expect(ui.calls("Logout")).toHaveLength(0);
+    ui.rpc.mockImplementationOnce(() => release.promise);
+    await act(async () => late.resolve(stream("s1")));
+    expect(stops()).toEqual([session]);
+    expect(ui.calls("Logout")).toHaveLength(0);
+    await act(async () => release.resolve(new Response("{}", { status: 503 })));
+    expect(ui.calls("Logout")).toHaveLength(1);
+    expect(stops()).toEqual([session]);
     expect(reports()).toHaveLength(0);
   });
 
