@@ -1,4 +1,5 @@
 import type * as T from "./types.ts";
+import { playbackSessions, RELEASE_TIMEOUT_MS } from "./playbackSessions.ts";
 
 export { generatePkcePair, makeIdempotencyKey, type PkcePair } from "./pkce.ts";
 
@@ -112,7 +113,8 @@ export class SuyoriConnectClient {
       headers,
       body: JSON.stringify(payload),
       ...(ending ? { keepalive: true } : {}),
-      signal: signal ?? (ending ? AbortSignal.timeout(2500) : undefined),
+      signal:
+        signal ?? (ending ? AbortSignal.timeout(RELEASE_TIMEOUT_MS) : undefined),
     });
 
     const text = await response.text();
@@ -163,6 +165,17 @@ export class SuyoriConnectClient {
     return (signal) => this.call<Empty, TRes>(service, method, {}, signal);
   }
 
+  private readonly sessions = playbackSessions(
+    this.rpc<T.ResolvePlaybackRequest, T.ResolvePlaybackResponse>(
+      "PlaybackService",
+      "ResolvePlayback",
+    ),
+    this.rpc<T.StopPlaybackSessionRequest, T.StopPlaybackSessionResponse>(
+      "PlaybackService",
+      "StopPlaybackSession",
+    ),
+  );
+
   // 1. AuthService
   readonly auth = {
     listAuthProviders: this.emptyRpc<T.ListAuthProvidersResponse>(
@@ -199,7 +212,15 @@ export class SuyoriConnectClient {
         req,
         signal,
       ),
-    logout: this.emptyRpc<T.LogoutResponse>("AuthService", "Logout"),
+    logout: async (signal?: AbortSignal) => {
+      await this.sessions.beforeLogout();
+      return this.call<Empty, T.LogoutResponse>(
+        "AuthService",
+        "Logout",
+        {},
+        signal,
+      );
+    },
   };
 
   // 2. ProfileService
@@ -306,10 +327,7 @@ export class SuyoriConnectClient {
 
   // 6. PlaybackService
   readonly playback = {
-    resolvePlayback: this.rpc<
-      T.ResolvePlaybackRequest,
-      T.ResolvePlaybackResponse
-    >("PlaybackService", "ResolvePlayback"),
+    resolvePlayback: this.sessions.resolvePlayback,
     reportPlaybackProgress: this.rpc<
       T.ReportPlaybackProgressRequest,
       T.ReportPlaybackProgressResponse
@@ -318,10 +336,7 @@ export class SuyoriConnectClient {
       "PlaybackService",
       "FetchSubtitle",
     ),
-    stopPlaybackSession: this.rpc<
-      T.StopPlaybackSessionRequest,
-      T.StopPlaybackSessionResponse
-    >("PlaybackService", "StopPlaybackSession"),
+    stopPlaybackSession: this.sessions.stopPlaybackSession,
   };
 
   // 7. WatchTogetherService
