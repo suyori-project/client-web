@@ -38,7 +38,7 @@ npm test
 npm run build
 ```
 
-The test suite includes a local HTTP fixture for signed media. To repeat those checks against the production container before and after restart, run `bash tests/media-proxy-image.sh` with Docker or `bash tests/media-proxy-image.sh podman` with Podman.
+Run `bash tests/media-proxy-image.sh` with Docker or `bash tests/media-proxy-image.sh podman` with Podman to check the production gateway before and after restart. The checks cover signed media, library transfers and delayed playback responses. Allow at least two minutes for the timeout checks.
 
 Run the local development server against a running `suyori-core` public listener (`http://127.0.0.1:8080` by default):
 
@@ -53,6 +53,8 @@ The container exposes `/healthz` and proxies the following paths.
 | `/suyori.api.v1.` and `/ws/watch-together/` | `SUYORI_CORE_UPSTREAM` | `core:8080` |
 | `/plugins/storage_local/files/` and `/plugins/source_nntp/streams/` | `SUYORI_PLUGIN_RUNNER_UPSTREAM` | `plugin-runner:50051` |
 | `/sessions/` | `SUYORI_WORKER_UPSTREAM` | `worker-ffmpeg:8081` |
+
+Core may need to prepare a complete file before starting playback or replacing a failed stream. The packaged gateway allows 150 seconds between upstream reads for `/suyori.api.v1.PlaybackService/ResolvePlayback` and `/suyori.api.v1.PlaybackService/ReportPlaybackFailure`. Give those paths a slightly longer read timeout at any outer proxy, for example 165 seconds. Forward session cookies and authorization headers to Core and keep these requests out of proxy logs. Other playback calls retain the 60-second read timeout.
 
 For tracker OAuth, register the exact callback `https://<web-host>/auth/tracker/callback` with each provider and allow the web origin in Core. Route the callback to this client. Keep its query parameters out of proxy logs. The sign-in callback remains at the root path.
 

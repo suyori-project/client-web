@@ -32,16 +32,19 @@ exercise() {
     test ! -w /tmp/client_temp && test ! -w /tmp/proxy_temp
   '
 
-  # No published host ports. The fixture listens on the proxy's loopback.
+  # No published host ports. The transfer and playback fixtures take turns
+  # listening on the same Core loopback port.
   "$engine" run --rm --network="container:$web" \
     --env SUYORI_TEST_MEDIA_IMAGE=1 \
     --volume "$PWD/tests/media-proxy.test.mjs:/test/media-proxy.test.mjs:ro" \
+    --volume "$PWD/tests/playback-proxy.test.mjs:/test/playback-proxy.test.mjs:ro" \
     --volume "$PWD/tests/transfer-proxy.test.mjs:/test/transfer-proxy.test.mjs:ro" \
-    docker.io/library/node:24-alpine node --test \
-      /test/media-proxy.test.mjs /test/transfer-proxy.test.mjs
+    docker.io/library/node:24-alpine node --test --test-concurrency=1 \
+      /test/media-proxy.test.mjs /test/playback-proxy.test.mjs /test/transfer-proxy.test.mjs
   "$engine" logs "$web" 2>&1 | awk '
     /[?]exp=|sig=|source_nntp|storage_local|\/plugins\// { leaked=1 }
     /transfer-log-check|suyori[.]api[.]v1[.]DataPortabilityService\/(Import|Export)UserData[? ]/ { leaked=1 }
+    /playback-(log|auth|cookie)-check|suyori[.]api[.]v1[.]PlaybackService\/(ResolvePlayback|ReportPlaybackFailure)[? ]/ { leaked=1 }
     END { if (leaked) { print "Sensitive proxy route appeared in logs"; exit 1 } }
   '
 }
