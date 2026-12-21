@@ -12,7 +12,7 @@ ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 ENV SUYORI_CORE_UPSTREAM=core:8080
 ENV SUYORI_PLUGIN_RUNNER_UPSTREAM=plugin-runner:50051
 ENV SUYORI_WORKER_UPSTREAM=worker-ffmpeg:8081
-COPY transfer-proxy.conf /etc/nginx/transfer-proxy.conf
+COPY transfer-proxy.conf playback-proxy.conf /etc/nginx/
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=builder /src/dist /usr/share/nginx/html
 EXPOSE 8080

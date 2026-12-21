@@ -42,6 +42,16 @@ server {
         include /etc/nginx/transfer-proxy.conf;
     }
 
+    location = /suyori.api.v1.PlaybackService/ResolvePlayback {
+        set $core_upstream "${SUYORI_CORE_UPSTREAM}";
+        include /etc/nginx/playback-proxy.conf;
+    }
+
+    location = /suyori.api.v1.PlaybackService/ReportPlaybackFailure {
+        set $core_upstream "${SUYORI_CORE_UPSTREAM}";
+        include /etc/nginx/playback-proxy.conf;
+    }
+
     location /suyori.api.v1. {
         set $core_upstream "${SUYORI_CORE_UPSTREAM}";
         proxy_pass http://$core_upstream;
