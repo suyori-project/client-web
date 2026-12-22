@@ -40,6 +40,7 @@ export interface PlayerViewProps {
   profileId: string;
   media: CanonicalMedia;
   episode?: EpisodeMetadata;
+  initialOptionId?: string;
   mediaReady?: boolean;
   preferences?: PlaybackPreferences;
   onProgress?: (event: ReportPlaybackProgressRequest) => void;
@@ -51,6 +52,7 @@ export function PlayerView({
   profileId,
   media,
   episode,
+  initialOptionId,
   preferences,
   mediaReady = true,
   onProgress,
@@ -84,6 +86,7 @@ export function PlayerView({
     profileId,
     canonicalMediaId,
     canonicalEpisodeId,
+    initialOptionId,
     mediaReady,
     videoRef,
   });

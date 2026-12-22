@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ConnectRpcError,
   generatePkcePair,
@@ -10,11 +10,12 @@ import type {
   SessionTokens,
   UserAccount,
 } from "../api/types.ts";
+import { SuyoriLogo } from "../ui/Icons.tsx";
 
 export const PKCE_STORAGE_KEY = "suyori_pkce_pending";
 
 // Module-level guard prevents React <StrictMode> double-invocation from
-// redeeming a single-use OIDC authorization code twice.
+// redeeming a single-use authorization code twice.
 const consumedOidcCallbacks = new Set<string>();
 
 interface StoredPkceState {
@@ -31,73 +32,61 @@ export interface LoginViewProps {
   onAuthenticated: (user: UserAccount, tokens?: SessionTokens) => void;
 }
 
-export function LoginView({
-  client,
-  serverBaseUrl,
-  onServerBaseUrlChange,
-  onAuthenticated,
-}: LoginViewProps) {
+function providerLabel(provider: AuthProviderInfo): string {
+  const raw = provider.displayName?.trim();
+  if (!raw || raw.toLowerCase() === "oidc") return "Sign in";
+  return `Sign in with ${raw}`;
+}
+
+export function LoginView({ client, onAuthenticated }: LoginViewProps) {
   const [providers, setProviders] = useState<AuthProviderInfo[]>([]);
-  const [selectedPluginId, setSelectedPluginId] = useState("");
   const [loadingProviders, setLoadingProviders] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-
-  // Device flow state (RFC 8628)
+  const [deviceOpen, setDeviceOpen] = useState(false);
   const [deviceFlow, setDeviceFlow] = useState<BeginDeviceLoginResponse | null>(
     null,
   );
   const [pollingDevice, setPollingDevice] = useState(false);
   const pollTimerRef = useRef<number | null>(null);
 
-  // Load configured identity plugins via AuthService.ListAuthProviders
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoadingProviders(true);
-    setError(null);
-
-    client.auth
-      .listAuthProviders(controller.signal)
-      .then((res) => {
-        const list = res.providers ?? [];
-        setProviders(list);
-        if (list.length > 0 && list[0]) {
-          setSelectedPluginId((prev) => prev || list[0]!.pluginId);
+  const loadProviders = useCallback(
+    async (signal?: AbortSignal) => {
+      setLoadingProviders(true);
+      setError(null);
+      try {
+        const res = await client.auth.listAuthProviders(signal);
+        if (signal?.aborted) return;
+        setProviders(res.providers ?? []);
+      } catch {
+        if (!signal?.aborted) {
+          setError("Can't reach the server right now.");
         }
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) {
-          setError(
-            err instanceof ConnectRpcError
-              ? `${err.code}: ${err.message}`
-              : "Unable to reach Suyori Public API for identity providers.",
-          );
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
+      } finally {
+        if (!signal?.aborted) {
           setLoadingProviders(false);
         }
-      });
+      }
+    },
+    [client],
+  );
 
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadProviders(controller.signal);
     return () => controller.abort();
-  }, [client]);
+  }, [loadProviders]);
 
-  // Complete OIDC PKCE callback once when `?code=&state=` matches stored PKCE state
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get("code");
     const state = params.get("state");
     const rawPending = sessionStorage.getItem(PKCE_STORAGE_KEY);
-    if (!code || !state || !rawPending) {
-      return;
-    }
+    if (!code || !state || !rawPending) return;
 
     const callbackKey = `${code}:${state}`;
-    if (consumedOidcCallbacks.has(callbackKey)) {
-      return;
-    }
+    if (consumedOidcCallbacks.has(callbackKey)) return;
 
     let pending: StoredPkceState;
     try {
@@ -108,18 +97,17 @@ export function LoginView({
     }
 
     if (pending.state !== state) {
-      setError("OIDC state mismatch. Please restart sign-in.");
+      setError("Sign-in wasn't completed. Try again.");
       sessionStorage.removeItem(PKCE_STORAGE_KEY);
       return;
     }
 
-    // Consume synchronously BEFORE invoking FinishLogin so <StrictMode> never sends twice.
     consumedOidcCallbacks.add(callbackKey);
     sessionStorage.removeItem(PKCE_STORAGE_KEY);
 
     setBusy(true);
     setError(null);
-    setStatusMessage("Completing OIDC PKCE sign-in...");
+    setStatusMessage("Signing you in…");
     client.auth
       .finishLogin({
         pluginId: pending.pluginId,
@@ -133,7 +121,7 @@ export function LoginView({
         if (res.user) {
           onAuthenticated(res.user, res.tokens);
         } else {
-          setError("Identity provider returned an incomplete session.");
+          setError("Sign-in wasn't completed. Try again.");
         }
       })
       .catch((err) => {
@@ -142,13 +130,10 @@ export function LoginView({
           err.httpStatus >= 400 &&
           err.httpStatus < 500;
         if (!isClientError) {
-          // Restore PKCE state only for transient/network failures so retry is possible.
           consumedOidcCallbacks.delete(callbackKey);
           sessionStorage.setItem(PKCE_STORAGE_KEY, rawPending);
         }
-        setError(
-          err instanceof Error ? err.message : "Failed to complete OIDC login.",
-        );
+        setError("Sign-in wasn't completed. Try again.");
       })
       .finally(() => {
         setBusy(false);
@@ -156,7 +141,6 @@ export function LoginView({
       });
   }, [client, onAuthenticated]);
 
-  // Cleanup device polling interval on unmount
   useEffect(() => {
     return () => {
       if (pollTimerRef.current !== null) {
@@ -165,51 +149,41 @@ export function LoginView({
     };
   }, []);
 
-  const selectedProvider = providers.find(
-    (p) => p.pluginId === selectedPluginId,
-  );
-
-  async function handlePkceLogin() {
-    if (!selectedPluginId) return;
+  async function handleSignIn(pluginId: string) {
     setBusy(true);
     setError(null);
-    setStatusMessage("Generating PKCE S256 challenge...");
+    setStatusMessage("Opening sign-in…");
     try {
       const pkce = await generatePkcePair();
       const redirectUri = `${window.location.origin}${window.location.pathname}`;
       const res = await client.auth.beginLogin({
-        pluginId: selectedPluginId,
+        pluginId,
         redirectUri,
         codeChallenge: pkce.codeChallenge,
         codeChallengeMethod: pkce.method,
       });
 
       const pending: StoredPkceState = {
-        pluginId: selectedPluginId,
+        pluginId,
         state: res.state,
         codeVerifier: pkce.codeVerifier,
         redirectUri,
       };
       sessionStorage.setItem(PKCE_STORAGE_KEY, JSON.stringify(pending));
-      setStatusMessage("Redirecting to identity provider...");
       window.location.assign(res.authorizationUrl);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to start OIDC PKCE flow.",
-      );
+    } catch {
+      setError("Sign-in wasn't completed. Try again.");
       setStatusMessage(null);
       setBusy(false);
     }
   }
 
-  async function handleStartDeviceFlow() {
-    if (!selectedPluginId) return;
+  async function handleStartDeviceFlow(pluginId: string) {
     setBusy(true);
     setError(null);
+    setDeviceOpen(true);
     try {
-      const res = await client.auth.beginDeviceLogin({
-        pluginId: selectedPluginId,
-      });
+      const res = await client.auth.beginDeviceLogin({ pluginId });
       setDeviceFlow(res);
       setPollingDevice(true);
 
@@ -221,7 +195,7 @@ export function LoginView({
       pollTimerRef.current = window.setInterval(async () => {
         try {
           const polled = await client.auth.pollDeviceLogin({
-            pluginId: selectedPluginId,
+            pluginId,
             deviceCode: res.deviceCode,
           });
           if (!polled.pending && polled.user) {
@@ -231,25 +205,21 @@ export function LoginView({
             }
             setPollingDevice(false);
             setDeviceFlow(null);
+            setDeviceOpen(false);
             onAuthenticated(polled.user, polled.tokens);
           }
-        } catch (pollErr) {
+        } catch {
           if (pollTimerRef.current !== null) {
             window.clearInterval(pollTimerRef.current);
             pollTimerRef.current = null;
           }
           setPollingDevice(false);
-          setError(
-            pollErr instanceof Error
-              ? pollErr.message
-              : "Device authorization polling failed.",
-          );
+          setError("Sign-in wasn't completed. Try again.");
         }
       }, intervalMs);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to start device login.",
-      );
+    } catch {
+      setError("Couldn't start device sign-in. Try again.");
+      setDeviceOpen(false);
     } finally {
       setBusy(false);
     }
@@ -262,124 +232,110 @@ export function LoginView({
     }
     setPollingDevice(false);
     setDeviceFlow(null);
+    setDeviceOpen(false);
   }
 
+  const deviceProvider = providers.find((p) => p.supportsDeviceFlow);
+
   return (
-    <section className="auth-shell" aria-label="Sign in">
-      <div className="panel auth-card">
-        <div className="auth-header">
-          <span className="brand-mark">Suyori</span>
-          <h1>Sign in to your library</h1>
-          <p className="muted">
-            Authenticate through your configured OIDC identity provider using
-            PKCE (S256) or Device Code flow.
-          </p>
+    <section className="auth-gate" aria-label="Sign in">
+      <div className="auth-column">
+        <div className="auth-brand">
+          <SuyoriLogo size={36} />
+          <h1 className="auth-brand-title">Suyori</h1>
         </div>
 
-        <label className="field">
-          <span>Server Public API URL</span>
-          <input
-            type="url"
-            data-testid="server-url-input"
-            value={serverBaseUrl}
-            onChange={(e) => onServerBaseUrlChange(e.target.value)}
-            placeholder="http://localhost:8080 (empty = same origin)"
-          />
-        </label>
-
         {loadingProviders ? (
-          <p className="muted">Discovering identity providers...</p>
+          <p className="muted" role="status">
+            Connecting…
+          </p>
+        ) : error && providers.length === 0 ? (
+          <div className="auth-actions" role="alert">
+            <p className="muted">{error}</p>
+            <button
+              type="button"
+              className="action-pill action-pill-secondary"
+              onClick={() => void loadProviders()}
+            >
+              Retry
+            </button>
+          </div>
         ) : providers.length === 0 ? (
-          <div className="banner banner-warn">
-            No identity providers returned by{" "}
-            <code>AuthService.ListAuthProviders</code>. Verify your Suyori
-            Public API URL and configured identity plugin.
+          <div className="auth-actions" role="status">
+            <p className="muted">Sign-in isn't set up on this server yet.</p>
+            <button
+              type="button"
+              className="action-pill action-pill-secondary"
+              onClick={() => void loadProviders()}
+            >
+              Retry
+            </button>
           </div>
         ) : (
-          <div className="auth-providers">
-            <label className="field">
-              <span>Identity Provider</span>
-              <select
-                data-testid="auth-provider-select"
-                value={selectedPluginId}
-                onChange={(e) => setSelectedPluginId(e.target.value)}
+          <div className="auth-actions">
+            {providers.map((provider, index) => (
+              <button
+                key={provider.pluginId}
+                type="button"
+                data-testid={index === 0 ? "login-oidc-button" : undefined}
+                className={`action-pill ${
+                  index === 0 ? "action-pill-primary" : "action-pill-secondary"
+                }`}
                 disabled={busy || pollingDevice}
+                onClick={() => void handleSignIn(provider.pluginId)}
               >
-                {providers.map((provider) => (
-                  <option key={provider.pluginId} value={provider.pluginId}>
-                    {provider.displayName || provider.pluginId}
-                  </option>
-                ))}
-              </select>
-            </label>
+                {providerLabel(provider)}
+              </button>
+            ))}
 
-            <div className="button-row">
-              {selectedProvider?.supportsOidcPkce !== false && (
-                <button
-                  type="button"
-                  data-testid="login-oidc-button"
-                  className="btn btn-primary"
-                  onClick={handlePkceLogin}
-                  disabled={busy || pollingDevice}
-                >
-                  Continue with OIDC (PKCE S256)
-                </button>
-              )}
-              {selectedProvider?.supportsDeviceFlow !== false && (
-                <button
-                  type="button"
-                  data-testid="login-device-button"
-                  className="btn btn-secondary"
-                  onClick={handleStartDeviceFlow}
-                  disabled={busy || pollingDevice}
-                >
-                  Use Device Code
-                </button>
-              )}
-            </div>
+            {deviceProvider && !deviceOpen && (
+              <button
+                type="button"
+                data-testid="login-device-button"
+                className="auth-device-toggle"
+                disabled={busy || pollingDevice}
+                onClick={() =>
+                  void handleStartDeviceFlow(deviceProvider.pluginId)
+                }
+              >
+                Sign in on another device
+              </button>
+            )}
           </div>
         )}
 
-        {deviceFlow && (
-          <div className="device-box" role="status">
-            <p className="muted">
-              Open the verification link on another device and enter this code:
-            </p>
-            <div className="device-code">{deviceFlow.userCode}</div>
-            <p className="device-uri">
-              <a
-                href={
-                  deviceFlow.verificationUriComplete ||
-                  deviceFlow.verificationUri
-                }
-                target="_blank"
-                rel="noreferrer"
-              >
-                {deviceFlow.verificationUri}
-              </a>
-            </p>
-            <div className="button-row">
-              <span className="pill pill-info">
-                {pollingDevice ? "Waiting for approval..." : "Paused"}
-              </span>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={handleCancelDeviceFlow}
-              >
-                Cancel
-              </button>
-            </div>
+        {deviceFlow && deviceOpen && (
+          <div className="auth-device-card" role="status">
+            <p className="muted">Enter this code on your other device</p>
+            <div className="auth-device-code">{deviceFlow.userCode}</div>
+            <a
+              href={
+                deviceFlow.verificationUriComplete || deviceFlow.verificationUri
+              }
+              target="_blank"
+              rel="noreferrer"
+            >
+              {deviceFlow.verificationUri}
+            </a>
+            <button
+              type="button"
+              className="action-pill action-pill-ghost action-pill-sm"
+              onClick={handleCancelDeviceFlow}
+            >
+              Cancel
+            </button>
           </div>
         )}
 
         {statusMessage && (
-          <div className="banner banner-info">{statusMessage}</div>
+          <p className="muted" role="status">
+            {statusMessage}
+          </p>
         )}
-        {error && (
-          <div className="banner banner-error" role="alert">
+        {error && providers.length > 0 && (
+          <p role="alert" style={{ color: "var(--suyori-status-error)" }}>
             {error}
-          </div>
+          </p>
         )}
       </div>
     </section>

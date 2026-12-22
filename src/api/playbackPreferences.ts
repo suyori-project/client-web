@@ -30,6 +30,10 @@ export function playbackPreferences(profile: Profile): PlaybackPreferences {
     ...(prefs?.presencePluginId
       ? { presencePluginId: prefs.presencePluginId }
       : {}),
+    ...(prefs?.streamSelectionMode &&
+    prefs.streamSelectionMode !== "STREAM_SELECTION_MODE_UNSPECIFIED"
+      ? { streamSelectionMode: prefs.streamSelectionMode }
+      : {}),
   };
 }
 

@@ -1,4 +1,5 @@
 import type { ConflictPolicy, SyncConflict } from "../api/types.ts";
+import { humanizeConflictField } from "../ui/mediaHelpers.ts";
 
 export interface ConflictBannerProps {
   conflict: SyncConflict;
@@ -11,33 +12,32 @@ export interface ConflictBannerProps {
 export function ConflictBanner({
   conflict,
   busy = false,
-  showMediaId = false,
   testId,
   onResolve,
 }: ConflictBannerProps) {
+  const fieldLabel = humanizeConflictField(conflict.fieldName);
+  const tracker = (conflict.pluginId ?? "tracker")
+    .replace(/^library_/, "")
+    .toUpperCase();
+
   return (
     <div
-      className="banner banner-warn conflict-banner"
+      className="conflict-card"
       data-conflict-id={conflict.conflictId}
       role="group"
-      aria-label={`Review ${conflict.fieldName} conflict`}
+      aria-label={`Review ${fieldLabel} conflict`}
       data-testid={testId}
     >
       <div>
-        <strong>Tracker sync conflict ({conflict.pluginId})</strong> — field{" "}
-        <code>{conflict.fieldName}</code>
-        {showMediaId && (
-          <>
-            {" "}
-            (media <code>{conflict.media?.canonicalId ?? "unknown"}</code>)
-          </>
-        )}
-        <dl className="conflict-values">
-          <div>
+        <strong style={{ fontSize: 13 }}>
+          {fieldLabel} differs with {tracker}
+        </strong>
+        <dl className="conflict-values-grid" style={{ marginTop: 8 }}>
+          <div className="conflict-value-box">
             <dt>Local</dt>
             <dd>{conflict.localValue || "Empty"}</dd>
           </div>
-          <div>
+          <div className="conflict-value-box">
             <dt>Remote</dt>
             <dd>{conflict.remoteValue || "Empty"}</dd>
           </div>
@@ -46,7 +46,7 @@ export function ConflictBanner({
       <div className="button-row">
         <button
           type="button"
-          className="btn btn-secondary btn-sm"
+          className="action-pill action-pill-secondary action-pill-sm"
           disabled={busy}
           onClick={() => onResolve(conflict, "CONFLICT_POLICY_PREFER_LOCAL")}
         >
@@ -54,7 +54,7 @@ export function ConflictBanner({
         </button>
         <button
           type="button"
-          className="btn btn-secondary btn-sm"
+          className="action-pill action-pill-secondary action-pill-sm"
           disabled={busy}
           onClick={() => onResolve(conflict, "CONFLICT_POLICY_PREFER_REMOTE")}
         >
@@ -62,7 +62,7 @@ export function ConflictBanner({
         </button>
         <button
           type="button"
-          className="btn btn-ghost btn-sm"
+          className="action-pill action-pill-ghost action-pill-sm"
           disabled={busy}
           onClick={() =>
             onResolve(conflict, "CONFLICT_POLICY_NON_REGRESSIVE_MERGE")

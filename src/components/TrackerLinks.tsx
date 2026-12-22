@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SuyoriConnectClient } from "../api/connectClient.ts";
 import { authorizeTracker, trackerRedirectUri } from "../api/trackerOAuth.ts";
 import type { Profile, TrackerProvider } from "../api/types.ts";
-import { formatDomain } from "./MediaCard.tsx";
+import { formatDomain } from "../ui/mediaHelpers.ts";
 
 interface Props {
   client: SuyoriConnectClient;
@@ -67,14 +67,14 @@ export function TrackerLinks({
           ...profile,
           trackerLinks: links.filter((l) => l.pluginId !== pluginId),
         });
-        setMessage(`Unlinked tracker ${pluginId}.`);
+        setMessage("Tracker disconnected.");
       }
     } catch {
       if (!signal.aborted) {
         setError(
           action === "link"
-            ? "Could not start tracker authorization. Please try again."
-            : "Could not unlink this tracker. Please try again.",
+            ? "Could not start tracker sign-in. Please try again."
+            : "Could not disconnect this tracker. Please try again.",
         );
       }
     } finally {
@@ -83,39 +83,37 @@ export function TrackerLinks({
   }
 
   return (
-    <section className="panel" aria-label="Linked library trackers">
-      <h2>Linked Library Trackers</h2>
-      <p className="muted">
-        Manage tracker accounts for <strong>{profile.name}</strong>.
-      </p>
+    <section className="settings-section" aria-label="Linked trackers">
+      <div>
+        <h2>Linked Trackers</h2>
+        <p className="muted">
+          Keep your watch history in sync for <strong>{profile.name}</strong>.
+        </p>
+      </div>
       {links.length ? (
-        <ul className="tracker-list">
+        <ul className="list-clean">
           {links.map((link) => {
             const name = providers.find(
               (p) => p.pluginId === link.pluginId,
             )?.displayName;
             return (
               <li
-                className="tracker-item"
+                className="list-row"
                 key={link.pluginId}
                 data-testid="tracker-link"
                 data-plugin-id={link.pluginId}
               >
                 <div>
                   <strong>{name || link.pluginId}</strong>
-                  <div className="muted">
-                    {link.accountHandle || "Linked"}
-                    {name && name !== link.pluginId && ` · ${link.pluginId}`}
-                  </div>
-                  <div className="muted">
-                    {link.domains?.map(formatDomain).join(", ")}
-                    {link.syncRole &&
-                      link.syncRole !== "SYNC_ROLE_UNSPECIFIED" &&
-                      ` · ${link.syncRole.replace("SYNC_ROLE_", "").replaceAll("_", " ").toLowerCase()}`}
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    {link.accountHandle || "Connected"}
+                    {link.domains?.length
+                      ? ` · ${link.domains.map(formatDomain).join(", ")}`
+                      : ""}
                   </div>
                 </div>
                 {link.declarativelyManaged ? (
-                  <span className="pill pill-neutral">Server managed</span>
+                  <span className="badge-pill">Managed</span>
                 ) : (
                   <button
                     type="button"
@@ -131,11 +129,11 @@ export function TrackerLinks({
           })}
         </ul>
       ) : (
-        <p className="muted">No trackers linked to this profile yet.</p>
+        <p className="muted">No trackers linked yet.</p>
       )}
 
       {selected ? (
-        <div className="oauth-connect-row">
+        <div className="inline-add-row">
           <select
             data-testid="tracker-plugin-input"
             aria-label="Tracker"
@@ -154,19 +152,19 @@ export function TrackerLinks({
           </select>
           <button
             type="button"
-            className="btn btn-secondary"
+            className="action-pill action-pill-secondary action-pill-sm"
             data-testid="link-tracker-button"
             disabled={busy}
             onClick={() => void change(selected.pluginId, "link")}
           >
-            Link Tracker via OAuth
+            Connect tracker
           </button>
         </div>
       ) : (
         <p className="muted">
           {providers.length
-            ? "All available trackers are linked."
-            : "No trackers are available for linking."}
+            ? "All available trackers are connected."
+            : "No trackers are available to connect."}
         </p>
       )}
       {message && (

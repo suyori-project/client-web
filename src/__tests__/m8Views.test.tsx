@@ -1,0 +1,217 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SuyoriConnectClient } from "../api/connectClient.ts";
+import { LoginView } from "../components/LoginView.tsx";
+import { browser, first } from "./browser.tsx";
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+describe("M8 redesign surfaces & contracts", () => {
+  const ui = browser();
+
+  it("opens StreamSelectorModal instead of auto-playing when STREAM_SELECTION_MODE_ALWAYS_CHOOSE is set", async () => {
+    ui.account.profiles = [
+      {
+        ...first,
+        playbackPreferences: {
+          preferredAudioLanguages: ["ja"],
+          preferredSubtitleLanguages: ["en"],
+          autoSkipIntro: false,
+          autoSkipOutro: false,
+          preferOriginalAudio: true,
+          streamSelectionMode: "STREAM_SELECTION_MODE_ALWAYS_CHOOSE",
+        },
+      },
+    ];
+    const anime = {
+      ref: { canonicalId: "frieren", domain: "MEDIA_DOMAIN_ANIME" as const },
+      metadata: {
+        titles: [{ language: "en", value: "Frieren" }],
+        totalEpisodes: 28,
+      },
+    };
+    const ep1 = {
+      episodeRef: {
+        canonicalMediaId: "frieren",
+        canonicalEpisodeId: "ep-1",
+        episodeNumber: 1,
+      },
+      titles: [{ language: "en", value: "The Journey's End" }],
+    };
+
+    ui.rpc.mockImplementation((method) => {
+      if (method === "GetLayout") {
+        return { shelves: [{ shelfId: "home", title: "Trending", items: [anime] }] };
+      }
+      if (method === "GetMedia") {
+        return { media: anime, episodes: [ep1] };
+      }
+      if (method === "ListPlaybackOptions") {
+        return {
+          options: [
+            {
+              optionId: "opt-1",
+              releaseTitle: "[Group] Frieren - 01 [1080p HEVC].mkv",
+              height: 1080,
+              videoCodec: "hevc",
+              bitDepth: 10,
+              availability: "AVAILABILITY_STATE_INSTANT_CACHED",
+              predictedMode: "DELIVERY_MODE_DIRECT_STREAM",
+              sizeBytes: "1450000000",
+            },
+          ],
+        };
+      }
+    });
+
+    await ui.open();
+    await ui.click("media-card");
+    expect(ui.calls("ResolvePlayback")).toHaveLength(0);
+    await ui.click("detail-play-button");
+    expect(ui.calls("ResolvePlayback")).toHaveLength(0);
+    expect(ui.calls("ListPlaybackOptions")).toHaveLength(1);
+    expect(ui.all('[data-testid="stream-option-row"]')).toHaveLength(1);
+  });
+
+  it("renders Airing Schedule calendar and fetches UTC window via GetAiringSchedule", async () => {
+    const show = {
+      ref: { canonicalId: "show-1", domain: "MEDIA_DOMAIN_ANIME" as const },
+      metadata: { titles: [{ language: "en", value: "Dungeon Meshi" }] },
+      profileEntry: {
+        profileId: first.profileId,
+        status: "WATCH_STATUS_WATCHING" as const,
+      },
+    };
+    ui.rpc.mockImplementation((method) => {
+      if (method === "GetAiringSchedule") {
+        return {
+          entries: [
+            {
+              media: show,
+              episode: {
+                episodeRef: {
+                  canonicalMediaId: "show-1",
+                  canonicalEpisodeId: "ep-12",
+                  episodeNumber: 12,
+                },
+                airedAt: new Date().toISOString(),
+              },
+            },
+          ],
+        };
+      }
+    });
+
+    await ui.open();
+    await ui.click("nav-calendar");
+    expect(ui.calls("GetAiringSchedule").length).toBeGreaterThanOrEqual(1);
+    expect(ui.text()).toContain("Airing Schedule");
+    expect(ui.text()).toContain("Dungeon Meshi");
+    expect(ui.text()).toContain("Ep 12");
+  });
+
+  it("hides sync conflict pill in Library when conflicts = 0 and opens ConflictDrawer when > 0", async () => {
+    let withConflict = false;
+    const item = {
+      ref: { canonicalId: "m-1", domain: "MEDIA_DOMAIN_ANIME" as const },
+      metadata: {
+        titles: [{ language: "en", value: "Pluto" }],
+        totalEpisodes: 8,
+      },
+    };
+    const entry = {
+      profileId: first.profileId,
+      media: item.ref,
+      status: "WATCH_STATUS_WATCHING" as const,
+      progressCount: 3,
+    };
+    ui.rpc.mockImplementation((method) => {
+      if (method === "ListLibraryEntries") {
+        return { entries: [entry], media: [{ ...item, profileEntry: entry }] };
+      }
+      if (method === "ListSyncConflicts") {
+        return {
+          conflicts: withConflict
+            ? [
+                {
+                  conflictId: "c1",
+                  profileId: first.profileId,
+                  media: item.ref,
+                  pluginId: "library_anilist",
+                  fieldName: "progressCount",
+                  localValue: "3",
+                  remoteValue: "5",
+                },
+              ]
+            : [],
+        };
+      }
+    });
+
+    await ui.open();
+    await ui.click("nav-library");
+    expect(ui.find('[data-testid="library-conflicts-pill"]')).toBeNull();
+    expect(ui.text()).toContain("Pluto");
+
+    withConflict = true;
+    await ui.click("nav-browse");
+    await ui.click("nav-library");
+    expect(ui.field("library-conflicts-pill").textContent).toContain(
+      "1 sync conflict",
+    );
+    await ui.click("library-conflicts-pill");
+    expect(ui.text()).toContain("Sync Conflicts (1)");
+    expect(ui.text()).toContain("Episodes watched");
+  });
+});
+
+describe("Sign-in gate copy hygiene", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+  });
+
+  it("shows clean Suyori wordmark and single sign-in pill without protocol jargon or server URL input", async () => {
+    const fetchImpl = vi.fn(async () =>
+      Response.json({
+        providers: [
+          {
+            pluginId: "auth_pocket",
+            displayName: "Pocket ID",
+            supportsOidcPkce: true,
+            supportsDeviceFlow: true,
+          },
+        ],
+      }),
+    );
+    const client = new SuyoriConnectClient({ fetchImpl });
+    await act(async () =>
+      root.render(
+        <LoginView
+          client={client}
+          serverBaseUrl=""
+          onServerBaseUrlChange={() => {}}
+          onAuthenticated={() => {}}
+        />,
+      ),
+    );
+    expect(host.querySelector('[data-testid="server-url-input"]')).toBeNull();
+    expect(host.textContent).toContain("Sign in with Pocket ID");
+    expect(host.textContent).toContain("Sign in on another device");
+    expect(host.textContent).not.toMatch(/PKCE|OIDC|S256|Public API URL/i);
+  });
+});

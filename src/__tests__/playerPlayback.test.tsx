@@ -185,18 +185,24 @@ describe("Player playback deduplication and HTML5 error handling", () => {
     });
     await flushMicrotasks();
 
-    // While GetMedia is in flight, PlayerView shows a loading banner and does
-    // not send an early ResolvePlayback request with an undefined episode.
+    // Card click opens Title Details and NEVER auto-resolves playback.
     expect(resolveCalls).toHaveLength(0);
-    expect(
-      container.querySelector('[data-testid="player-loading"]')?.textContent,
-    ).toContain("Loading episodes...");
 
     await act(async () => {
       getMediaDeferred.resolve({
         media: mediaOne,
         episodes: [epOne, epTwo],
       });
+    });
+    await flushMicrotasks();
+    expect(resolveCalls).toHaveLength(0);
+
+    const playBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="detail-play-button"]',
+    );
+    expect(playBtn).not.toBeNull();
+    await act(async () => {
+      playBtn!.click();
     });
     await flushMicrotasks();
 
@@ -310,12 +316,20 @@ describe("Player playback deduplication and HTML5 error handling", () => {
     await flushMicrotasks();
     expect(resolveCalls).toHaveLength(0);
 
-    // Media B resolves — fires ResolvePlayback once for Media B's first episode
+    // Media B resolves — still on Title Details until user clicks Play.
     await act(async () => {
       deferredByMedia.get("media-b")!.resolve({
         media: mediaB,
         episodes: [epB1],
       });
+    });
+    await flushMicrotasks();
+    expect(resolveCalls).toHaveLength(0);
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="detail-play-button"]')!
+        .click();
     });
     await flushMicrotasks();
 

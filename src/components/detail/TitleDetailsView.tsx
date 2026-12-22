@@ -1,0 +1,303 @@
+import { useState } from "react";
+import {
+  makeIdempotencyKey,
+  type SuyoriConnectClient,
+} from "../../api/connectClient.ts";
+import type {
+  CanonicalMedia,
+  CanonicalMediaRelation,
+  EpisodeMetadata,
+  LibraryEntry,
+} from "../../api/types.ts";
+import { useSyncConflicts } from "../../hooks/useSyncConflicts.ts";
+import { BadgePill } from "../../ui/ActionPill.tsx";
+import { SmartImage } from "../../ui/ArtworkFallback.tsx";
+import { ArrowLeftIcon, LayersIcon, PlayIcon } from "../../ui/Icons.tsx";
+import {
+  backdropUrl,
+  formatAirTime,
+  formatDomain,
+  formatEpisodeCode,
+  formatReleaseStatus,
+  formatScore,
+  posterUrl,
+  primarySynopsis,
+  primaryTitle,
+  secondaryTitle,
+} from "../../ui/mediaHelpers.ts";
+import { ConflictBanner } from "../ConflictBanner.tsx";
+import { EpisodeGrid } from "./EpisodeGrid.tsx";
+import { InlineLibraryBar } from "./InlineLibraryBar.tsx";
+import { RelatedRail } from "./RelatedRail.tsx";
+
+export interface TitleDetailsViewProps {
+  client: SuyoriConnectClient;
+  profileId: string;
+  media: CanonicalMedia;
+  episodes: EpisodeMetadata[];
+  selectedEpisode?: EpisodeMetadata;
+  relations: CanonicalMediaRelation[];
+  status: "loading" | "ready" | "failed";
+  onBack: () => void;
+  onRetry: () => void;
+  onSelectRelation: (media: CanonicalMedia) => void;
+  onPlay: (episode?: EpisodeMetadata) => void;
+  onOpenVersions: (episode?: EpisodeMetadata) => void;
+  onEntryUpdated: (entry?: LibraryEntry) => void;
+  onToast: (message: string) => void;
+}
+
+export function TitleDetailsView({
+  client,
+  profileId,
+  media,
+  episodes,
+  selectedEpisode,
+  relations,
+  status,
+  onBack,
+  onRetry,
+  onSelectRelation,
+  onPlay,
+  onOpenVersions,
+  onEntryUpdated,
+  onToast,
+}: TitleDetailsViewProps) {
+  const [expandedSynopsis, setExpandedSynopsis] = useState(false);
+  const canonicalMediaId = media.ref?.canonicalId ?? "";
+  const domain = media.ref?.domain ?? media.metadata?.domain;
+  const title = primaryTitle(media);
+  const origTitle = secondaryTitle(media);
+  const backdrop = backdropUrl(media) ?? posterUrl(media);
+  const poster = posterUrl(media);
+  const synopsis = primarySynopsis(media);
+  const entry = media.profileEntry;
+  const score = formatScore(media.metadata?.communityScore);
+  const releaseStatus = formatReleaseStatus(media.metadata?.releaseStatus);
+  const studios = (media.metadata?.studios ?? []).slice(0, 2).join(", ");
+  const total = media.metadata?.totalEpisodes;
+
+  const review = useSyncConflicts(client, profileId, canonicalMediaId);
+
+  const facts = [
+    media.metadata?.releaseYear ? String(media.metadata.releaseYear) : "",
+    formatDomain(domain),
+    total && domain !== "MEDIA_DOMAIN_MOVIE" ? `${total} Episodes` : "",
+    releaseStatus,
+    score,
+    studios,
+  ].filter(Boolean);
+
+  const nextEpisode = selectedEpisode ?? episodes[0];
+  const progress = entry?.progressCount ?? 0;
+  const primaryLabel =
+    domain === "MEDIA_DOMAIN_MOVIE"
+      ? entry?.status === "WATCH_STATUS_COMPLETED"
+        ? "Rewatch"
+        : "Play"
+      : entry?.status === "WATCH_STATUS_COMPLETED"
+        ? "Rewatch"
+        : nextEpisode && progress > 0
+          ? `Resume ${formatEpisodeCode(nextEpisode)}`
+          : nextEpisode
+            ? `Play ${formatEpisodeCode(nextEpisode)}`
+            : "Play";
+
+  const nextAirText = (() => {
+    if (!media.metadata?.nextAiringAt) return "";
+    const d = new Date(media.metadata.nextAiringAt);
+    if (Number.isNaN(d.getTime())) return "";
+    const day = d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+    const time = formatAirTime(media.metadata.nextAiringAt);
+    const epNum = media.metadata.nextAiringEpisode;
+    return `${epNum ? `Episode ${epNum}` : "Next episode"} airs ${day} at ${time}`;
+  })();
+
+  async function handleToggleWatched(ep: EpisodeMetadata, watched: boolean) {
+    const epId = ep.episodeRef?.canonicalEpisodeId;
+    if (!epId || !canonicalMediaId) return;
+    try {
+      const res = await client.library.markEpisodeWatched({
+        profileId,
+        canonicalMediaId,
+        canonicalEpisodeId: epId,
+        watched,
+        idempotencyKey: makeIdempotencyKey("ep"),
+        watchedAt: watched ? new Date().toISOString() : undefined,
+      });
+      if (res.entry) {
+        onEntryUpdated(res.entry);
+        onToast(watched ? "Marked as watched" : "Marked as unwatched");
+      }
+    } catch {
+      onToast("Couldn't update episode status.");
+    }
+  }
+
+  return (
+    <div className="detail-page">
+      <div className="detail-hero">
+        <button
+          type="button"
+          className="icon-btn detail-back-btn"
+          aria-label="Back"
+          onClick={onBack}
+        >
+          <ArrowLeftIcon size={18} />
+        </button>
+
+        {backdrop ? (
+          <SmartImage
+            src={backdrop}
+            className="detail-hero-img"
+            domain={domain}
+            fallbackSize={48}
+            loading="eager"
+          />
+        ) : (
+          <div className="hero-backdrop-fallback" aria-hidden="true" />
+        )}
+        <div className="hero-scrim-bottom" aria-hidden="true" />
+        <div className="hero-scrim-left" aria-hidden="true" />
+
+        <div className="detail-hero-content">
+          <div className="detail-poster">
+            <SmartImage
+              src={poster}
+              domain={domain}
+              fallbackSize={36}
+              loading="eager"
+            />
+          </div>
+
+          <div className="detail-meta-col">
+            <h1 className="detail-title">{title}</h1>
+            {origTitle && <p className="detail-orig-title">{origTitle}</p>}
+            {facts.length > 0 && (
+              <div className="detail-facts tabular">{facts.join(" · ")}</div>
+            )}
+            {(media.metadata?.genres?.length ?? 0) > 0 && (
+              <div className="detail-genres">
+                {(media.metadata?.genres ?? []).slice(0, 5).map((g) => (
+                  <BadgePill key={g} tone="neutral">
+                    {g}
+                  </BadgePill>
+                ))}
+              </div>
+            )}
+            {nextAirText && (
+              <div className="detail-next-air tabular">{nextAirText}</div>
+            )}
+            {synopsis && (
+              <>
+                <p
+                  className={`detail-synopsis${expandedSynopsis ? "" : " clamped"}`}
+                >
+                  {synopsis}
+                </p>
+                {synopsis.length > 210 && (
+                  <button
+                    type="button"
+                    className="detail-more-link"
+                    onClick={() => setExpandedSynopsis((p) => !p)}
+                  >
+                    {expandedSynopsis ? "Less" : "More"}
+                  </button>
+                )}
+              </>
+            )}
+
+            <div className="detail-action-row">
+              <button
+                type="button"
+                className="action-pill action-pill-primary"
+                data-testid="detail-play-button"
+                onClick={() => onPlay(nextEpisode)}
+              >
+                <PlayIcon size={16} />
+                <span>{primaryLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                className="action-pill action-pill-secondary"
+                data-testid="detail-versions-button"
+                onClick={() => onOpenVersions(nextEpisode)}
+              >
+                <LayersIcon size={16} />
+                <span>Versions</span>
+              </button>
+
+              {status === "ready" && canonicalMediaId && (
+                <InlineLibraryBar
+                  client={client}
+                  profileId={profileId}
+                  canonicalMediaId={canonicalMediaId}
+                  totalEpisodes={total}
+                  entry={entry}
+                  onEntryUpdated={onEntryUpdated}
+                  onEntryDeleted={() => onEntryUpdated(undefined)}
+                  onToast={onToast}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="detail-body">
+        {status === "failed" && (
+          <div className="banner banner-error" role="alert">
+            <span>Couldn&apos;t load this title.</span>
+            <button
+              type="button"
+              className="action-pill action-pill-secondary action-pill-sm"
+              onClick={onRetry}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {review.conflicts.map((conflict) => (
+          <ConflictBanner
+            key={conflict.conflictId}
+            conflict={conflict}
+            busy={review.resolving || review.loading}
+            testId="media-conflict-banner"
+            onResolve={async (item, decision) => {
+              const res = await review.resolve(item, decision);
+              if (res) {
+                onEntryUpdated(res.entry);
+                onToast("Conflict resolved");
+              }
+            }}
+          />
+        ))}
+
+        {status === "loading" && episodes.length === 0 && (
+          <div className="episode-grid">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="skeleton" style={{ height: 108 }} />
+            ))}
+          </div>
+        )}
+
+        <EpisodeGrid
+          media={media}
+          episodes={episodes}
+          entry={entry}
+          onPlayEpisode={(ep) => onPlay(ep)}
+          onOpenVersions={(ep) => onOpenVersions(ep)}
+          onToggleWatched={(ep, watched) => void handleToggleWatched(ep, watched)}
+        />
+
+        <RelatedRail
+          media={media}
+          relations={relations}
+          onSelect={onSelectRelation}
+        />
+      </div>
+    </div>
+  );
+}

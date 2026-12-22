@@ -1,40 +1,63 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CanonicalMedia } from "./api/types.ts";
-import { RelatedMedia } from "./components/RelatedMedia.tsx";
+import type {
+  CanonicalMedia,
+  EpisodeMetadata,
+  RankedStreamOption,
+} from "./api/types.ts";
 import { useMediaDetail } from "./hooks/useMediaDetail.ts";
-import { EpisodeList } from "./components/EpisodeList.tsx";
-import { HomeView } from "./components/HomeView.tsx";
-import { LibraryControls } from "./components/LibraryControls.tsx";
+import { useProgressQueue } from "./hooks/useProgressQueue.ts";
+import { useSession } from "./hooks/useSession.ts";
+import { AiringCalendarView } from "./components/browse/AiringCalendarView.tsx";
+import { DiscoverView } from "./components/browse/DiscoverView.tsx";
+import {
+  domainPlacement,
+  HomeView,
+} from "./components/browse/HomeView.tsx";
+import { LibraryView } from "./components/browse/LibraryView.tsx";
+import { TitleDetailsView } from "./components/detail/TitleDetailsView.tsx";
 import { LoginView } from "./components/LoginView.tsx";
 import { PlayerView, type PlayerHandle } from "./components/PlayerView.tsx";
-import { ProfileSettings } from "./components/ProfileSettings.tsx";
-import { useSession } from "./hooks/useSession.ts";
-import { useProgressQueue } from "./hooks/useProgressQueue.ts";
-
-type ActiveTab = "home" | "detail" | "settings";
+import { StreamSelectorModal } from "./components/player/StreamSelectorModal.tsx";
+import {
+  SettingsModal,
+  type SettingsTab,
+} from "./components/settings/SettingsModal.tsx";
+import { MobileBottomBar } from "./components/shell/MobileBottomBar.tsx";
+import { NavigationRail } from "./components/shell/NavigationRail.tsx";
+import { ArrowLeftIcon, SuyoriLogo } from "./ui/Icons.tsx";
+import { ToastHost } from "./ui/Toast.tsx";
+import { useToasts } from "./hooks/useToasts.ts";
+import { StatusBanners } from "./components/shell/StatusBanners.tsx";
+import { useAppRoute, type AppRoute } from "./hooks/useAppRoutes.ts";
 
 export function App() {
-  const [tab, setTab] = useState<ActiveTab>("home");
-  const openSettings = useCallback(() => setTab("settings"), []);
-  const session = useSession(openSettings);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("playback");
+  const openSettings = useCallback((tab: SettingsTab = "playback") => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  }, []);
+  const session = useSession(() => openSettings("trackers"));
+
   if (!session.initialCheckDone && session.checkingSession) {
     return (
-      <main className="app-frame">
-        <section className="auth-shell" aria-label="Session check">
-          <div className="panel auth-card">
-            <span className="brand-mark">Suyori</span>
-            <p className="muted">Restoring session...</p>
+      <main className="auth-gate" aria-label="Restoring session">
+        <div className="auth-column">
+          <div className="auth-brand">
+            <SuyoriLogo size={36} />
+            <h1 className="auth-brand-title">Suyori</h1>
           </div>
-        </section>
+          <p className="muted">Signing you in…</p>
+        </div>
       </main>
     );
   }
 
   if (!session.authenticated || !session.user) {
     return (
-      <main className="app-frame">
+      <main>
         {session.trackerStatus && (
-          <div role="alert" className="banner banner-error">
+          <div role="alert" className="banner banner-error" style={{ margin: 16 }}>
             {session.trackerStatus}
           </div>
         )}
@@ -54,186 +77,250 @@ export function App() {
         session.user.userId,
         session.activeProfile?.profileId,
       ])}
-      tab={tab}
-      setTab={setTab}
       session={session}
+      settingsOpen={settingsOpen}
+      settingsTab={settingsTab}
+      openSettings={openSettings}
+      closeSettings={() => setSettingsOpen(false)}
     />
   );
 }
 
-// A different viewer must never inherit a detail request, library entry,
-// search result or playback position from the last profile.
 function Viewer({
-  tab: requestedTab,
-  setTab,
   session,
+  settingsOpen,
+  settingsTab,
+  openSettings,
+  closeSettings,
 }: {
-  tab: ActiveTab;
-  setTab: (value: ActiveTab) => void;
   session: ReturnType<typeof useSession>;
+  settingsOpen: boolean;
+  settingsTab: SettingsTab;
+  openSettings: (tab?: SettingsTab) => void;
+  closeSettings: () => void;
 }) {
   const { activeProfile, user, refreshProfiles } = session;
+  const { route, setRoute, lastNav, setLastNav, navigate } = useAppRoute(
+    activeProfile?.defaultDomain,
+  );
   const [signingOut, setSigningOut] = useState(false);
+  const [conflictCount, setConflictCount] = useState(0);
+  const { toasts, pushToast } = useToasts();
+  const [selectedOptionId, setSelectedOptionId] = useState<string | undefined>();
+  const [versionsTarget, setVersionsTarget] = useState<{
+    media: CanonicalMedia;
+    episode?: EpisodeMetadata;
+  } | null>(null);
+
   const detail = useMediaDetail(session.client, activeProfile?.profileId);
   const { media: selectedMedia, episodes, episode: selectedEpisode } = detail;
   const player = useRef<PlayerHandle>(null);
-  const detailPanel = useRef<HTMLDivElement>(null);
   const progress = useProgressQueue(session, detail.refresh);
 
   useEffect(() => {
-    if (requestedTab === "detail") detailPanel.current?.focus();
-  }, [requestedTab, selectedMedia?.ref?.canonicalId]);
-
-  // A prior write may have reached the server while the viewer switched
-  // profiles. Refresh eligibility and current consent whenever settings open.
-  useEffect(() => {
-    if (requestedTab !== "settings") return;
+    if (!settingsOpen) return;
     const controller = new AbortController();
     void refreshProfiles(controller.signal);
     return () => controller.abort();
-  }, [requestedTab, refreshProfiles]);
+  }, [settingsOpen, refreshProfiles]);
 
-  function handleSelectMedia(media: CanonicalMedia) {
-    setTab("detail");
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isInput =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (isInput || settingsOpen || versionsTarget) return;
+
+      if (event.key === "/" || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k")) {
+        event.preventDefault();
+        setRoute("discover");
+        setLastNav("discover");
+      } else if (event.key === "Escape" && route === "player") {
+        setRoute(selectedMedia ? "detail" : lastNav);
+      } else if (event.key === "Escape" && route === "detail") {
+        setRoute(lastNav);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [settingsOpen, versionsTarget, route, selectedMedia, lastNav]);
+
+  // Poster / card click ALWAYS opens Title Details (never auto-plays).
+  const openTitleDetails = (media: CanonicalMedia) => {
+    setSelectedOptionId(undefined);
+    setRoute("detail");
     void detail.load(media);
-  }
+    window.scrollTo({ top: 0 });
+  };
+
+  const alwaysChoose =
+    activeProfile?.playbackPreferences?.streamSelectionMode ===
+    "STREAM_SELECTION_MODE_ALWAYS_CHOOSE";
+
+  const startPlayback = (
+    media: CanonicalMedia,
+    episode?: EpisodeMetadata,
+    optionId?: string,
+  ) => {
+    if (!optionId && alwaysChoose) {
+      setVersionsTarget({ media, episode });
+      return;
+    }
+    if (media.ref?.canonicalId !== selectedMedia?.ref?.canonicalId) {
+      void detail.load(media);
+    }
+    if (episode) detail.selectEpisode(episode);
+    setSelectedOptionId(optionId);
+    setRoute("player");
+  };
+
+  const handleSelectStreamOption = (option: RankedStreamOption) => {
+    if (!versionsTarget) return;
+    const { media, episode } = versionsTarget;
+    setVersionsTarget(null);
+    startPlayback(media, episode, option.optionId);
+  };
 
   async function handleSignOut() {
     if (signingOut) return;
     setSigningOut(true);
-    // Release playback while the session cookie is still valid.
     await player.current?.stop();
     await session.signOut();
-    setTab("home");
+    closeSettings();
+    setRoute("home");
   }
 
   if (!user) return null;
-  const tab =
-    requestedTab === "detail" && !selectedMedia ? "home" : requestedTab;
+  const activeRoute: AppRoute =
+    (route === "detail" || route === "player") && !selectedMedia
+      ? lastNav
+      : route;
+  const isPlayer = activeRoute === "player";
 
   return (
-    <div className="app-frame" inert={signingOut}>
-      <header className="top-nav">
-        <div className="nav-left">
-          <span className="brand-mark">Suyori</span>
-          <nav className="nav-links" aria-label="Primary">
-            <button
-              type="button"
-              data-testid="nav-browse"
-              className={`nav-link ${tab === "home" ? "active" : ""}`}
-              onClick={() => setTab("home")}
-            >
-              Browse
-            </button>
-            {selectedMedia && (
-              <button
-                type="button"
-                data-testid="nav-now-playing"
-                className={`nav-link ${tab === "detail" ? "active" : ""}`}
-                onClick={() => setTab("detail")}
-              >
-                Now Playing
-              </button>
-            )}
-            <button
-              type="button"
-              data-testid="nav-settings"
-              className={`nav-link ${tab === "settings" ? "active" : ""}`}
-              onClick={() => setTab("settings")}
-            >
-              Profile Settings
-            </button>
-          </nav>
-        </div>
+    <div className="app-shell" inert={signingOut}>
+      {!isPlayer && (
+        <>
+          <NavigationRail
+            active={
+              activeRoute === "detail" ? lastNav : activeRoute
+            }
+            onNavigate={navigate}
+            onOpenSettings={() => openSettings("playback")}
+            profiles={session.profiles}
+            activeProfile={activeProfile}
+            onSelectProfile={session.setActiveProfileId}
+            onSignOut={() => void handleSignOut()}
+            conflictCount={conflictCount}
+            offlineCount={progress.count}
+          />
+          <MobileBottomBar
+            active={
+              activeRoute === "detail" ? lastNav : activeRoute
+            }
+            onNavigate={navigate}
+            onOpenSettings={() => openSettings("playback")}
+            conflictCount={conflictCount}
+          />
+        </>
+      )}
 
-        <div className="nav-right">
-          {session.profiles.length > 1 && (
-            <select
-              aria-label="Active profile"
-              data-testid="profile-selector"
-              value={activeProfile?.profileId ?? ""}
-              onChange={(e) => session.setActiveProfileId(e.target.value)}
-            >
-              {session.profiles.map((p) => (
-                <option key={p.profileId} value={p.profileId}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          )}
-          <span className="muted user-chip" data-testid="user-display-name">
-            {user.displayName || user.username}
-          </span>
-          <button
-            type="button"
-            data-testid="logout-button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => void handleSignOut()}
-          >
-            {signingOut ? "Signing out…" : "Sign out"}
-          </button>
-        </div>
-      </header>
-
-      <main className="main-content">
-        {(progress.count > 0 || progress.warning) && (
-          <div
-            className="banner banner-warn"
-            role="status"
-            data-testid="pending-progress"
-          >
-            {progress.count > 0 &&
-              `${progress.count} playback update${progress.count > 1 ? "s" : ""} waiting to sync. `}
-            {progress.warning}
-          </div>
-        )}
-        {session.trackerStatus && (
-          <div
-            className="banner banner-info"
-            role="status"
-            data-testid="tracker-oauth-status"
-          >
-            {session.trackerStatus}
-          </div>
-        )}
-        {session.profileError && (
-          <div className="banner banner-error" role="alert">
-            {session.profileError}{" "}
-            {!activeProfile && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => void session.refreshProfiles()}
-              >
-                Retry
-              </button>
-            )}
-          </div>
-        )}
-
-        {tab === "home" && activeProfile && (
-          <HomeView
-            client={session.client}
-            profileId={activeProfile.profileId}
-            defaultDomain={activeProfile.defaultDomain}
-            onSelectMedia={handleSelectMedia}
+      <main
+        className={`app-canvas${isPlayer ? " app-canvas-immersive" : ""}`}
+      >
+        {!isPlayer && (
+          <StatusBanners
+            progressWarning={progress.warning}
+            trackerStatus={session.trackerStatus}
+            profileError={session.profileError}
+            hasActiveProfile={Boolean(activeProfile)}
+            onRetryProfiles={() => void session.refreshProfiles()}
           />
         )}
 
-        {tab === "detail" && activeProfile && selectedMedia && (
-          <div className="detail-layout" ref={detailPanel} tabIndex={-1}>
-            {detail.status === "failed" && (
-              <div role="alert" className="banner banner-error">
-                Could not load this title.{" "}
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => handleSelectMedia(selectedMedia)}
-                >
-                  Retry
-                </button>
-              </div>
-            )}
+        {activeProfile &&
+          (activeRoute === "home" ||
+            activeRoute === "anime" ||
+            activeRoute === "shows" ||
+            activeRoute === "movies") && (
+            <HomeView
+              key={activeRoute}
+              client={session.client}
+              profileId={activeProfile.profileId}
+              placement={domainPlacement(activeRoute)}
+              onSelectMedia={openTitleDetails}
+              onPlayMedia={(media) => startPlayback(media)}
+              onOpenSearch={() => navigate("discover")}
+              onOpenSettings={() => openSettings("trackers")}
+            />
+          )}
+
+        {activeProfile && activeRoute === "discover" && (
+          <DiscoverView
+            client={session.client}
+            profileId={activeProfile.profileId}
+            onSelectMedia={openTitleDetails}
+          />
+        )}
+
+        {activeProfile && activeRoute === "calendar" && (
+          <AiringCalendarView
+            client={session.client}
+            profileId={activeProfile.profileId}
+            onSelectMedia={openTitleDetails}
+          />
+        )}
+
+        {activeProfile && activeRoute === "library" && (
+          <LibraryView
+            client={session.client}
+            profileId={activeProfile.profileId}
+            onSelectMedia={openTitleDetails}
+            onOpenDiscover={() => navigate("discover")}
+            onOpenSettings={() => openSettings("trackers")}
+            onToast={pushToast}
+            onConflictCountChange={setConflictCount}
+          />
+        )}
+
+        {activeProfile && activeRoute === "detail" && selectedMedia && (
+          <TitleDetailsView
+            client={session.client}
+            profileId={activeProfile.profileId}
+            media={selectedMedia}
+            episodes={episodes}
+            selectedEpisode={selectedEpisode}
+            relations={detail.relations}
+            status={detail.status}
+            onBack={() => navigate(lastNav)}
+            onRetry={() => void detail.load(selectedMedia)}
+            onSelectRelation={openTitleDetails}
+            onPlay={(ep) => startPlayback(selectedMedia, ep)}
+            onOpenVersions={(ep) =>
+              setVersionsTarget({ media: selectedMedia, episode: ep })
+            }
+            onEntryUpdated={(entry) => detail.updateEntry(entry)}
+            onToast={pushToast}
+          />
+        )}
+
+        {activeProfile && isPlayer && selectedMedia && (
+          <div className="player-shell">
+            <div className="player-shell-top">
+              <button
+                type="button"
+                className="action-pill action-pill-secondary action-pill-sm"
+                data-testid="player-back-button"
+                onClick={() => setRoute("detail")}
+              >
+                <ArrowLeftIcon size={16} />
+                <span>Back to details</span>
+              </button>
+            </div>
             <PlayerView
               ref={player}
               client={session.client}
@@ -241,60 +328,58 @@ function Viewer({
               preferences={activeProfile.playbackPreferences}
               media={selectedMedia}
               episode={selectedEpisode}
+              initialOptionId={selectedOptionId}
               mediaReady={detail.status === "ready"}
               onProgress={progress.enqueue}
             />
-            <EpisodeList
-              episodes={episodes}
-              selectedEpisodeId={
-                selectedEpisode?.episodeRef?.canonicalEpisodeId
-              }
-              watchedEpisodeIds={selectedMedia.profileEntry?.watchedEpisodeIds}
-              onSelectEpisode={detail.selectEpisode}
-            />
-            <RelatedMedia
-              media={selectedMedia}
-              relations={detail.relations}
-              onSelect={handleSelectMedia}
-            />
-            {detail.status === "ready" && selectedMedia.ref?.canonicalId && (
-              <LibraryControls
-                key={selectedMedia.ref.canonicalId}
-                client={session.client}
-                profileId={activeProfile.profileId}
-                canonicalMediaId={selectedMedia.ref.canonicalId}
-                totalEpisodes={selectedMedia.metadata?.totalEpisodes}
-                entry={selectedMedia.profileEntry}
-                episodes={episodes}
-                onEntryUpdated={detail.updateEntry}
-                onEntryDeleted={() => detail.updateEntry()}
-              />
-            )}
           </div>
         )}
 
-        {tab === "settings" && activeProfile && (
-          <ProfileSettings
-            client={session.client}
-            profile={activeProfile}
-            profiles={session.profiles}
-            availableTrackers={session.availableTrackers}
-            serverBaseUrl={session.serverBaseUrl}
-            resetTracker={session.resetTracker}
-            canCreate={Boolean(
-              user.canManageMultipleProfiles || !user.roles?.length,
-            )}
-            onProfileCreated={session.handleProfileCreated}
-            onProfileUpdated={session.handleProfileUpdated}
-            onProfileDeleted={session.handleProfileDeleted}
-            onRefreshProfiles={() => void session.refreshProfiles()}
-          />
-        )}
-
         {!activeProfile && !session.profileError && (
-          <div className="panel muted">Loading profile...</div>
+          <div className="empty-state">
+            <p>Loading profile…</p>
+          </div>
         )}
       </main>
+
+      {activeProfile && versionsTarget && (
+        <StreamSelectorModal
+          open={Boolean(versionsTarget)}
+          client={session.client}
+          profileId={activeProfile.profileId}
+          media={versionsTarget.media}
+          episode={versionsTarget.episode}
+          selectedOptionId={selectedOptionId}
+          onClose={() => setVersionsTarget(null)}
+          onSelectOption={handleSelectStreamOption}
+        />
+      )}
+
+      {activeProfile && (
+        <SettingsModal
+          open={settingsOpen}
+          onClose={closeSettings}
+          initialTab={settingsTab}
+          client={session.client}
+          profile={activeProfile}
+          profiles={session.profiles}
+          availableTrackers={session.availableTrackers}
+          serverBaseUrl={session.serverBaseUrl}
+          resetTracker={session.resetTracker}
+          canCreate={Boolean(
+            user.canManageMultipleProfiles || !user.roles?.length,
+          )}
+          onProfileCreated={session.handleProfileCreated}
+          onProfileUpdated={session.handleProfileUpdated}
+          onProfileDeleted={session.handleProfileDeleted}
+          onSelectProfile={session.setActiveProfileId}
+          onRefreshProfiles={() => void session.refreshProfiles()}
+          onSignOut={() => void handleSignOut()}
+          signingOut={signingOut}
+        />
+      )}
+
+      <ToastHost toasts={toasts} />
     </div>
   );
 }

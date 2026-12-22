@@ -120,6 +120,28 @@ export function browser() {
     fill(`[data-testid="${id}"]`, value);
   const all = (selector: string) =>
     Array.from(host.querySelectorAll<HTMLElement>(selector));
+  const openSettingsTab = async (label: "Playback" | "Profiles" | "Trackers & Sync") => {
+    if (!find('[role="dialog"][aria-label="Settings"]')) {
+      await click("nav-settings");
+    }
+    const tab = all('[role="dialog"][aria-label="Settings"] [role="tab"]').find(
+      (el) => el.textContent === label,
+    );
+    if (tab) await click(tab);
+  };
+  const switchProfile = async (profileId: string) => {
+    const inline = find('[data-testid="profile-selector"]');
+    if (inline) {
+      await select("profile-selector", profileId);
+      return;
+    }
+    const profile = account.profiles.find((p) => p.profileId === profileId);
+    await click("rail-avatar");
+    const item = all('[role="menuitem"]').find(
+      (el) => el.textContent === profile?.name,
+    );
+    if (item) await click(item);
+  };
   return {
     open,
     field,
@@ -127,6 +149,8 @@ export function browser() {
     click,
     fill,
     select,
+    openSettingsTab,
+    switchProfile,
     account,
     rpc,
     calls,

@@ -1,0 +1,311 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { SuyoriConnectClient } from "../../api/connectClient.ts";
+import type {
+  CanonicalMedia,
+  EpisodeMetadata,
+  RankedStreamOption,
+} from "../../api/types.ts";
+import { probeBrowserCapabilities } from "../../player/capabilities.ts";
+import { RefreshIcon, XIcon } from "../../ui/Icons.tsx";
+import {
+  backdropUrl,
+  formatEpisodeCode,
+  primaryTitle,
+} from "../../ui/mediaHelpers.ts";
+import { Modal } from "../../ui/Modal.tsx";
+import { StreamRow } from "./StreamRow.tsx";
+
+export interface StreamSelectorModalProps {
+  open: boolean;
+  client: SuyoriConnectClient;
+  profileId: string;
+  media: CanonicalMedia;
+  episode?: EpisodeMetadata;
+  selectedOptionId?: string;
+  onClose: () => void;
+  onSelectOption: (option: RankedStreamOption) => void;
+}
+
+type FilterId =
+  | "4k"
+  | "1080p"
+  | "cached"
+  | "dual"
+  | "hdr"
+  | "nodv"
+  | "subbed"
+  | "direct";
+
+const CHIPS: ReadonlyArray<{
+  id: FilterId;
+  label: string;
+  match: (o: RankedStreamOption) => boolean;
+}> = [
+  { id: "4k", label: "4K", match: (o) => (o.height ?? 0) >= 2160 },
+  {
+    id: "1080p",
+    label: "1080p",
+    match: (o) => (o.height ?? 0) >= 1080 && (o.height ?? 0) < 2160,
+  },
+  {
+    id: "cached",
+    label: "Cached",
+    match: (o) =>
+      o.availability === "AVAILABILITY_STATE_INSTANT_CACHED" ||
+      o.availability === "AVAILABILITY_STATE_ON_DEMAND_STREAMABLE",
+  },
+  { id: "dual", label: "Dual Audio", match: (o) => Boolean(o.dualAudio) },
+  {
+    id: "hdr",
+    label: "HDR",
+    match: (o) =>
+      o.hdrProfile === "HDR_PROFILE_HDR10" ||
+      o.hdrProfile === "HDR_PROFILE_HDR10_PLUS" ||
+      o.hdrProfile === "HDR_PROFILE_DOLBY_VISION" ||
+      o.hdrProfile === "HDR_PROFILE_HLG",
+  },
+  {
+    id: "nodv",
+    label: "No DV",
+    match: (o) =>
+      o.hdrProfile !== "HDR_PROFILE_DOLBY_VISION" ||
+      o.dolbyVisionProfile === "DOLBY_VISION_PROFILE_DV_HDR10",
+  },
+  {
+    id: "subbed",
+    label: "Subbed",
+    match: (o) =>
+      (o.subtitleLanguages?.length ?? 0) > 0 ||
+      (o.badges ?? []).some((b) => b.toLowerCase().includes("ass")),
+  },
+  {
+    id: "direct",
+    label: "Direct Play",
+    match: (o) =>
+      o.predictedMode === "DELIVERY_MODE_DIRECT_REDIRECT" ||
+      o.predictedMode === "DELIVERY_MODE_DIRECT_STREAM",
+  },
+];
+
+export function StreamSelectorModal({
+  open,
+  client,
+  profileId,
+  media,
+  episode,
+  selectedOptionId,
+  onClose,
+  onSelectOption,
+}: StreamSelectorModalProps) {
+  const [options, setOptions] = useState<RankedStreamOption[]>([]);
+  const [activeFilters, setActiveFilters] = useState<Set<FilterId>>(new Set());
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const reqRef = useRef<AbortController | null>(null);
+
+  const canonicalMediaId = media.ref?.canonicalId ?? "";
+  const canonicalEpisodeId = episode?.episodeRef?.canonicalEpisodeId;
+
+  const load = useCallback(
+    async (bypassDiscoveryCache = false) => {
+      if (!open || !canonicalMediaId) return;
+      reqRef.current?.abort();
+      const controller = new AbortController();
+      reqRef.current = controller;
+      setLoading(true);
+      setError(null);
+      try {
+        const probed = await probeBrowserCapabilities();
+        if (controller.signal.aborted) return;
+        const res = await client.playback.listPlaybackOptions(
+          {
+            profileId,
+            canonicalMediaId,
+            canonicalEpisodeId,
+            client: probed.capabilities,
+            bypassDiscoveryCache,
+          },
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        const eligible = (res.options ?? []).filter(
+          (o) =>
+            o.availability !== "AVAILABILITY_STATE_UNCACHED_DOWNLOAD_REQUIRED" ||
+            o.acquisitionAllowed === true,
+        );
+        setOptions(eligible);
+      } catch {
+        if (!controller.signal.aborted) {
+          setError("Couldn't load available versions.");
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    },
+    [open, client, profileId, canonicalMediaId, canonicalEpisodeId],
+  );
+
+  useEffect(() => {
+    if (!open) {
+      setActiveFilters(new Set());
+      return;
+    }
+    void load(false);
+    return () => reqRef.current?.abort();
+  }, [open, load]);
+
+  const availableChips = useMemo(
+    () => CHIPS.filter((chip) => options.some(chip.match)),
+    [options],
+  );
+
+  const filtered = useMemo(() => {
+    if (activeFilters.size === 0) return options;
+    return options.filter((o) =>
+      [...activeFilters].every((id) =>
+        CHIPS.find((c) => c.id === id)?.match(o),
+      ),
+    );
+  }, [options, activeFilters]);
+
+  const toggleFilter = (id: FilterId) => {
+    setActiveFilters((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const subtitle = [
+    episode ? formatEpisodeCode(episode) : String(media.metadata?.releaseYear ?? ""),
+    options.length > 0
+      ? `${options.length} version${options.length === 1 ? "" : "s"}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const art = backdropUrl(media);
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      frosted
+      ariaLabel={`Versions for ${primaryTitle(media)}`}
+      header={
+        <div className="modal-header stream-modal-header">
+          {art && (
+            <img
+              src={art}
+              alt=""
+              className="stream-modal-backdrop-art"
+              aria-hidden="true"
+            />
+          )}
+          <div className="stream-modal-backdrop-fade" aria-hidden="true" />
+          <div className="stream-modal-header-inner">
+            <div>
+              <h2 className="modal-title">{primaryTitle(media)}</h2>
+              {subtitle && (
+                <p className="muted tabular" style={{ margin: "2px 0 0", fontSize: 13 }}>
+                  {subtitle}
+                </p>
+              )}
+            </div>
+            <div className="button-row">
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Refresh versions"
+                disabled={loading}
+                onClick={() => void load(true)}
+              >
+                <RefreshIcon size={16} className={loading ? "spin" : ""} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close"
+                onClick={onClose}
+              >
+                <XIcon size={18} />
+              </button>
+            </div>
+          </div>
+        </div>
+      }
+    >
+      {availableChips.length > 0 && (
+        <div className="filter-strip" style={{ marginBottom: 14 }}>
+          {availableChips.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              className={`filter-chip filter-chip-bright${activeFilters.has(chip.id) ? " active" : ""}`}
+              aria-pressed={activeFilters.has(chip.id)}
+              onClick={() => toggleFilter(chip.id)}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {error && (
+        <div className="banner banner-error" role="alert">
+          <span>{error}</span>
+          <button
+            type="button"
+            className="action-pill action-pill-secondary action-pill-sm"
+            onClick={() => void load(false)}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {loading && options.length === 0 ? (
+        <div className="stream-list">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="skeleton" style={{ height: 96 }} />
+          ))}
+        </div>
+      ) : options.length === 0 && !error ? (
+        <div className="empty-state" style={{ padding: "36px 16px" }}>
+          <p>No playable streams found for this title.</p>
+          <button
+            type="button"
+            className="action-pill action-pill-secondary action-pill-sm"
+            onClick={() => void load(true)}
+          >
+            Refresh
+          </button>
+        </div>
+      ) : filtered.length === 0 && !error ? (
+        <div className="empty-state" style={{ padding: "36px 16px" }}>
+          <p>No versions match your active filters.</p>
+          <button
+            type="button"
+            className="action-pill action-pill-secondary action-pill-sm"
+            onClick={() => setActiveFilters(new Set())}
+          >
+            Reset filters
+          </button>
+        </div>
+      ) : (
+        <div className="stream-list">
+          {filtered.map((option) => (
+            <StreamRow
+              key={option.optionId}
+              option={option}
+              selected={option.optionId === selectedOptionId}
+              onSelect={onSelectOption}
+            />
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}

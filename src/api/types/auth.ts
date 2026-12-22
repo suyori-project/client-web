@@ -1,6 +1,6 @@
 // ProtoJSON contracts for AuthService and ProfileService (suyori.api.v1.*)
 
-import type { MediaDomain, SyncRole } from "./common.ts";
+import type { MediaDomain, StreamSelectionMode, SyncRole } from "./common.ts";
 
 // AuthService
 export interface AuthProviderInfo {
@@ -100,6 +100,7 @@ export interface PlaybackPreferences {
   autoSkipOutro: boolean;
   preferOriginalAudio: boolean;
   presencePluginId?: string;
+  streamSelectionMode?: StreamSelectionMode;
 }
 
 export interface TrackerLinkSummary {

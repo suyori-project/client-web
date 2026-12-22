@@ -29,7 +29,7 @@ describe("Library sync conflict review", () => {
     ui.all(`${row} button`).find((item) => item.textContent === label)!;
   const review = async () => {
     await ui.open();
-    await ui.click("nav-settings");
+    await ui.openSettingsTab("Trackers & Sync");
   };
 
   it.each([
@@ -120,7 +120,7 @@ describe("Library sync conflict review", () => {
     await review();
     await ui.click(action("Keep Local"));
     expect(action("Keep Merged").hasAttribute("disabled")).toBe(true);
-    await ui.select("profile-selector", second.profileId);
+    await ui.switchProfile(second.profileId);
     await act(async () => gate.resolve({ entry }));
     expect(ui.text()).not.toContain("Resolved");
     expect(ui.text()).not.toContain(conflict.localValue);

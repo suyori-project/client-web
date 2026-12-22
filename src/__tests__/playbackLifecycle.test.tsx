@@ -26,6 +26,7 @@ describe("Playback lifecycle", () => {
   const open = async () => {
     await ui.open();
     await ui.click("media-card");
+    await ui.click("detail-play-button");
     return ui.find("video") as unknown as HTMLVideoElement;
   };
   const openPending = async () => {
@@ -108,6 +109,7 @@ describe("Playback lifecycle", () => {
       profileId: first.profileId,
       playbackSessionId: "s2",
     });
+    await ui.click("player-back-button");
     await ui.click("nav-settings");
     expect(stops()).toEqual([session, { ...session, playbackSessionId: "s2" }]);
   });
@@ -146,14 +148,16 @@ describe("Playback lifecycle", () => {
       video.dispatchEvent(new Event("loadedmetadata"));
     });
     expect(video.currentTime).toBe(12);
-    await ui.select("profile-selector", second.profileId);
+    await ui.click("player-back-button");
+    await ui.switchProfile(second.profileId);
     expect(stops()).toEqual([session, { ...session, playbackSessionId: "s2" }]);
     expect(ui.find("video")).toBeNull();
   });
 
   it("releases a late session in its original profile without replacing the new viewer", async () => {
     const late = await openPending();
-    await ui.select("profile-selector", second.profileId);
+    await ui.click("player-back-button");
+    await ui.switchProfile(second.profileId);
     expect(stops()).toHaveLength(0);
     await act(async () => late.resolve(stream("s1")));
     expect(stops()).toEqual([session]);
@@ -163,23 +167,25 @@ describe("Playback lifecycle", () => {
 
   it("keeps the new player active when a previous visit resolves late", async () => {
     const late = await openPending();
-    await ui.click("nav-browse");
-    await ui.click("nav-now-playing");
+    await ui.click("player-back-button");
+    await ui.click("detail-play-button");
     const video = ui.find("video")!;
     expect(video.getAttribute("src")).toContain("s1.webm");
     await act(async () => late.resolve(stream("old")));
     const old = { ...session, playbackSessionId: "old" };
     expect(stops()).toEqual([old]);
     expect(video.getAttribute("src")).toContain("s1.webm");
-    await ui.click("nav-browse");
+    await ui.click("player-back-button");
     expect(stops()).toEqual([old, session]);
   });
 
   it("finishes late cleanup after returning to Browse before signing out", async () => {
     const late = await openPending();
     const release = deferred();
+    await ui.click("player-back-button");
     await ui.click("nav-browse");
     expect(ui.find("video")).toBeNull();
+    await ui.click("rail-avatar");
     await ui.click("logout-button");
     expect(ui.calls("Logout")).toHaveLength(0);
     ui.rpc.mockImplementationOnce(() => release.promise);
@@ -196,6 +202,8 @@ describe("Playback lifecycle", () => {
     await open();
     const release = deferred();
     ui.rpc.mockImplementationOnce(() => release.promise);
+    await ui.click("player-back-button");
+    await ui.click("rail-avatar");
     await ui.click("logout-button");
     expect(stops()).toEqual([session]);
     expect(ui.calls("Logout")).toHaveLength(0);
