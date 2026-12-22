@@ -21,7 +21,7 @@ import {
 } from "./components/settings/SettingsModal.tsx";
 import { MobileBottomBar } from "./components/shell/MobileBottomBar.tsx";
 import { NavigationRail } from "./components/shell/NavigationRail.tsx";
-import { ArrowLeftIcon, SuyoriLogo } from "./ui/Icons.tsx";
+import { SuyoriLogo } from "./ui/Icons.tsx";
 import { ToastHost } from "./ui/Toast.tsx";
 import { useToasts } from "./hooks/useToasts.ts";
 import { StatusBanners } from "./components/shell/StatusBanners.tsx";
@@ -135,12 +135,11 @@ function Viewer({
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
           target.isContentEditable);
-      if (isInput || settingsOpen || playback.versionsTarget) return;
+      if (isInput || settingsOpen || playback.versionsTarget || route === "player") return;
 
       if (event.key === "Escape") {
         if (document.querySelector('[role="dialog"], [role="menu"]')) return;
-        if (route === "player") setRoute(selectedMedia ? "detail" : lastNav);
-        else if (route === "detail") setRoute(lastNav);
+        if (route === "detail") setRoute(lastNav);
       } else if (
         event.key === "/" ||
         ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k")
@@ -288,35 +287,39 @@ function Viewer({
         )}
 
         {activeProfile && isPlayer && selectedMedia && (
-          <div className="player-shell">
-            <div className="player-shell-top">
-              <button
-                type="button"
-                className="action-pill action-pill-secondary action-pill-sm"
-                data-testid="player-back-button"
-                onClick={() => setRoute("detail")}
-              >
-                <ArrowLeftIcon size={16} />
-                <span>Back to details</span>
-              </button>
-            </div>
-            <PlayerView
-              ref={player}
-              client={session.client}
-              profileId={activeProfile.profileId}
-              preferences={activeProfile.playbackPreferences}
-              media={selectedMedia}
-              episode={selectedEpisode}
-              initialOptionId={playback.selectedOptionId}
-              startFromBeginning={playback.startFromBeginning}
-              resumePositionSeconds={playback.getResumePosition(
-                selectedMedia,
-                selectedEpisode,
-              )}
-              mediaReady={detail.status === "ready"}
-              onProgress={playback.recordProgress}
-            />
-          </div>
+          <PlayerView
+            ref={player}
+            client={session.client}
+            profileId={activeProfile.profileId}
+            preferences={activeProfile.playbackPreferences}
+            media={selectedMedia}
+            episode={selectedEpisode}
+            nextEpisode={(() => {
+              if (!selectedEpisode || episodes.length === 0) return undefined;
+              const idx = episodes.findIndex(
+                (ep) =>
+                  ep.episodeRef?.canonicalEpisodeId ===
+                  selectedEpisode.episodeRef?.canonicalEpisodeId,
+              );
+              return idx >= 0 && idx + 1 < episodes.length
+                ? episodes[idx + 1]
+                : undefined;
+            })()}
+            initialOptionId={playback.selectedOptionId}
+            initialAcquireUncached={playback.acquireUncached}
+            launchId={playback.launchId}
+            externalModalOpen={Boolean(playback.versionsTarget) || settingsOpen}
+            startFromBeginning={playback.startFromBeginning}
+            resumePositionSeconds={playback.getResumePosition(
+              selectedMedia,
+              selectedEpisode,
+            )}
+            mediaReady={detail.status === "ready"}
+            onProgress={playback.recordProgress}
+            onSelectEpisode={(ep) => void playback.startPlayback(selectedMedia, ep)}
+            onBack={() => setRoute("detail")}
+            onToast={pushToast}
+          />
         )}
 
         {!activeProfile && !session.profileError && (

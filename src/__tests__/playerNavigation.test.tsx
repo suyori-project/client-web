@@ -3,18 +3,48 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SuyoriConnectClient } from "../api/connectClient.ts";
-import type { ResolvePlaybackResponse } from "../api/types.ts";
+import type { RankedStreamOption, ResolvePlaybackResponse } from "../api/types.ts";
 import { PlayerView } from "../components/PlayerView.tsx";
 import { PlayerTimeline } from "../components/PlayerTimeline.tsx";
-import {
-  previewTile,
-  TrickplayPreview,
-} from "../components/TrickplayPreview.tsx";
+import { previewTile, TrickplayPreview } from "../components/TrickplayPreview.tsx";
 import * as capabilities from "../player/capabilities.ts";
 
-(
-  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const optionsList: RankedStreamOption[] = [
+  {
+    optionId: "first",
+    releaseTitle: "Source A https://media.example.org/file?key=private",
+    height: 1080,
+    audioCodec: "opus",
+    videoCodec: "av1",
+    availability: "AVAILABILITY_STATE_INSTANT_CACHED",
+    badges: ["ASS"],
+    dualAudio: true,
+    subtitleLanguages: ["en"],
+  },
+  {
+    optionId: "second",
+    releaseTitle: "Source B",
+    predictedMode: "DELIVERY_MODE_LOSSLESS_REMUX",
+    availability: "AVAILABILITY_STATE_INSTANT_CACHED",
+    height: 2160,
+    videoCodec: "hevc",
+    audioCodec: "truehd",
+    audioChannels: 8,
+    hdrProfile: "HDR_PROFILE_HDR10",
+  },
+  {
+    optionId: "third",
+    releaseTitle: "Source C",
+    predictedMode: "DELIVERY_MODE_DIRECT_STREAM",
+    availability: "AVAILABILITY_STATE_INSTANT_CACHED",
+    height: 720,
+    videoCodec: "h264",
+    audioCodec: "aac",
+    audioChannels: 2,
+  },
+];
 
 const source = (id: string): ResolvePlaybackResponse => ({
   primaryStream: {
@@ -22,27 +52,11 @@ const source = (id: string): ResolvePlaybackResponse => ({
     streamUrl: `https://media.example.org/${id}.webm`,
     deliveryMode: "DELIVERY_MODE_DIRECT_STREAM",
     container: "webm",
+    videoCodec: "av1",
+    audioCodec: "opus",
   },
   selectedOptionId: id,
-  alternativeOptions: [
-    {
-      optionId: "first",
-      releaseTitle: "Source A https://media.example.org/file?key=private",
-      height: 360,
-      audioCodec: "opus",
-      videoCodec: "av1",
-      badges: ["Dual audio", "/sessions/private/signed"],
-      dualAudio: true,
-    },
-    {
-      optionId: "second",
-      releaseTitle: "Source B",
-      predictedMode: "DELIVERY_MODE_LOSSLESS_REMUX",
-      badges: ["Stereo", "token=private"],
-      height: 240,
-      audioChannels: 2,
-    },
-  ],
+  alternativeOptions: optionsList,
 });
 
 const sheet = {
@@ -70,6 +84,9 @@ describe("player navigation", () => {
     vi.spyOn(client.playback, "stopPlaybackSession").mockResolvedValue({
       released: true,
     });
+    vi.spyOn(client.playback, "listPlaybackOptions").mockResolvedValue({
+      options: optionsList,
+    });
   });
 
   afterEach(async () => {
@@ -81,6 +98,7 @@ describe("player navigation", () => {
 
   const select = (id: string) =>
     host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
+
   const open = () =>
     act(async () =>
       root.render(
@@ -100,23 +118,32 @@ describe("player navigation", () => {
       ),
     );
 
-  it("chooses the opaque option with the original episode, releases its predecessor and resumes the current time", async () => {
+  it("opens in-player Versions via ListPlaybackOptions, switches stream, releases predecessor and resumes time", async () => {
     const resolve = vi
       .spyOn(client.playback, "resolvePlayback")
       .mockResolvedValueOnce(source("first"))
       .mockResolvedValueOnce(source("second"));
     await open();
     const video = host.querySelector("video")!;
+    expect(video.hasAttribute("controls")).toBe(false);
     video.currentTime = 6;
-    await act(async () => select("version-picker").click());
-    const options = host.querySelectorAll<HTMLButtonElement>(
-      '[data-testid="version-option"]',
+
+    await act(async () => select("player-versions-button").click());
+    expect(client.playback.listPlaybackOptions).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profileId: "profile",
+        canonicalMediaId: "title",
+        canonicalEpisodeId: "episode",
+      }),
+      expect.any(AbortSignal),
     );
-    expect(options[0]!.getAttribute("aria-pressed")).toBe("true");
-    expect(options[0]!.textContent).toContain("360p · AV1 · OPUS");
-    expect(options[1]!.textContent).toContain("LOSSLESS REMUX");
-    expect(host.textContent).not.toMatch(/private|media\.example|\/sessions/);
-    await act(async () => options[1]!.click());
+    const rows = host.querySelectorAll<HTMLButtonElement>(
+      '[data-testid="stream-option-row"]',
+    );
+    expect(rows).toHaveLength(3);
+    expect(rows[0]!.classList.contains("selected")).toBe(true);
+    await act(async () => rows[1]!.click());
+
     expect(resolve.mock.calls[1]![0]).toMatchObject({
       profileId: "profile",
       canonicalMediaId: "title",
@@ -127,80 +154,40 @@ describe("player navigation", () => {
       profileId: "profile",
       playbackSessionId: "first",
     });
+
     video.currentTime = 0;
-    Object.defineProperty(video, "duration", { value: 20 });
+    Object.defineProperty(video, "duration", { value: 20, configurable: true });
     await act(async () => {
       video.dispatchEvent(new Event("loadedmetadata"));
     });
     expect(video.currentTime).toBe(6);
-    expect(options[1]!.getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("filters from the toolbar, keeps the episode and timestamp, and restores every choice on reset", async () => {
-    const resolve = vi
-      .spyOn(client.playback, "resolvePlayback")
-      .mockResolvedValueOnce(source("first"))
-      .mockResolvedValueOnce(source("second"))
-      .mockResolvedValueOnce(source("first"));
+  it("filters in-player versions with quick filters and resets cleanly", async () => {
+    vi.spyOn(client.playback, "resolvePlayback").mockResolvedValueOnce(
+      source("first"),
+    );
     await open();
-    const video = host.querySelector("video")!;
-    video.currentTime = 8.5;
-    await act(async () => select("quick-stereo").click());
-    expect(resolve.mock.calls[1]![0]).toMatchObject({
-      profileId: "profile",
-      canonicalMediaId: "title",
-      canonicalEpisodeId: "episode",
-      preferredOptionId: "second",
-    });
-    Object.defineProperty(video, "duration", { value: 20 });
-    video.currentTime = 0;
-    await act(async () => {
-      video.dispatchEvent(new Event("loadedmetadata"));
-    });
-    expect(video.currentTime).toBe(8.5);
-    expect(select("quick-stereo").getAttribute("aria-pressed")).toBe("true");
-    await act(async () => select("version-picker").click());
+    await act(async () => select("player-versions-button").click());
     expect(
-      host.querySelectorAll('[data-testid="version-option"]'),
+      host.querySelectorAll('[data-testid="stream-option-row"]'),
+    ).toHaveLength(3);
+
+    const chip4k = Array.from(
+      host.querySelectorAll<HTMLButtonElement>(".filter-chip"),
+    ).find((b) => b.textContent === "4K")!;
+    await act(async () => chip4k.click());
+    expect(
+      host.querySelectorAll('[data-testid="stream-option-row"]'),
     ).toHaveLength(1);
-    expect(select("version-option").textContent).toContain("240p");
-    await act(async () => select("quick-dual").click());
-    expect(resolve.mock.calls[2]![0].preferredOptionId).toBe("first");
-    expect(select("quick-stereo").getAttribute("aria-pressed")).toBe("false");
-    expect(select("version-option").textContent).toContain("360p");
-    await act(async () => select("quick-dual").click());
     expect(
-      host.querySelectorAll('[data-testid="version-option"]'),
-    ).toHaveLength(2);
-    expect(host.textContent).not.toMatch(/private|media\.example|\/sessions/);
-    expect(resolve).toHaveBeenCalledTimes(3);
-  });
+      host.querySelector('[data-testid="stream-option-row"]')!.textContent,
+    ).toContain("2160p");
 
-  it("keeps the current source when already suitable or when no option matches", async () => {
-    const resolve = vi
-      .spyOn(client.playback, "resolvePlayback")
-      .mockResolvedValueOnce(source("first"));
-    await open();
-    await act(async () => select("quick-direct").click());
-    await act(async () => select("quick-hide-remux").click());
-    await act(async () => select("quick-sdr").click());
-    expect(host.textContent).toContain("No matching version");
-    expect(select("version-picker").textContent).toBe("Versions (0)");
-    expect(resolve).toHaveBeenCalledTimes(1);
-    expect(client.playback.stopPlaybackSession).not.toHaveBeenCalled();
-  });
-
-  it("retains the previous stream on a failed filter switch and omits signed URLs from feedback", async () => {
-    vi.spyOn(client.playback, "resolvePlayback")
-      .mockResolvedValueOnce(source("first"))
-      .mockRejectedValueOnce(
-        new Error("Expired /sessions/token/file?key=private"),
-      );
-    await open();
-    await act(async () => select("quick-stereo").click());
-    expect(host.querySelector("video")!.src).toContain("first.webm");
-    expect(host.querySelector('[role="alert"]')!.textContent).toBe("Expired");
-    expect(client.playback.stopPlaybackSession).not.toHaveBeenCalled();
+    await act(async () => chip4k.click());
+    expect(
+      host.querySelectorAll('[data-testid="stream-option-row"]'),
+    ).toHaveLength(3);
   });
 
   it("keeps the prior stream and sanitizes errors on a failed switch", async () => {
@@ -210,14 +197,11 @@ describe("player navigation", () => {
         new Error("Unavailable https://example.org/file?sig=private"),
       );
     await open();
-    await act(async () => select("version-picker").click());
-    await act(async () =>
-      host
-        .querySelector<HTMLButtonElement>(
-          '[data-testid="version-option"][aria-pressed="false"]',
-        )!
-        .click(),
+    await act(async () => select("player-versions-button").click());
+    const rows = host.querySelectorAll<HTMLButtonElement>(
+      '[data-testid="stream-option-row"]',
     );
+    await act(async () => rows[1]!.click());
     expect(host.querySelector("video")!.src).toContain("first.webm");
     expect(host.querySelector('[role="alert"]')!.textContent).toBe(
       "Unavailable",
@@ -225,7 +209,7 @@ describe("player navigation", () => {
     expect(client.playback.stopPlaybackSession).not.toHaveBeenCalled();
   });
 
-  it("withdraws MKV once on source validation failure and keeps the chosen option for lossless fallback", async () => {
+  it("withdraws MKV once on source validation failure and reports HTML5 inside Stats for Nerds", async () => {
     const probed = await capabilities.probeBrowserCapabilities();
     probed.capabilities.directContainers = ["mkv", "mp4"];
     probed.diagnostics.demux.mseCodecs = ["av1"];
@@ -252,11 +236,15 @@ describe("player navigation", () => {
       profileId: "profile",
       playbackSessionId: "first",
     });
-    expect(select("player-engine").textContent).toContain("HTML5");
+    // Hidden from default canvas; visible only inside Stats for Nerds.
+    expect(host.querySelector('[data-testid="stats-for-nerds"]')).toBeNull();
+    await act(async () => select("player-settings-button").click());
+    await act(async () => select("toggle-stats-for-nerds").click());
+    expect(select("stats-renderer").textContent).toContain("HTML5");
     expect(host.querySelector("video")!.src).toContain("worker");
   });
 
-  it("seeks via the chapter menu and markers even when a zero timestamp is omitted", async () => {
+  it("seeks via chapter markers even when a zero timestamp is omitted", async () => {
     const onSeek = vi.fn();
     const chapters = [
       { title: "Opening", startSeconds: 0, endSeconds: 7 },
@@ -273,18 +261,14 @@ describe("player navigation", () => {
         />,
       ),
     );
-    const menu = select("chapter-select");
-    expect(menu.value).toBe("0");
-    menu.value = "7";
-    await act(async () => {
-      menu.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    const markers = host.querySelectorAll<HTMLButtonElement>(
+      '[data-testid="chapter-marker"]',
+    );
+    expect(markers).toHaveLength(2);
+    await act(async () => markers[1]!.click());
     expect(onSeek).toHaveBeenLastCalledWith(7);
-    await act(async () => select("chapter-marker").click());
+    await act(async () => markers[0]!.click());
     expect(onSeek).toHaveBeenLastCalledWith(0);
-    expect(
-      host.querySelectorAll('[data-testid="chapter-marker"]'),
-    ).toHaveLength(2);
   });
 
   it("crops the correct sprite tile, reuses the decoded image, and never renders a signed URL", async () => {

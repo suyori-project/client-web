@@ -7,22 +7,28 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import type { SuyoriConnectClient } from "../api/connectClient.ts";
-import type { ResolvePlaybackResponse } from "../api/types.ts";
+import type { CacheProgress, PlaybackFailureReason, ResolvePlaybackResponse } from "../api/types.ts";
 import { probeBrowserCapabilities } from "./capabilities.ts";
-import { prepareMatroska } from "./matroska/pipeline.ts";
+import { pickMatchingSubtitleId, preparePlaybackStream } from "./sessionCommit.ts";
+import { isMatroska } from "./sessionHelpers.ts";
 import { sanitizeMediaErrorMessage } from "./videoError.ts";
+
+const MAX_AUTO_FAILOVERS = 3;
 
 interface PlaybackTarget {
   profileId: string;
   canonicalMediaId: string;
   canonicalEpisodeId?: string;
   initialOptionId?: string;
+  initialAcquireUncached?: boolean;
   mediaReady: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
+  onFailover?: (message: string) => void;
 }
 
 interface Lease {
   sessionId?: string;
+  acquisitionSessionId?: string;
   controller: AbortController;
   playback?: ResolvePlaybackResponse;
   demuxed?: boolean;
@@ -30,18 +36,14 @@ interface Lease {
 }
 
 interface Controls {
-  select: (id: string) => void;
+  select: (id: string, acquireUncached?: boolean, startFromZero?: boolean) => void;
   recover: () => boolean;
+  failover: (reason: PlaybackFailureReason) => Promise<boolean>;
   isCurrent: (sessionId: string) => boolean;
   stop: () => Promise<void>;
+  cancelAcquisition: () => void;
   finish: (action: "Replay" | "Retry") => void;
   replay: () => void;
-}
-
-function isMatroska(container?: string) {
-  return ["mkv", "matroska", "x-matroska"].includes(
-    container?.toLowerCase() ?? "",
-  );
 }
 
 /** Keep the active source while negotiating a replacement. A request owns its
@@ -53,8 +55,10 @@ export function usePlaybackSession(
     canonicalMediaId,
     canonicalEpisodeId,
     initialOptionId,
+    initialAcquireUncached = false,
     mediaReady,
     videoRef,
+    onFailover,
   }: PlaybackTarget,
 ) {
   const [source, setSource] = useState<{
@@ -62,23 +66,21 @@ export function usePlaybackSession(
     demuxed: boolean;
   } | null>(null);
   const [selectedSubtitleId, setSelectedSubtitleId] = useState("");
-  const [restart, setRestart] = useState<"Replay" | "Resume" | "Retry" | null>(
-    null,
-  );
+  const [restart, setRestart] = useState<"Replay" | "Resume" | "Retry" | null>(null);
+  const [cacheProgress, setCacheProgress] = useState<CacheProgress | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const controls = useRef<Controls | null>(null);
-  const resume = useRef<{
-    time: number;
-    playing: boolean;
-    rate: number;
-  } | null>(null);
+  const onFailoverRef = useRef(onFailover);
+  onFailoverRef.current = onFailover;
+  const resume = useRef<{ time: number; playing: boolean; rate: number } | null>(null);
 
   useEffect(() => {
     setError(null);
     setRestart(null);
     setSource(null);
     setSelectedSubtitleId("");
+    setCacheProgress(null);
     resume.current = null;
     if (!mediaReady || !profileId || !canonicalMediaId) {
       setLoading(false);
@@ -87,13 +89,24 @@ export function usePlaybackSession(
 
     let active: Lease | undefined;
     let pending: Lease | undefined;
+    let pollTimer: number | undefined;
     let demuxFailed = false;
+    let failoverCount = 0;
+    const excludedOptions = new Set<string>();
+
+    const clearPoll = () => {
+      if (pollTimer !== undefined) {
+        window.clearTimeout(pollTimer);
+        pollTimer = undefined;
+      }
+    };
 
     async function release(lease?: Lease) {
       if (!lease) return;
       lease.controller.abort();
-      const playbackSessionId = lease.sessionId;
+      const playbackSessionId = lease.sessionId ?? lease.acquisitionSessionId;
       lease.sessionId = undefined;
+      lease.acquisitionSessionId = undefined;
       if (!playbackSessionId) return;
       await client.playback
         .stopPlaybackSession({ profileId, playbackSessionId })
@@ -101,14 +114,15 @@ export function usePlaybackSession(
     }
 
     async function releaseAll() {
+      clearPoll();
       const requested = pending;
       const previous = active;
       pending = active = undefined;
+      setCacheProgress(null);
       await Promise.all([release(requested), release(previous)]);
     }
 
     function stop() {
-      // Start the keepalive request before pausing or unmounting the element.
       const stopping = releaseAll();
       videoRef.current?.pause();
       setSource(null);
@@ -117,8 +131,15 @@ export function usePlaybackSession(
       return stopping;
     }
 
-    // A completed or cached page must not keep publishing. Only an explicit
-    // viewer action can resolve a new session for that playback.
+    function cancelAcquisition() {
+      clearPoll();
+      const requested = pending;
+      pending = undefined;
+      setCacheProgress(null);
+      setLoading(false);
+      void release(requested);
+    }
+
     let lastOption: string | undefined;
     function finish(action: "Replay" | "Retry") {
       if (!active) return;
@@ -157,15 +178,101 @@ export function usePlaybackSession(
       return true;
     }
 
-    async function resolve(preferredOptionId?: string) {
-      void release(pending);
+    async function commitPlayback(
+      lease: Lease,
+      raw: ResolvePlaybackResponse,
+      preferredOptionId: string | undefined,
+      signal: AbortSignal,
+    ): Promise<boolean> {
+      const video = videoRef.current;
+      let prepared;
+      try {
+        prepared = await preparePlaybackStream(raw, video, demuxFailed, signal, () => {
+          if (active === lease) recover();
+        });
+      } catch (err) {
+        if (!signal.aborted && isMatroska(raw.primaryStream?.container) && !demuxFailed) {
+          demuxFailed = true;
+          void resolve(preferredOptionId ?? raw.selectedOptionId);
+          return false;
+        }
+        throw err;
+      }
+
+      const previous = active;
+      if (previous && video) {
+        resume.current ??= {
+          time: video.currentTime,
+          playing: !video.paused && !video.ended,
+          rate: video.playbackRate,
+        };
+      }
+      lease.demuxed = prepared.demuxed;
+      lease.playback = prepared.playback;
+      active = lease;
+      setCacheProgress(null);
+      const show = () => {
+        setRestart(null);
+        setSource(prepared);
+        setSelectedSubtitleId((id) =>
+          pickMatchingSubtitleId(id, previous?.playback, prepared.playback),
+        );
+      };
+      if (lease.demuxed) flushSync(show);
+      else show();
+      void release(previous);
+      return true;
+    }
+
+    async function failover(reason: PlaybackFailureReason): Promise<boolean> {
+      const current = active;
+      if (!current?.sessionId || failoverCount >= MAX_AUTO_FAILOVERS) return false;
+      if (current.playback?.selectedOptionId) {
+        excludedOptions.add(current.playback.selectedOptionId);
+      }
+      failoverCount += 1;
+      const lease: Lease = { controller: new AbortController() };
+      pending = lease;
+      const { signal } = lease.controller;
+      try {
+        const res = await client.playback.reportPlaybackFailure(
+          {
+            profileId,
+            playbackSessionId: current.sessionId,
+            reason,
+            excludeOptionIds: [...excludedOptions],
+          },
+          signal,
+        );
+        signal.throwIfAborted();
+        const next = res.playback;
+        if (!next?.primaryStream?.streamUrl) return false;
+        lease.sessionId = next.primaryStream.sessionId;
+        const ok = await commitPlayback(lease, next, undefined, signal);
+        if (ok) onFailoverRef.current?.("Switched stream");
+        return ok;
+      } catch {
+        if (!signal.aborted && active !== lease) void release(lease);
+        return false;
+      } finally {
+        if (pending === lease) pending = undefined;
+      }
+    }
+
+    async function resolve(
+      preferredOptionId?: string,
+      acquireUncached = false,
+      acquisitionSessionId?: string,
+    ) {
+      clearPoll();
+      if (!acquisitionSessionId) void release(pending);
       const lease: Lease = { controller: new AbortController() };
       pending = lease;
       const { signal } = lease.controller;
       setLoading(true);
       setError(null);
       try {
-        const { capabilities, diagnostics } = await probeBrowserCapabilities();
+        const { capabilities } = await probeBrowserCapabilities();
         signal.throwIfAborted();
         if (demuxFailed) {
           capabilities.directContainers = capabilities.directContainers.filter(
@@ -179,93 +286,43 @@ export function usePlaybackSession(
             canonicalEpisodeId,
             client: capabilities,
             preferredOptionId,
+            acquireUncached: acquireUncached || undefined,
+            acquisitionSessionId,
           },
           signal,
         );
-        const stream = result.primaryStream;
-        lease.sessionId = stream?.sessionId;
+        lease.sessionId = result.primaryStream?.sessionId;
+        lease.acquisitionSessionId = result.acquisitionSessionId;
         signal.throwIfAborted();
-        if (!stream?.streamUrl)
-          throw new Error("No compatible stream is available.");
-        const video = videoRef.current;
-        if (isMatroska(stream.container)) {
-          if (
-            !video ||
-            demuxFailed ||
-            !capabilities.directContainers.includes("mkv")
-          ) {
-            throw new Error("No compatible stream is available.");
-          }
-          try {
-            if (
-              stream.videoCodec &&
-              !diagnostics.demux.mseCodecs.includes(
-                stream.videoCodec.toLowerCase(),
-              )
-            )
-              throw new Error("Unsupported video codec.");
-            const local = await prepareMatroska(stream, video, signal, () => {
-              if (active === lease) recover();
-            });
-            signal.throwIfAborted();
-            lease.demuxed = true;
-            result.primaryStream = { ...stream, streamUrl: local.url };
-            result.subtitles = [
-              ...local.subtitles,
-              ...(result.subtitles ?? []),
-            ];
-            if (local.chapters.length) result.chapters = local.chapters;
-          } catch {
-            if (signal.aborted) return;
-            // Withdraw MKV once for this episode. Core re-ranks against the
-            // remaining capabilities, including any lossless remux path.
-            demuxFailed = true;
-            void resolve(preferredOptionId ?? result.selectedOptionId);
-            return;
-          }
-        }
 
-        const previous = active;
-        if (previous && video) {
-          resume.current ??= {
-            time: video.currentTime,
-            playing: !video.paused && !video.ended,
-            rate: video.playbackRate,
-          };
+        const progressState = result.cacheProgress?.state;
+        if (
+          !result.primaryStream?.streamUrl &&
+          result.acquisitionSessionId &&
+          (progressState === "CACHE_STATE_QUEUED" ||
+            progressState === "CACHE_STATE_CACHING")
+        ) {
+          setCacheProgress(result.cacheProgress ?? null);
+          const delayMs = Math.max(1000, (result.cacheProgress?.retryAfterSeconds ?? 2) * 1000);
+          pollTimer = window.setTimeout(() => {
+            if (!signal.aborted) {
+              void resolve(preferredOptionId, true, result.acquisitionSessionId);
+            }
+          }, delayMs);
+          return;
         }
-        lease.playback = result;
-        active = lease;
-        const show = () => {
-          setRestart(null);
-          setSource({ playback: result, demuxed: Boolean(lease.demuxed) });
-          setSelectedSubtitleId((id) => {
-            if (previous && !id) return "";
-            const old = previous?.playback?.subtitles?.find(
-              (t) => t.trackId === id,
-            );
-            const matching =
-              old &&
-              result.subtitles?.find(
-                (t) => t.language === old.language && t.format === old.format,
-              );
-            return matching?.trackId ?? result.subtitles?.[0]?.trackId ?? "";
-          });
-        };
-        // Firefox expires an unattached MediaSource URL at the end of
-        // the creating task. Commit its video src before React yields.
-        if (lease.demuxed) flushSync(show);
-        else show();
-        void release(previous);
+        await commitPlayback(lease, result, preferredOptionId, signal);
       } catch (err) {
         if (!signal.aborted) {
-          const detail =
-            err instanceof Error && sanitizeMediaErrorMessage(err.message);
+          const detail = err instanceof Error && sanitizeMediaErrorMessage(err.message);
           setError(detail || "Unable to resolve playback stream.");
+          setCacheProgress(null);
+          if (active !== lease) resume.current = null;
           if (active?.failed) finish("Retry");
         }
       } finally {
-        if (active !== lease) void release(lease);
-        if (pending === lease) {
+        if (active !== lease && !lease.acquisitionSessionId) void release(lease);
+        if (pending === lease && pollTimer === undefined) {
           pending = undefined;
           setLoading(false);
         }
@@ -273,32 +330,38 @@ export function usePlaybackSession(
     }
 
     controls.current = {
-      select: (id) => void resolve(id),
+      select: (id, acquire = false, startFromZero = false) => {
+        if (startFromZero) {
+          const video = videoRef.current;
+          resume.current = {
+            time: 0,
+            playing: Boolean(video && !video.paused && !video.ended),
+            rate: video?.playbackRate ?? 1,
+          };
+        }
+        void resolve(id, acquire);
+      },
       recover,
+      failover,
       isCurrent: (sessionId) => active?.sessionId === sessionId,
       stop,
+      cancelAcquisition,
       finish,
       replay: () => {
         if (active || pending) return;
+        failoverCount = 0;
+        excludedOptions.clear();
         void resolve(lastOption);
       },
     };
     window.addEventListener("pagehide", suspend);
-    void resolve(initialOptionId);
+    void resolve(initialOptionId, initialAcquireUncached);
     return () => {
       window.removeEventListener("pagehide", suspend);
       controls.current = null;
       void releaseAll();
     };
-  }, [
-    client,
-    profileId,
-    canonicalMediaId,
-    canonicalEpisodeId,
-    initialOptionId,
-    mediaReady,
-    videoRef,
-  ]);
+  }, [client, profileId, canonicalMediaId, canonicalEpisodeId, initialOptionId, initialAcquireUncached, mediaReady, videoRef]);
 
   function resumePlayback(video: HTMLVideoElement) {
     if (!resume.current || !video.duration) return;
@@ -309,29 +372,28 @@ export function usePlaybackSession(
     if (playing) void video.play().catch(() => {});
   }
 
-  const isCurrent = useCallback(
-    (id: string) => controls.current?.isCurrent(id) ?? false,
-    [],
-  );
-  const stop = useCallback(
-    () => controls.current?.stop() ?? Promise.resolve(),
-    [],
-  );
+  const isCurrent = useCallback((id: string) => controls.current?.isCurrent(id) ?? false, []);
+  const stop = useCallback(() => controls.current?.stop() ?? Promise.resolve(), []);
 
   return {
     isCurrent,
     stop,
+    cancelAcquisition: () => controls.current?.cancelAcquisition(),
     finish: (action: "Replay" | "Retry") => controls.current?.finish(action),
     restart,
     replay: () => controls.current?.replay(),
     playback: source?.playback ?? null,
     selectedSubtitleId,
     setSelectedSubtitleId,
+    cacheProgress,
     loading,
     error,
     demuxed: source?.demuxed ?? false,
-    selectVersion: (id: string) => controls.current?.select(id),
+    selectVersion: (id: string, acquireUncached = false, startFromZero = false) =>
+      controls.current?.select(id, acquireUncached, startFromZero),
     recoverVideoError: () => controls.current?.recover() ?? false,
+    failoverStream: (reason: PlaybackFailureReason) =>
+      controls.current?.failover(reason) ?? Promise.resolve(false),
     resumePlayback,
   };
 }

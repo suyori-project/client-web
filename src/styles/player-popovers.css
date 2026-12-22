@@ -1,0 +1,321 @@
+/* Floating Glass Player Popovers: Track Picker, Settings, Watch Together & Stats for Nerds */
+
+.player-popover {
+  position: absolute;
+  right: 24px;
+  bottom: 92px;
+  z-index: 20;
+  width: 292px;
+  max-height: min(68vh, 480px);
+  overflow-y: auto;
+  border-radius: var(--suyori-radius-lg);
+  border: 1px solid var(--suyori-border-default);
+  background: var(--suyori-surface-frosted-solid);
+  backdrop-filter: blur(var(--suyori-blur-modal));
+  -webkit-backdrop-filter: blur(var(--suyori-blur-modal));
+  box-shadow: var(--suyori-shadow-popover);
+}
+
+.player-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px 8px;
+}
+
+.player-popover-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--suyori-text-primary);
+}
+
+.player-popover-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.player-popover-tab {
+  border: 0;
+  border-radius: var(--suyori-radius-full);
+  background: transparent;
+  color: var(--suyori-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+
+.player-popover-tab.active {
+  background: var(--suyori-surface-interactive);
+  color: var(--suyori-text-primary);
+}
+
+.player-popover-body {
+  padding: 4px 12px 12px;
+  display: grid;
+  gap: 8px;
+}
+
+.popover-list {
+  display: grid;
+  gap: 2px;
+}
+
+.popover-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--suyori-radius-sm);
+  background: transparent;
+  color: var(--suyori-text-secondary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.popover-item:hover {
+  background: var(--suyori-surface-interactive);
+  color: var(--suyori-text-primary);
+}
+
+.popover-item.active {
+  color: var(--suyori-text-primary);
+  font-weight: 600;
+}
+
+.popover-item.hud-mobile-only {
+  display: none;
+}
+
+.popover-item-stack {
+  display: grid;
+  gap: 1px;
+}
+
+.popover-item-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.popover-item-meta,
+.popover-item-state {
+  font-size: 11px;
+  color: var(--suyori-text-tertiary);
+}
+
+.popover-divider {
+  height: 1px;
+  background: var(--suyori-border-subtle);
+  margin: 2px 0;
+}
+
+.popover-group {
+  display: grid;
+  gap: 6px;
+}
+
+.popover-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--suyori-text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.speed-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.speed-pill {
+  height: 30px;
+  border: 0;
+  border-radius: var(--suyori-radius-sm);
+  background: var(--suyori-surface-overlay);
+  color: var(--suyori-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.speed-pill.active {
+  background: var(--suyori-action-primary-bg);
+  color: var(--suyori-action-primary-fg);
+}
+
+.popover-toggle-row,
+.popover-stepper-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 2px;
+  font-size: 13px;
+  color: var(--suyori-text-primary);
+}
+
+.popover-toggle-row input[type="checkbox"].cinema-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: var(--suyori-radius-full);
+  border: 1px solid var(--suyori-border-default);
+  background: var(--suyori-surface-interactive);
+  cursor: pointer;
+  transition: background var(--suyori-motion-fast) var(--suyori-ease);
+}
+
+.popover-toggle-row input[type="checkbox"].cinema-switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--suyori-radius-full);
+  background: var(--suyori-text-secondary);
+  transition: transform var(--suyori-motion-fast) var(--suyori-ease);
+}
+
+.popover-toggle-row input[type="checkbox"].cinema-switch:checked {
+  background: var(--suyori-action-primary-bg);
+  border-color: transparent;
+}
+
+.popover-toggle-row input[type="checkbox"].cinema-switch:checked::before {
+  background: var(--suyori-action-primary-fg);
+  transform: translateX(14px);
+}
+
+.popover-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stepper-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--suyori-radius-full);
+  background: var(--suyori-surface-overlay);
+  color: var(--suyori-text-primary);
+  cursor: pointer;
+}
+
+.stepper-value {
+  min-width: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--suyori-text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.popover-empty {
+  display: grid;
+  gap: 10px;
+  padding: 6px 2px;
+  font-size: 13px;
+}
+
+.wt-popover-stack {
+  display: grid;
+  gap: 10px;
+}
+
+.wt-join-form {
+  display: flex;
+  gap: 8px;
+}
+
+.wt-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--suyori-radius-md);
+  border: 1px solid var(--suyori-border-subtle);
+  background: var(--suyori-surface-overlay);
+  color: var(--suyori-text-primary);
+  font-size: 13px;
+}
+
+.wt-room-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--suyori-radius-md);
+  background: var(--suyori-surface-overlay);
+}
+
+.wt-code-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wt-code {
+  font-family: var(--suyori-font-mono);
+  font-size: 13px;
+  color: var(--suyori-text-primary);
+}
+
+.wt-room-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.wt-status {
+  margin: 0;
+  font-size: 12px;
+  color: var(--suyori-text-secondary);
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .player-popover {
+    background: var(--suyori-surface-frosted-solid);
+  }
+}
+
+@media (max-width: 767px) {
+  .player-popover {
+    left: 14px;
+    right: 14px;
+    bottom: 108px;
+    width: auto;
+    max-height: calc(100dvh - 176px);
+  }
+
+  .player-popover-tab,
+  .popover-item,
+  .popover-toggle-row,
+  .speed-pill,
+  .stepper-btn {
+    min-height: var(--suyori-min-touch);
+  }
+
+  .popover-item.hud-mobile-only {
+    display: flex;
+  }
+
+  .stepper-btn {
+    min-width: var(--suyori-min-touch);
+  }
+}

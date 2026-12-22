@@ -39,6 +39,12 @@
   -webkit-backdrop-filter: blur(var(--suyori-blur-modal));
 }
 
+@supports not (backdrop-filter: blur(1px)) {
+  .modal-surface-frosted {
+    background: var(--suyori-surface-frosted-solid);
+  }
+}
+
 .modal-drag-handle {
   display: none;
 }
@@ -287,12 +293,19 @@
   border-radius: var(--suyori-radius-full);
   background: var(--suyori-surface-frosted);
   backdrop-filter: blur(var(--suyori-blur-frosted));
+  -webkit-backdrop-filter: blur(var(--suyori-blur-frosted));
   border: 1px solid var(--suyori-border-default);
   box-shadow: var(--suyori-shadow-popover);
   color: var(--suyori-text-primary);
   font-size: 13px;
   font-weight: 500;
   pointer-events: auto;
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .toast-pill {
+    background: var(--suyori-surface-frosted-solid);
+  }
 }
 
 @media (max-width: 767px) {
@@ -330,5 +343,10 @@
 
   .modal-footer {
     padding: 12px 16px;
+  }
+
+  .settings-tab,
+  .segmented-control button {
+    min-height: var(--suyori-min-touch);
   }
 }

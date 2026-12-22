@@ -16,6 +16,7 @@ export interface UseSubtitleTrackResult {
   subtitleBlobUrl: string | null;
   displayedCue: string;
   subtitleError: string | null;
+  assActive: boolean;
 }
 
 /** Styled tracks use libass. Native WebVTT handles WebVTT, converted
@@ -27,17 +28,25 @@ export function useSubtitleTrack(
   videoRef: RefObject<HTMLVideoElement | null>,
   currentTime: number,
   sharedFontUrls?: string[],
+  options?: {
+    preferPlainText?: boolean;
+    delaySeconds?: number;
+  },
 ): UseSubtitleTrackResult {
+  const preferPlainText = options?.preferPlainText ?? false;
+  const delaySeconds = options?.delaySeconds ?? 0;
   const [subtitleBlobUrl, setSubtitleBlobUrl] = useState<string | null>(null);
   const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
   const [nativeActiveCue, setNativeActiveCue] = useState<string>("");
   const [subtitleError, setSubtitleError] = useState<string | null>(null);
+  const [assActive, setAssActive] = useState(false);
 
   useEffect(() => {
     setNativeActiveCue("");
     setSubtitleError(null);
     setSubtitleBlobUrl(null);
     setSubtitleCues([]);
+    setAssActive(false);
     const video = videoRef.current;
     if (!selectedTrack || !profileId || !video) return;
 
@@ -85,12 +94,14 @@ export function useSubtitleTrack(
         setSubtitleBlobUrl(createdBlobUrl);
       };
       if (
-        format === "ass" ||
-        format === "ssa" ||
-        /^\[Script Info\]/im.test(rawText)
+        !preferPlainText &&
+        (format === "ass" ||
+          format === "ssa" ||
+          /^\[Script Info\]/im.test(rawText))
       ) {
         const fallback = () => {
           if (signal.aborted || createdBlobUrl) return;
+          setAssActive(false);
           setSubtitleError("Styled subtitles unavailable. Showing plain text.");
           native();
           unsubscribe = embedded?.subscribe(() => {
@@ -99,6 +110,7 @@ export function useSubtitleTrack(
           }, false);
         };
         const fonts = [...(track.fontUrls ?? []), ...(sharedFontUrls ?? [])];
+        setAssActive(true);
         await mountAss(video, rawText, fonts, signal, fallback, embedded).catch(
           fallback,
         );
@@ -117,7 +129,7 @@ export function useSubtitleTrack(
       window.clearTimeout(refreshTimer);
       if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
     };
-  }, [client, profileId, selectedTrack, sharedFontUrls, videoRef]);
+  }, [client, profileId, selectedTrack, sharedFontUrls, videoRef, preferPlainText]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -148,7 +160,9 @@ export function useSubtitleTrack(
         const track = tracks[i];
         if (!track) continue;
         if (i === 0) {
-          track.mode = "showing";
+          // Keep hidden so Chromium/Firefox fire cuechange without rendering
+          // a duplicate native caption bar on top of the custom cue overlay.
+          track.mode = "hidden";
           if (!attached.has(track)) {
             track.addEventListener("cuechange", handleCueChange);
             attached.add(track);
@@ -173,9 +187,9 @@ export function useSubtitleTrack(
 
   const displayedCue = useMemo(() => {
     if (!selectedTrack) return "";
-    if (nativeActiveCue) return nativeActiveCue;
-    return findActiveCueText(subtitleCues, currentTime);
-  }, [selectedTrack, nativeActiveCue, subtitleCues, currentTime]);
+    if (delaySeconds === 0 && nativeActiveCue) return nativeActiveCue;
+    return findActiveCueText(subtitleCues, Math.max(0, currentTime - delaySeconds));
+  }, [selectedTrack, nativeActiveCue, subtitleCues, currentTime, delaySeconds]);
 
-  return { subtitleBlobUrl, displayedCue, subtitleError };
+  return { subtitleBlobUrl, displayedCue, subtitleError, assActive };
 }

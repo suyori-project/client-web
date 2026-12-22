@@ -106,6 +106,7 @@ export function StreamSelectorModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reqRef = useRef<AbortController | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
 
   const canonicalMediaId = media.ref?.canonicalId ?? "";
   const canonicalEpisodeId = episode?.episodeRef?.canonicalEpisodeId;
@@ -157,6 +158,39 @@ export function StreamSelectorModal({
     }
     void load(false);
     return () => reqRef.current?.abort();
+  }, [open, load]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+        return;
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key.toLowerCase() === "r") {
+        event.preventDefault();
+        void load(true);
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const rows = Array.from(
+          listRef.current?.querySelectorAll<HTMLButtonElement>('[data-testid="stream-option-row"]') ?? [],
+        );
+        if (rows.length === 0) return;
+        event.preventDefault();
+        const idx = rows.indexOf(document.activeElement as HTMLButtonElement);
+        const nextIdx =
+          event.key === "ArrowDown"
+            ? idx < 0
+              ? 0
+              : (idx + 1) % rows.length
+            : idx <= 0
+              ? rows.length - 1
+              : idx - 1;
+        rows[nextIdx]?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, [open, load]);
 
   const availableChips = useMemo(() => {
@@ -272,7 +306,7 @@ export function StreamSelectorModal({
       )}
 
       {availableChips.length > 0 && (
-        <div className="filter-strip" style={{ marginBottom: 14 }}>
+        <div className="filter-strip stream-filter-strip" style={{ marginBottom: 14 }}>
           {availableChips.map((chip) => (
             <button
               key={chip.id}
@@ -329,7 +363,7 @@ export function StreamSelectorModal({
           </button>
         </div>
       ) : (
-        <div className="stream-list">
+        <div className="stream-list" ref={listRef}>
           {filtered.map((option) => (
             <StreamRow
               key={option.optionId}

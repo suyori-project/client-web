@@ -54,6 +54,8 @@ export function Modal({
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

@@ -10,6 +10,8 @@
   --suyori-surface-interactive: #1f1f26;
   --suyori-surface-interactive-hover: #282832;
   --suyori-surface-frosted: #121216cc;
+  --suyori-surface-frosted-solid: #121216f2;
+  --suyori-modal-header-fade: #12121659;
   --suyori-surface-scrim-pill: #09090bcc;
   --suyori-surface-artwork-fallback: #15151a;
 
@@ -36,6 +38,16 @@
   --suyori-brand-accent-fg: #06131c;
   --suyori-focus-ring: #f4f4f6;
   --suyori-focus-ring-offset: #09090b;
+  --suyori-accent-border: #38bdf84d;
+  --suyori-danger-bg: #f871711f;
+  --suyori-danger-bg-hover: #f8717133;
+  --suyori-danger-border: #f871714d;
+  --suyori-banner-info-bg: #38bdf814;
+  --suyori-banner-info-border: #38bdf833;
+  --suyori-banner-warn-bg: #fbbf2414;
+  --suyori-banner-warn-border: #fbbf2433;
+  --suyori-banner-error-bg: #f8717114;
+  --suyori-banner-error-border: #f8717138;
 
   --suyori-status-watching: #34d399;
   --suyori-status-completed: #38bdf8;
