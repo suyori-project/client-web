@@ -314,6 +314,107 @@ describe("Cinema Player HUD, shortcuts, failover & diagnostics", () => {
     await act(async () => dialog.click());
     expect(playSpy).not.toHaveBeenCalled();
   });
+
+  it("honors in-player 'From the start' even after resumePositionSeconds updates, and preserves paused state", async () => {
+    const secondPlayback: ResolvePlaybackResponse = {
+      ...basePlayback,
+      primaryStream: {
+        ...basePlayback.primaryStream!,
+        sessionId: "sess-2",
+        streamUrl: "https://media.example.org/ep1-alt.mp4",
+      },
+      selectedOptionId: "opt-2",
+    };
+    vi.spyOn(client.playback, "resolvePlayback")
+      .mockResolvedValueOnce(basePlayback)
+      .mockResolvedValueOnce(secondPlayback);
+    vi.spyOn(client.playback, "listPlaybackOptions").mockResolvedValue({
+      options: [
+        { optionId: "opt-1", releaseTitle: "Release 1", availability: "AVAILABILITY_STATE_INSTANT_CACHED" },
+        { optionId: "opt-2", releaseTitle: "Release 2", availability: "AVAILABILITY_STATE_INSTANT_CACHED" },
+      ],
+    });
+
+    await renderPlayer({ resumePositionSeconds: 0 });
+    const video = host.querySelector("video")!;
+    Object.defineProperty(video, "duration", { configurable: true, value: 240 });
+    Object.defineProperty(video, "paused", { configurable: true, value: true });
+    const playSpy = vi.spyOn(video, "play").mockResolvedValue();
+
+    // Initial loadedmetadata auto-plays once, then user seeks to 55s and pauses.
+    await act(async () => video.dispatchEvent(new Event("loadedmetadata")));
+    expect(playSpy).toHaveBeenCalledOnce();
+    playSpy.mockClear();
+
+    video.currentTime = 55;
+    await act(async () => video.dispatchEvent(new Event("timeupdate")));
+    // Simulate live progress tick updating resumePositionSeconds prop from App.
+    await renderPlayer({ resumePositionSeconds: 55 });
+
+    // Open in-player Versions, pick "From the start", select Release 2.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-versions-button"]')!.click();
+    });
+    const startBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("button"))
+      .find((b) => b.textContent === "From the start")!;
+    await act(async () => startBtn.click());
+    const rows = host.querySelectorAll<HTMLButtonElement>('[data-testid="stream-option-row"]');
+    await act(async () => rows[1]!.click());
+
+    // Simulate second stream loading metadata while paused.
+    video.currentTime = 55;
+    await act(async () => video.dispatchEvent(new Event("loadedmetadata")));
+    expect(video.currentTime).toBe(0);
+    expect(playSpy).not.toHaveBeenCalled();
+  });
+
+  it("keeps shortcuts and Escape working after focusing range sliders, switches, and popover inputs", async () => {
+    vi.spyOn(client.playback, "resolvePlayback").mockResolvedValueOnce(basePlayback);
+    await renderPlayer();
+    const video = host.querySelector("video")!;
+    Object.defineProperty(video, "duration", { configurable: true, value: 240 });
+    Object.defineProperty(video, "paused", { configurable: true, value: true });
+    const playSpy = vi.spyOn(video, "play").mockResolvedValue();
+
+    // Focus scrub bar (<input type="range">): Space/M still work; ArrowRight yields to native slider.
+    const timeline = host.querySelector<HTMLInputElement>('[data-testid="player-timeline"]')!;
+    await act(async () => {
+      timeline.focus();
+      timeline.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true }));
+    });
+    expect(video.muted).toBe(true);
+    await act(async () => {
+      timeline.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    });
+    expect(playSpy).toHaveBeenCalledOnce();
+
+    // Focus Watch Together text input: Escape still closes the popover cleanly.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-wt-button"]')!.click();
+    });
+    const roomInput = host.querySelector<HTMLInputElement>('[data-testid="room-input"]')!;
+    expect(roomInput).not.toBeNull();
+    await act(async () => {
+      roomInput.focus();
+      roomInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(host.querySelector('[data-testid="watch-together-popover"]')).toBeNull();
+  });
+
+  it("suppresses player hotkeys when an external modal is open behind PlayerView", async () => {
+    vi.spyOn(client.playback, "resolvePlayback").mockResolvedValueOnce(basePlayback);
+    await renderPlayer({ externalModalOpen: true });
+    const video = host.querySelector("video")!;
+    Object.defineProperty(video, "paused", { configurable: true, value: true });
+    const playSpy = vi.spyOn(video, "play").mockResolvedValue();
+
+    await act(async () => key("k"));
+    await act(async () => key("m"));
+    await act(async () => key("v"));
+    expect(playSpy).not.toHaveBeenCalled();
+    expect(video.muted).toBe(false);
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+  });
 });
 
 describe("App-level Escape layering in Cinema Player", () => {

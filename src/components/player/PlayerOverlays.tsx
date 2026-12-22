@@ -58,6 +58,7 @@ export interface PlayerOverlaysProps {
   audioTracks: BrowserAudioTrack[];
   activePopover: ActivePopover;
   versionsOpen: boolean;
+  externalModalOpen?: boolean;
   showStats: boolean;
   onChangePlaybackRate: (rate: number) => void;
   onToggleAutoNext: (enabled: boolean) => void;
@@ -117,6 +118,7 @@ export function PlayerOverlays({
   audioTracks,
   activePopover,
   versionsOpen,
+  externalModalOpen = false,
   showStats,
   onChangePlaybackRate,
   onToggleAutoNext,
@@ -143,7 +145,7 @@ export function PlayerOverlays({
     <>
       {displayedCue && !assActive && (
         <div
-          className={`subtitle-cue-banner${hudVisible ? " hud-up" : ""}${timelineHovering ? " preview-dim" : ""}`}
+          className={`subtitle-cue-banner${hudVisible ? " hud-up" : ""}${timelineHovering || Boolean(activePopover) ? " preview-dim" : ""}`}
           data-testid="active-subtitle-cue"
           aria-live="polite"
         >
@@ -199,11 +201,11 @@ export function PlayerOverlays({
           currentTime={currentTime}
           hudVisible={hudVisible}
           showKeycap
-          hidden={Boolean(activePopover || versionsOpen || showUpNext)}
+          hidden={Boolean(activePopover || versionsOpen || externalModalOpen || showUpNext)}
         />
       )}
 
-      {showUpNext && !activePopover && !versionsOpen && nextEpisode && onSelectEpisode && (
+      {showUpNext && !activePopover && !versionsOpen && !externalModalOpen && nextEpisode && onSelectEpisode && (
         <UpNextCard
           media={media}
           nextEpisode={nextEpisode}

@@ -298,7 +298,9 @@
   line-height: 1.4;
   text-align: center;
   pointer-events: none;
-  transition: bottom var(--suyori-motion-normal) var(--suyori-ease);
+  transition:
+    bottom var(--suyori-motion-normal) var(--suyori-ease),
+    opacity var(--suyori-motion-fast) var(--suyori-ease);
 }
 
 .subtitle-cue-banner.hud-up {
@@ -306,7 +308,7 @@
 }
 
 .subtitle-cue-banner.preview-dim {
-  opacity: 0.14;
+  opacity: 0;
 }
 
 @supports not (backdrop-filter: blur(1px)) {

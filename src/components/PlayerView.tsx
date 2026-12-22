@@ -41,6 +41,8 @@ export interface PlayerViewProps {
   nextEpisode?: EpisodeMetadata;
   initialOptionId?: string;
   initialAcquireUncached?: boolean;
+  launchId?: number;
+  externalModalOpen?: boolean;
   startFromBeginning?: boolean;
   resumePositionSeconds?: number;
   mediaReady?: boolean;
@@ -60,6 +62,8 @@ export function PlayerView({
   nextEpisode,
   initialOptionId,
   initialAcquireUncached = false,
+  launchId = 0,
+  externalModalOpen = false,
   startFromBeginning = false,
   resumePositionSeconds,
   preferences,
@@ -72,6 +76,10 @@ export function PlayerView({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const lastSubtitleRef = useRef<string>("");
+  const latestStartZeroRef = useRef<boolean>(startFromBeginning);
+  latestStartZeroRef.current = startFromBeginning;
+  const latestResumeRef = useRef<number | undefined>(resumePositionSeconds);
+  latestResumeRef.current = resumePositionSeconds;
   const initialStartZeroRef = useRef<boolean>(startFromBeginning);
   const initialResumeRef = useRef<number | undefined>(resumePositionSeconds);
   const initialAutoPlayRef = useRef<boolean>(true);
@@ -129,10 +137,10 @@ export function PlayerView({
   const streamUrl = playback?.primaryStream?.streamUrl;
 
   useEffect(() => {
-    initialStartZeroRef.current = startFromBeginning;
-    initialResumeRef.current = resumePositionSeconds;
+    initialStartZeroRef.current = latestStartZeroRef.current;
+    initialResumeRef.current = latestResumeRef.current;
     initialAutoPlayRef.current = true;
-  }, [canonicalMediaId, canonicalEpisodeId, startFromBeginning, resumePositionSeconds]);
+  }, [canonicalMediaId, canonicalEpisodeId, launchId]);
 
   useEffect(() => {
     if (restart !== "Retry") setVideoError(null);
@@ -190,9 +198,10 @@ export function PlayerView({
     return () => window.clearInterval(timer);
   }, [activeSessionId, reportProgress]);
 
+  const modalOpen = versionsOpen || externalModalOpen;
   const holdHudOpen =
     !playing || buffering || scrubbing || Boolean(activePopover) ||
-    versionsOpen || Boolean(restart) || Boolean(session.error) || Boolean(videoError);
+    modalOpen || Boolean(restart) || Boolean(session.error) || Boolean(videoError);
   const { hudVisible, revealHud } = useHudVisibility(holdHudOpen);
   const mediaControls = usePlayerMediaControls({
     stageRef, videoRef, duration, restart, setCurrentTime, revealHud,
@@ -224,7 +233,7 @@ export function PlayerView({
   usePlayerHotkeys({
     videoRef, playback, currentTime, following,
     volume: mediaControls.volume, muted: mediaControls.muted,
-    versionsOpen, activePopover, showStats,
+    modalOpen, activePopover, showStats,
     onTogglePlay: mediaControls.togglePlay,
     onSkipBy: mediaControls.skipBy,
     onChangeVolume: mediaControls.changeVolume,
@@ -256,6 +265,9 @@ export function PlayerView({
 
   const handleSelectOption = (option: RankedStreamOption, restartZero: boolean) => {
     setVersionsOpen(false);
+    initialStartZeroRef.current = false;
+    initialResumeRef.current = undefined;
+    initialAutoPlayRef.current = false;
     const isUncached =
       option.availability === "AVAILABILITY_STATE_UNCACHED_DOWNLOAD_REQUIRED" &&
       option.acquisitionAllowed === true;
@@ -288,9 +300,9 @@ export function PlayerView({
       data-testid="cinema-player"
       data-hud-visible={hudVisible ? "true" : "false"}
       onPointerMove={revealHud}
-      onClick={() => { if (!versionsOpen) { if (activePopover) setActivePopover(null); else mediaControls.togglePlay(); } }}
+      onClick={() => { if (!modalOpen) { if (activePopover) setActivePopover(null); else mediaControls.togglePlay(); } }}
       onDoubleClick={(e) => {
-        if (versionsOpen || (e.target as HTMLElement).closest("button, input, [role='dialog'], [role='menu']")) return;
+        if (modalOpen || (e.target as HTMLElement).closest("button, input, [role='dialog'], [role='menu']")) return;
         if (window.innerWidth < 768) {
           const rect = e.currentTarget.getBoundingClientRect();
           const relX = (e.clientX - rect.left) / rect.width;
@@ -355,7 +367,7 @@ export function PlayerView({
         assStyling={assStyling} subtitleDelay={subtitleDelay} autoNext={autoNext}
         autoSkipIntro={autoSkipIntro} autoSkipOutro={autoSkipOutro}
         audioTracks={mediaControls.audioTracks} activePopover={activePopover}
-        versionsOpen={versionsOpen} showStats={showStats}
+        versionsOpen={versionsOpen} externalModalOpen={externalModalOpen} showStats={showStats}
         onChangePlaybackRate={mediaControls.changePlaybackRate}
         onToggleAutoNext={setAutoNext} onToggleAutoSkipIntro={setAutoSkipIntro}
         onToggleAutoSkipOutro={setAutoSkipOutro} onToggleAssStyling={setAssStyling}

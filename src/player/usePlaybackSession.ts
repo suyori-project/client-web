@@ -317,6 +317,7 @@ export function usePlaybackSession(
           const detail = err instanceof Error && sanitizeMediaErrorMessage(err.message);
           setError(detail || "Unable to resolve playback stream.");
           setCacheProgress(null);
+          if (active !== lease) resume.current = null;
           if (active?.failed) finish("Retry");
         }
       } finally {
@@ -331,10 +332,11 @@ export function usePlaybackSession(
     controls.current = {
       select: (id, acquire = false, startFromZero = false) => {
         if (startFromZero) {
+          const video = videoRef.current;
           resume.current = {
             time: 0,
-            playing: true,
-            rate: videoRef.current?.playbackRate ?? 1,
+            playing: Boolean(video && !video.paused && !video.ended),
+            rate: video?.playbackRate ?? 1,
           };
         }
         void resolve(id, acquire);

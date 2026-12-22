@@ -63,6 +63,7 @@ export function usePlaybackLaunch({
   const [selectedOptionId, setSelectedOptionId] = useState<string | undefined>();
   const [acquireUncached, setAcquireUncached] = useState(false);
   const [startFromBeginning, setStartFromBeginning] = useState(false);
+  const [launchId, setLaunchId] = useState(0);
   const [versionsTarget, setVersionsTarget] = useState<{
     media: CanonicalMedia;
     episode?: EpisodeMetadata;
@@ -150,6 +151,7 @@ export function usePlaybackLaunch({
       setSelectedOptionId(optionId);
       setAcquireUncached(acquire);
       setStartFromBeginning(restartFromZero);
+      setLaunchId((n) => n + 1);
       setRoute("player");
     },
     [alwaysChoose, detail, setRoute],
@@ -171,6 +173,7 @@ export function usePlaybackLaunch({
   return {
     selectedOptionId,
     acquireUncached,
+    launchId,
     clearSelectedOptionId: () => {
       setSelectedOptionId(undefined);
       setAcquireUncached(false);

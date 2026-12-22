@@ -119,7 +119,10 @@ export function PlayerTimeline({
             onScrubStateChange?.(false);
           }}
           onKeyUp={(e) => {
-            if (safeDuration) setHover(e.currentTarget.valueAsNumber);
+            if (safeDuration) {
+              setHover(e.currentTarget.valueAsNumber);
+              onHoverStateChange?.(true);
+            }
           }}
           onBlur={() => {
             setHover(null);

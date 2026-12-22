@@ -88,6 +88,10 @@
   font-weight: 600;
 }
 
+.popover-item.hud-mobile-only {
+  display: none;
+}
+
 .popover-item-stack {
   display: grid;
   gap: 1px;
@@ -296,6 +300,7 @@
     right: 14px;
     bottom: 108px;
     width: auto;
+    max-height: calc(100dvh - 176px);
   }
 
   .player-popover-tab,
@@ -304,5 +309,13 @@
   .speed-pill,
   .stepper-btn {
     min-height: var(--suyori-min-touch);
+  }
+
+  .popover-item.hud-mobile-only {
+    display: flex;
+  }
+
+  .stepper-btn {
+    min-width: var(--suyori-min-touch);
   }
 }

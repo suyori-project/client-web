@@ -307,6 +307,8 @@ function Viewer({
             })()}
             initialOptionId={playback.selectedOptionId}
             initialAcquireUncached={playback.acquireUncached}
+            launchId={playback.launchId}
+            externalModalOpen={Boolean(playback.versionsTarget) || settingsOpen}
             startFromBeginning={playback.startFromBeginning}
             resumePositionSeconds={playback.getResumePosition(
               selectedMedia,
