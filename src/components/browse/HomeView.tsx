@@ -94,6 +94,16 @@ export function HomeView({
   const { results, load } = useDiscovery(client, profileId, placement);
   const { loading, error, shelves, items } = results;
   const [continueItems, setContinueItems] = useState<CanonicalMedia[]>([]);
+  const cwRailRef = useRef<HTMLDivElement>(null);
+
+  const scrollContinue = (dir: number) => {
+    const el = cwRailRef.current;
+    if (!el) return;
+    el.scrollBy({
+      left: dir * Math.max(360, el.clientWidth * 0.78),
+      behavior: "smooth",
+    });
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -211,8 +221,28 @@ export function HomeView({
           <section className="shelf-section">
             <div className="shelf-header">
               <h2>Continue Watching</h2>
+              {continueItems.length > 3 && (
+                <div className="shelf-scroll-controls">
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label="Scroll Continue Watching left"
+                    onClick={() => scrollContinue(-1)}
+                  >
+                    <ChevronLeftIcon size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label="Scroll Continue Watching right"
+                    onClick={() => scrollContinue(1)}
+                  >
+                    <ChevronRightIcon size={16} />
+                  </button>
+                </div>
+              )}
             </div>
-            <div className="shelf-rail">
+            <div className="shelf-rail" ref={cwRailRef}>
               {continueItems.map((media) => (
                 <ContinueWatchingCard
                   key={media.ref?.canonicalId}

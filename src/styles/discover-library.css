@@ -52,6 +52,12 @@
   border-color: var(--suyori-border-strong);
 }
 
+.search-clear-btn {
+  width: 32px;
+  height: 32px;
+  background: transparent;
+}
+
 .filter-strip {
   display: flex;
   flex-wrap: wrap;
@@ -247,8 +253,30 @@
   }
 
   .filter-chip {
-    min-height: 40px;
+    min-height: 44px;
+    height: auto;
     padding: 0 14px;
+  }
+
+  .filter-select {
+    min-height: 44px;
+    height: 44px;
+    padding: 0 12px;
+  }
+
+  .conflict-pill-btn {
+    min-height: 44px;
+    height: 44px;
+    padding: 0 14px;
+  }
+
+  .status-tab {
+    min-height: 44px;
+  }
+
+  .search-clear-btn {
+    width: 44px;
+    height: 44px;
   }
 
   .library-search-compact {

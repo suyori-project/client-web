@@ -159,10 +159,14 @@ export function StreamSelectorModal({
     return () => reqRef.current?.abort();
   }, [open, load]);
 
-  const availableChips = useMemo(
-    () => CHIPS.filter((chip) => options.some(chip.match)),
-    [options],
-  );
+  const availableChips = useMemo(() => {
+    if (options.length <= 2) return [];
+    return CHIPS.filter((chip) => {
+      if (activeFilters.has(chip.id)) return true;
+      const matches = options.filter(chip.match).length;
+      return matches > 0 && matches < options.length;
+    });
+  }, [options, activeFilters]);
 
   const filtered = useMemo(() => {
     if (activeFilters.size === 0) return options;

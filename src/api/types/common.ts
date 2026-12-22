@@ -50,7 +50,7 @@ export const NATIVE_WATCH_STATUSES: ReadonlyArray<{
 }> = [
   { value: "WATCH_STATUS_WATCHING", label: "Watching" },
   { value: "WATCH_STATUS_REWATCHING", label: "Rewatching" },
-  { value: "WATCH_STATUS_PAUSED", label: "Paused" },
+  { value: "WATCH_STATUS_PAUSED", label: "On Hold" },
   { value: "WATCH_STATUS_COMPLETED", label: "Completed" },
   { value: "WATCH_STATUS_PLAN_TO_WATCH", label: "Plan to Watch" },
   { value: "WATCH_STATUS_DROPPED", label: "Dropped" },

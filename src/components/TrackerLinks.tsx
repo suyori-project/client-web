@@ -117,7 +117,7 @@ export function TrackerLinks({
                 ) : (
                   <button
                     type="button"
-                    className="btn btn-ghost btn-sm"
+                    className="action-pill action-pill-ghost action-pill-sm"
                     disabled={busy}
                     onClick={() => void change(link.pluginId, "unlink")}
                   >

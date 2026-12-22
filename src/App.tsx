@@ -1,10 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  CanonicalMedia,
-  EpisodeMetadata,
-  RankedStreamOption,
-} from "./api/types.ts";
+import type { CanonicalMedia } from "./api/types.ts";
 import { useMediaDetail } from "./hooks/useMediaDetail.ts";
+import { usePlaybackLaunch } from "./hooks/usePlaybackLaunch.ts";
 import { useProgressQueue } from "./hooks/useProgressQueue.ts";
 import { useSession } from "./hooks/useSession.ts";
 import { AiringCalendarView } from "./components/browse/AiringCalendarView.tsx";
@@ -106,17 +103,21 @@ function Viewer({
   const [signingOut, setSigningOut] = useState(false);
   const [conflictCount, setConflictCount] = useState(0);
   const { toasts, pushToast } = useToasts();
-  const [selectedOptionId, setSelectedOptionId] = useState<string | undefined>();
-  const [startFromBeginning, setStartFromBeginning] = useState(false);
-  const [versionsTarget, setVersionsTarget] = useState<{
-    media: CanonicalMedia;
-    episode?: EpisodeMetadata;
-  } | null>(null);
 
   const detail = useMediaDetail(session.client, activeProfile?.profileId);
   const { media: selectedMedia, episodes, episode: selectedEpisode } = detail;
   const player = useRef<PlayerHandle>(null);
   const progress = useProgressQueue(session, detail.refresh);
+  const alwaysChoose =
+    activeProfile?.playbackPreferences?.streamSelectionMode ===
+    "STREAM_SELECTION_MODE_ALWAYS_CHOOSE";
+  const playback = usePlaybackLaunch({
+    profileId: activeProfile?.profileId,
+    alwaysChoose,
+    detail,
+    setRoute,
+    onEnqueueProgress: progress.enqueue,
+  });
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -134,7 +135,7 @@ function Viewer({
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
           target.isContentEditable);
-      if (isInput || settingsOpen || versionsTarget) return;
+      if (isInput || settingsOpen || playback.versionsTarget) return;
 
       if (event.key === "Escape") {
         if (document.querySelector('[role="dialog"], [role="menu"]')) return;
@@ -151,47 +152,14 @@ function Viewer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [settingsOpen, versionsTarget, route, selectedMedia, lastNav]);
+  }, [settingsOpen, playback.versionsTarget, route, selectedMedia, lastNav]);
 
   // Poster / card click ALWAYS opens Title Details (never auto-plays).
   const openTitleDetails = (media: CanonicalMedia) => {
-    setSelectedOptionId(undefined);
+    playback.clearSelectedOptionId();
     setRoute("detail");
     void detail.load(media);
     window.scrollTo({ top: 0 });
-  };
-
-  const alwaysChoose =
-    activeProfile?.playbackPreferences?.streamSelectionMode ===
-    "STREAM_SELECTION_MODE_ALWAYS_CHOOSE";
-
-  const startPlayback = (
-    media: CanonicalMedia,
-    episode?: EpisodeMetadata,
-    optionId?: string,
-    restartFromZero = false,
-  ) => {
-    if (!optionId && alwaysChoose) {
-      setVersionsTarget({ media, episode });
-      return;
-    }
-    if (media.ref?.canonicalId !== selectedMedia?.ref?.canonicalId) {
-      void detail.load(media);
-    }
-    if (episode) detail.selectEpisode(episode);
-    setSelectedOptionId(optionId);
-    setStartFromBeginning(restartFromZero);
-    setRoute("player");
-  };
-
-  const handleSelectStreamOption = (
-    option: RankedStreamOption,
-    restartFromZero: boolean,
-  ) => {
-    if (!versionsTarget) return;
-    const { media, episode } = versionsTarget;
-    setVersionsTarget(null);
-    startPlayback(media, episode, option.optionId, restartFromZero);
   };
 
   async function handleSignOut() {
@@ -266,7 +234,7 @@ function Viewer({
               profileId={activeProfile.profileId}
               placement={domainPlacement(activeRoute)}
               onSelectMedia={openTitleDetails}
-              onPlayMedia={(media) => startPlayback(media)}
+              onPlayMedia={(media) => void playback.startPlayback(media)}
               onOpenSearch={() => navigate("discover")}
               onOpenSettings={() => openSettings("trackers")}
             />
@@ -312,10 +280,8 @@ function Viewer({
             onBack={() => navigate(lastNav)}
             onRetry={() => void detail.load(selectedMedia)}
             onSelectRelation={openTitleDetails}
-            onPlay={(ep) => startPlayback(selectedMedia, ep)}
-            onOpenVersions={(ep) =>
-              setVersionsTarget({ media: selectedMedia, episode: ep })
-            }
+            onPlay={(ep) => void playback.startPlayback(selectedMedia, ep)}
+            onOpenVersions={(ep) => playback.openVersions(selectedMedia, ep)}
             onEntryUpdated={(entry) => detail.updateEntry(entry)}
             onToast={pushToast}
           />
@@ -341,10 +307,14 @@ function Viewer({
               preferences={activeProfile.playbackPreferences}
               media={selectedMedia}
               episode={selectedEpisode}
-              initialOptionId={selectedOptionId}
-              startFromBeginning={startFromBeginning}
+              initialOptionId={playback.selectedOptionId}
+              startFromBeginning={playback.startFromBeginning}
+              resumePositionSeconds={playback.getResumePosition(
+                selectedMedia,
+                selectedEpisode,
+              )}
               mediaReady={detail.status === "ready"}
-              onProgress={progress.enqueue}
+              onProgress={playback.recordProgress}
             />
           </div>
         )}
@@ -356,16 +326,20 @@ function Viewer({
         )}
       </main>
 
-      {activeProfile && versionsTarget && (
+      {activeProfile && playback.versionsTarget && (
         <StreamSelectorModal
-          open={Boolean(versionsTarget)}
+          open={Boolean(playback.versionsTarget)}
           client={session.client}
           profileId={activeProfile.profileId}
-          media={versionsTarget.media}
-          episode={versionsTarget.episode}
-          selectedOptionId={selectedOptionId}
-          onClose={() => setVersionsTarget(null)}
-          onSelectOption={handleSelectStreamOption}
+          media={playback.versionsTarget.media}
+          episode={playback.versionsTarget.episode}
+          selectedOptionId={playback.selectedOptionId}
+          resumePositionSeconds={playback.getResumePosition(
+            playback.versionsTarget.media,
+            playback.versionsTarget.episode,
+          )}
+          onClose={playback.closeVersions}
+          onSelectOption={playback.handleSelectStreamOption}
         />
       )}
 

@@ -62,8 +62,13 @@ export function HeroSpotlight({
     (current.metadata?.genres ?? []).slice(0, 2).join(", "),
   ].filter(Boolean);
 
-  const playLabel =
-    progress > 0 && domain !== "MEDIA_DOMAIN_MOVIE"
+  const isCompleted =
+    current.profileEntry?.status === "WATCH_STATUS_COMPLETED" ||
+    (total !== undefined && total > 0 && progress >= total);
+
+  const playLabel = isCompleted
+    ? "Rewatch"
+    : progress > 0 && domain !== "MEDIA_DOMAIN_MOVIE"
       ? `Resume Ep ${progress + 1}`
       : progress > 0
         ? "Resume"

@@ -42,6 +42,7 @@ export interface PlayerViewProps {
   episode?: EpisodeMetadata;
   initialOptionId?: string;
   startFromBeginning?: boolean;
+  resumePositionSeconds?: number;
   mediaReady?: boolean;
   preferences?: PlaybackPreferences;
   onProgress?: (event: ReportPlaybackProgressRequest) => void;
@@ -55,6 +56,7 @@ export function PlayerView({
   episode,
   initialOptionId,
   startFromBeginning = false,
+  resumePositionSeconds,
   preferences,
   mediaReady = true,
   onProgress,
@@ -250,6 +252,9 @@ export function PlayerView({
             );
             resumePlayback(e.currentTarget);
             if (startFromBeginning) e.currentTarget.currentTime = 0;
+            else if (resumePositionSeconds && resumePositionSeconds > 10 && e.currentTarget.currentTime < 1 && Number.isFinite(e.currentTarget.duration) && resumePositionSeconds < e.currentTarget.duration - 5) {
+              e.currentTarget.currentTime = resumePositionSeconds;
+            }
           }}
           onDurationChange={(e) => {
             if (Number.isFinite(e.currentTarget.duration))

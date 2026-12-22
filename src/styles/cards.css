@@ -311,6 +311,7 @@
 
 @media (max-width: 767px) {
   .home-shelves { padding: 16px 16px 24px; gap: 24px; }
+  .shelf-scroll-controls { display: none; }
   .shelf-rail { gap: 12px; }
   .cw-card { flex: 0 0 296px; }
   .cw-play-badge { opacity: 1; left: auto; top: auto; right: 10px; bottom: 12px; transform: none; }

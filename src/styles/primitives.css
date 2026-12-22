@@ -320,6 +320,17 @@
   animation: suyori-spin 0.9s linear infinite;
 }
 
+@media (max-width: 767px) {
+  .icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .action-pill-sm {
+    min-height: 44px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .skeleton,
   .spin {

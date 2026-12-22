@@ -59,7 +59,7 @@ export function ManageProfiles({
                   </span>
                   <button
                     type="button"
-                    className="btn btn-ghost btn-sm"
+                    className="action-pill action-pill-ghost action-pill-sm"
                     disabled={busy}
                     onClick={() => setConfirmId("")}
                   >
@@ -67,7 +67,7 @@ export function ManageProfiles({
                   </button>
                   <button
                     type="button"
-                    className="btn btn-danger btn-sm"
+                    className="action-pill action-pill-danger action-pill-sm"
                     data-testid="profile-delete-confirm"
                     disabled={busy}
                     onClick={async () => {
@@ -82,7 +82,7 @@ export function ManageProfiles({
                   {onSelect && profileId !== activeId && (
                     <button
                       type="button"
-                      className="btn btn-ghost btn-sm"
+                      className="action-pill action-pill-ghost action-pill-sm"
                       disabled={busy}
                       onClick={() => onSelect(profileId)}
                     >
@@ -91,7 +91,7 @@ export function ManageProfiles({
                   )}
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
+                    className="action-pill action-pill-secondary action-pill-sm"
                     data-testid="profile-edit"
                     aria-label={`Edit ${name}`}
                     disabled={busy}
@@ -105,7 +105,7 @@ export function ManageProfiles({
                   {canDelete && (
                     <button
                       type="button"
-                      className="btn btn-danger btn-sm"
+                      className="action-pill action-pill-danger action-pill-sm"
                       data-testid="profile-delete"
                       aria-label={`Delete ${name}`}
                       disabled={busy}

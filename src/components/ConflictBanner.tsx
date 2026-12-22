@@ -38,11 +38,11 @@ export function ConflictBanner({
         </strong>
         <dl className="conflict-values-grid" style={{ marginTop: 8 }}>
           <div className="conflict-value-box">
-            <dt>Local</dt>
+            <dt>Your value</dt>
             <dd>{conflict.localValue || "Empty"}</dd>
           </div>
           <div className="conflict-value-box">
-            <dt>{tracker}</dt>
+            <dt>{tracker} value</dt>
             <dd>{conflict.remoteValue || "Empty"}</dd>
           </div>
         </dl>
@@ -54,7 +54,7 @@ export function ConflictBanner({
           disabled={busy}
           onClick={() => onResolve(conflict, "CONFLICT_POLICY_PREFER_LOCAL")}
         >
-          Keep Local
+          Keep mine
         </button>
         <button
           type="button"
@@ -62,7 +62,7 @@ export function ConflictBanner({
           disabled={busy}
           onClick={() => onResolve(conflict, "CONFLICT_POLICY_PREFER_REMOTE")}
         >
-          Keep Remote
+          Use {tracker}
         </button>
         <button
           type="button"
@@ -72,7 +72,7 @@ export function ConflictBanner({
             onResolve(conflict, "CONFLICT_POLICY_NON_REGRESSIVE_MERGE")
           }
         >
-          Keep Merged
+          Merge
         </button>
       </div>
     </div>

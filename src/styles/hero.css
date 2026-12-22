@@ -156,8 +156,26 @@
 @media (max-width: 767px) {
   .hero-spotlight { height: 460px; }
   .hero-scrim-left { display: none; }
-  .hero-content { flex-direction: column; align-items: flex-start; padding: 0 16px 24px; gap: 16px; }
+  .hero-content { flex-direction: column; align-items: flex-start; padding: 0 16px 12px; gap: 12px; }
   .hero-title { font-size: 28px; }
   .hero-chevron { display: none; }
-  .hero-dots { align-self: center; padding-bottom: 0; }
+  .hero-dots { align-self: center; padding-bottom: 0; gap: 0; }
+  .hero-dot {
+    width: 44px;
+    height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+  }
+  .hero-dot::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: var(--suyori-radius-full);
+    background: var(--suyori-player-progress-buffer);
+    transition: width var(--suyori-motion-normal) var(--suyori-ease);
+  }
+  .hero-dot.active { width: 44px; background: transparent; }
+  .hero-dot.active::after { width: 22px; background: var(--suyori-text-primary); }
 }

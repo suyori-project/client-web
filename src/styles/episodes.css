@@ -39,9 +39,9 @@
 .episode-card {
   position: relative;
   display: grid;
-  grid-template-columns: 192px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   padding: 10px;
   border-radius: var(--suyori-radius-lg);
   background: transparent;
@@ -68,8 +68,15 @@
 }
 
 .episode-main-btn {
-  display: contents;
+  display: grid;
+  grid-template-columns: 192px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
   border: 0;
+  border-radius: var(--suyori-radius-md);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -265,7 +272,8 @@
 
 @media (max-width: 767px) {
   .episode-grid { grid-template-columns: 1fr; gap: 8px; }
-  .episode-card { grid-template-columns: 120px minmax(0, 1fr) auto; gap: 10px; padding: 6px; }
+  .episode-card { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 6px; }
+  .episode-main-btn { grid-template-columns: 120px minmax(0, 1fr); gap: 10px; }
   .episode-still { width: 120px; }
   .episode-card-synopsis { display: none; }
   .ep-action-btn { width: 44px; height: 44px; }

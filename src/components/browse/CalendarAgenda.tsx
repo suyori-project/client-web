@@ -44,7 +44,7 @@ export function CalendarMobileAgenda({
               onClick={() => onSelectDay(key)}
             >
               <span style={{ fontSize: 10, textTransform: "uppercase" }}>
-                {date.toLocaleDateString([], { weekday: "narrow" })}
+                {date.toLocaleDateString([], { weekday: "short" })}
               </span>
               <span className="calendar-pill-num tabular">
                 {date.getDate()}

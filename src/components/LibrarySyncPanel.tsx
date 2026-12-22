@@ -134,7 +134,7 @@ export function LibrarySyncPanel({
           <span>{review.error}</span>
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
+            className="action-pill action-pill-ghost action-pill-sm"
             disabled={busy}
             onClick={() => void review.load()}
           >

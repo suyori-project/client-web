@@ -145,8 +145,9 @@ export function DiscoverView({
     return filtered;
   }, [items, genre, year, sort]);
 
-  const activeFiltersCount =
-    (domain ? 1 : 0) + (genre ? 1 : 0) + (year ? 1 : 0) + (sort !== "default" ? 1 : 0);
+  const selectFiltersCount =
+    (genre ? 1 : 0) + (year ? 1 : 0) + (sort !== "default" ? 1 : 0);
+  const activeFiltersCount = (domain ? 1 : 0) + selectFiltersCount;
 
   const clearAll = () => {
     setQuery("");
@@ -183,8 +184,7 @@ export function DiscoverView({
         {query && (
           <button
             type="button"
-            className="icon-btn"
-            style={{ width: 28, height: 28, background: "transparent" }}
+            className="icon-btn search-clear-btn"
             aria-label="Clear search"
             onClick={() => {
               setQuery("");
@@ -264,21 +264,8 @@ export function DiscoverView({
         )}
       </div>
 
-      {activeFiltersCount > 0 && (
+      {selectFiltersCount > 0 && (
         <div className="filter-strip" aria-label="Active filters">
-          {domain && (
-            <button
-              type="button"
-              className="filter-chip active"
-              data-testid="active-filter-chip"
-              onClick={() => setDomain("")}
-            >
-              <span>
-                {DOMAIN_OPTIONS.find((o) => o.value === domain)?.label ?? domain}
-              </span>
-              <XIcon size={13} />
-            </button>
-          )}
           {genre && (
             <button
               type="button"

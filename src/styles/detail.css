@@ -208,7 +208,7 @@
   .detail-poster { flex: 0 0 auto; width: 132px; aspect-ratio: 2 / 3; }
   .detail-title { font-size: 26px; }
   .detail-facts, .detail-genres, .detail-action-row { justify-content: center; }
-  .detail-more-link { justify-self: center; }
+  .detail-more-link { justify-self: center; min-height: 44px; padding: 0 12px; }
   .detail-body { padding: 16px 16px 0; gap: 24px; }
   .inline-popover { left: 50%; transform: translateX(-50%); }
 }

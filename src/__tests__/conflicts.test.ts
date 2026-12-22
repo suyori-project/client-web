@@ -33,9 +33,9 @@ describe("Library sync conflict review", () => {
   };
 
   it.each([
-    ["Keep Local", "CONFLICT_POLICY_PREFER_LOCAL"],
-    ["Keep Remote", "CONFLICT_POLICY_PREFER_REMOTE"],
-    ["Keep Merged", "CONFLICT_POLICY_NON_REGRESSIVE_MERGE"],
+    ["Keep mine", "CONFLICT_POLICY_PREFER_LOCAL"],
+    ["Use MyAnimeList", "CONFLICT_POLICY_PREFER_REMOTE"],
+    ["Merge", "CONFLICT_POLICY_NON_REGRESSIVE_MERGE"],
   ])(
     "applies %s with the selected policy to this profile and conflict only",
     async (name, policy) => {
@@ -90,10 +90,10 @@ describe("Library sync conflict review", () => {
     expect(ui.calls(sync)).toEqual([
       { profileId: first.profileId, pullRemote: true, pushLocal: true },
     ]);
-    await ui.click(action("Keep Remote"));
+    await ui.click(action("Use MyAnimeList"));
     expect(ui.text()).toContain("Could not resolve");
     expect(ui.text()).not.toContain("unexpected detail");
-    await ui.click(action("Keep Remote"));
+    await ui.click(action("Use MyAnimeList"));
     expect(ui.field("no-conflicts-message")).toBeTruthy();
   });
 
@@ -118,8 +118,8 @@ describe("Library sync conflict review", () => {
       if (method === resolve) return gate.promise;
     });
     await review();
-    await ui.click(action("Keep Local"));
-    expect(action("Keep Merged").hasAttribute("disabled")).toBe(true);
+    await ui.click(action("Keep mine"));
+    expect(action("Merge").hasAttribute("disabled")).toBe(true);
     await ui.switchProfile(second.profileId);
     await act(async () => gate.resolve({ entry }));
     expect(ui.text()).not.toContain("Resolved");
@@ -134,7 +134,7 @@ describe("Library sync conflict review", () => {
         return { entry: { ...entry, profileId: second.profileId } };
     });
     await review();
-    await ui.click(action("Keep Local"));
+    await ui.click(action("Keep mine"));
     expect(ui.text()).toContain("Could not resolve");
     expect(ui.all(row)).toHaveLength(1);
   });
