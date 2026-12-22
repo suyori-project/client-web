@@ -98,6 +98,7 @@ describe("Personal profiles", () => {
           return Response.json(layouts(body) ?? {});
         case "SearchMedia":
         case "ListSyncConflicts":
+        case "ListLibraryEntries":
           return Response.json({});
         default:
           return mutations(method, body);
@@ -105,6 +106,10 @@ describe("Personal profiles", () => {
     });
     await act(async () => root.render(<App />));
     await click("nav-settings");
+    const profilesTab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+      (el) => el.textContent === "Profiles",
+    );
+    if (profilesTab) await act(async () => profilesTab.click());
   }
 
   it("creates an owned profile, updates defaults, and deletes the old profile after confirmation", async () => {
@@ -122,8 +127,8 @@ describe("Personal profiles", () => {
     expect(mutations).toHaveBeenCalledWith("CreateProfile", {
       name: "Evening",
     });
-    expect(control("profile-selector").value).toBe(primary.profileId);
     expect(rows()).toHaveLength(2);
+    expect(rows()[0]?.textContent).toContain("Active");
     await click("profile-edit", rows()[1]);
     await fill("profile-name", "  Film nights ");
     await fill("profile-domain", "MEDIA_DOMAIN_MOVIE");
@@ -164,9 +169,15 @@ describe("Personal profiles", () => {
     expect(mutations).toHaveBeenLastCalledWith("DeleteProfile", {
       profileId: "first",
     });
+    const reopenProfilesTab = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+    ).find((el) => el.textContent === "Profiles");
+    if (reopenProfilesTab) await act(async () => reopenProfilesTab.click());
     expect(rows()).toHaveLength(1);
     expect(control("profile-selector")).toBeNull();
-    await click("nav-browse");
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="Close"]')?.click(),
+    );
     expect(layouts).toHaveBeenLastCalledWith(
       expect.objectContaining({
         profileId: "second",
@@ -229,14 +240,23 @@ describe("Personal profiles", () => {
         },
       ],
     });
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="Close"]')?.click(),
+    );
     await click("nav-browse");
     await click("media-card");
-    expect(control("nav-now-playing")).toBeTruthy();
-    await fill("profile-selector", "second");
+    expect(host.querySelector(".detail-title")?.textContent).toBe(
+      "First viewer's title",
+    );
+    await click("rail-avatar");
+    const evening = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ).find((el) => el.textContent === "Evening")!;
+    await act(async () => evening.click());
     await act(async () =>
       complete(Response.json({ media: { ref: { canonicalId: "media" } } })),
     );
-    expect(control("nav-now-playing")).toBeNull();
+    expect(host.querySelector(".detail-title")).toBeNull();
     expect(host.textContent).not.toContain("First viewer's title");
     expect(layouts).toHaveBeenLastCalledWith(
       expect.objectContaining({ profileId: "second", placement: "anime_home" }),

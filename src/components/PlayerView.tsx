@@ -40,6 +40,9 @@ export interface PlayerViewProps {
   profileId: string;
   media: CanonicalMedia;
   episode?: EpisodeMetadata;
+  initialOptionId?: string;
+  startFromBeginning?: boolean;
+  resumePositionSeconds?: number;
   mediaReady?: boolean;
   preferences?: PlaybackPreferences;
   onProgress?: (event: ReportPlaybackProgressRequest) => void;
@@ -51,6 +54,9 @@ export function PlayerView({
   profileId,
   media,
   episode,
+  initialOptionId,
+  startFromBeginning = false,
+  resumePositionSeconds,
   preferences,
   mediaReady = true,
   onProgress,
@@ -84,6 +90,7 @@ export function PlayerView({
     profileId,
     canonicalMediaId,
     canonicalEpisodeId,
+    initialOptionId,
     mediaReady,
     videoRef,
   });
@@ -114,23 +121,10 @@ export function PlayerView({
 
   const reportProgress = useCallback(
     (paused: boolean) => {
-      if (
-        !activeSessionId ||
-        !isCurrent(activeSessionId) ||
-        !canonicalMediaId ||
-        !profileId
-      )
-        return;
+      if (!activeSessionId || !isCurrent(activeSessionId) || !canonicalMediaId || !profileId) return;
       const el = videoRef.current;
       // Switching src can emit pause after the browser has reset the clock.
-      // Wait for the new stream's own metadata before recording progress.
-      if (
-        !el ||
-        !el.readyState ||
-        !Number.isFinite(el.duration) ||
-        el.duration <= 0
-      )
-        return;
+      if (!el || !el.readyState || !Number.isFinite(el.duration) || el.duration <= 0) return;
       onProgress?.({
         profileId,
         canonicalMediaId,
@@ -257,6 +251,10 @@ export function PlayerView({
                 : 0,
             );
             resumePlayback(e.currentTarget);
+            if (startFromBeginning) e.currentTarget.currentTime = 0;
+            else if (resumePositionSeconds && resumePositionSeconds > 10 && e.currentTarget.currentTime < 1 && Number.isFinite(e.currentTarget.duration) && resumePositionSeconds < e.currentTarget.duration - 5) {
+              e.currentTarget.currentTime = resumePositionSeconds;
+            }
           }}
           onDurationChange={(e) => {
             if (Number.isFinite(e.currentTarget.duration))

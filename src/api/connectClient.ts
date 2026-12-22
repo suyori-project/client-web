@@ -303,6 +303,10 @@ export class SuyoriConnectClient {
 
   // 4. MediaService
   readonly media = {
+    getAiringSchedule: this.rpc<
+      T.GetAiringScheduleRequest,
+      T.GetAiringScheduleResponse
+    >("MediaService", "GetAiringSchedule"),
     getMedia: this.rpc<T.GetMediaRequest, T.GetMediaResponse>(
       "MediaService",
       "GetMedia",
@@ -327,6 +331,14 @@ export class SuyoriConnectClient {
 
   // 6. PlaybackService
   readonly playback = {
+    listPlaybackOptions: this.rpc<
+      T.ListPlaybackOptionsRequest,
+      T.ListPlaybackOptionsResponse
+    >("PlaybackService", "ListPlaybackOptions"),
+    reportPlaybackFailure: this.rpc<
+      T.ReportPlaybackFailureRequest,
+      T.ReportPlaybackFailureResponse
+    >("PlaybackService", "ReportPlaybackFailure"),
     resolvePlayback: this.sessions.resolvePlayback,
     reportPlaybackProgress: this.rpc<
       T.ReportPlaybackProgressRequest,

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SuyoriConnectClient } from "../api/connectClient.ts";
-import { LibraryControls } from "../components/LibraryControls.tsx";
+import { InlineLibraryBar } from "../components/detail/InlineLibraryBar.tsx";
 import { SkipSegment } from "../components/SkipSegment.tsx";
 
 (
@@ -35,7 +35,7 @@ describe("profile playback and library controls", () => {
     const update = vi.spyOn(client.library, "updateLibraryEntry");
     await act(async () =>
       root.render(
-        <LibraryControls
+        <InlineLibraryBar
           client={client}
           profileId="profile"
           canonicalMediaId="media"
@@ -45,17 +45,24 @@ describe("profile playback and library controls", () => {
             notes: "Old note",
           }}
           onEntryUpdated={vi.fn()}
+          onToast={vi.fn()}
         />,
       ),
     );
+    await act(async () => {
+      host
+        .querySelector<HTMLButtonElement>('[data-testid="detail-edit-button"]')!
+        .click();
+    });
     for (const id of ["library-notes-input", "library-score-input"]) {
-      const input = host.querySelector<HTMLInputElement>(
+      const input = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(
         `[data-testid="${id}"]`,
       )!;
-      const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        "value",
-      )!.set!;
+      const proto =
+        input instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")!.set!;
       await act(async () => {
         setter.call(input, "");
         input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -76,7 +83,6 @@ describe("profile playback and library controls", () => {
       "notes",
       "progressCount",
       "scoreNormalized",
-      "status",
     ]);
     for (const field of [
       "clearScore",

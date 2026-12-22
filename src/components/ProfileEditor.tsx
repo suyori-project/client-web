@@ -10,6 +10,7 @@ import type {
   MediaDomain,
   PlaybackPreferences,
   Profile,
+  StreamSelectionMode,
   UpdateProfileRequest,
 } from "../api/types.ts";
 
@@ -53,11 +54,16 @@ export function ProfileEditor({
 }: EditorProps) {
   const prefs = playbackPreferences(profile);
   const [name, setName] = useState(profile.name);
-
-  // Keep edits local. A separate sharing save can refresh any untouched field.
   const [audio, setAudio] = useState<string>();
   const [subtitles, setSubtitles] = useState<string>();
   const [flags, setFlags] = useState<Partial<Toggles>>({});
+  const [selectionMode, setSelectionMode] = useState<StreamSelectionMode | undefined>();
+
+  const currentMode: StreamSelectionMode =
+    selectionMode ??
+    (prefs.streamSelectionMode === "STREAM_SELECTION_MODE_ALWAYS_CHOOSE"
+      ? "STREAM_SELECTION_MODE_ALWAYS_CHOOSE"
+      : "STREAM_SELECTION_MODE_AUTO_BEST");
 
   function toggle(key: keyof Toggles) {
     return {
@@ -83,6 +89,9 @@ export function ProfileEditor({
         ...(subtitles === undefined
           ? {}
           : { preferredSubtitleLanguages: languages(subtitles) }),
+        ...(selectionMode === undefined
+          ? {}
+          : { streamSelectionMode: selectionMode }),
       },
     };
     if (editing) {
@@ -94,18 +103,21 @@ export function ProfileEditor({
       setAudio(undefined);
       setSubtitles(undefined);
       setFlags({});
+      setSelectionMode(undefined);
     }
   }
 
   return (
-    <section className="panel">
-      <h2>{editing ? "Edit profile" : "Playback Preferences"}</h2>
-      <p className="muted">
-        {editing
-          ? "Update the defaults for "
-          : "Personal audio, subtitle, and skip defaults for "}
-        <strong>{profile.name}</strong>.
-      </p>
+    <section className="settings-section">
+      <div>
+        <h2>{editing ? "Edit profile" : "Playback Preferences"}</h2>
+        <p className="muted">
+          {editing
+            ? "Update defaults for "
+            : "Personal audio, subtitle, and skip defaults for "}
+          <strong>{profile.name}</strong>.
+        </p>
+      </div>
       <form className="settings-form" onSubmit={submit}>
         {editing && (
           <>
@@ -151,8 +163,45 @@ export function ProfileEditor({
             </label>
           </>
         )}
+
+        <div className="field">
+          <span>Stream selection</span>
+          <div className="segmented-control" role="group" aria-label="Stream selection mode">
+            <button
+              type="button"
+              data-testid="stream-mode-auto"
+              aria-pressed={currentMode === "STREAM_SELECTION_MODE_AUTO_BEST"}
+              className={
+                currentMode === "STREAM_SELECTION_MODE_AUTO_BEST" ? "active" : ""
+              }
+              disabled={busy}
+              onClick={() => setSelectionMode("STREAM_SELECTION_MODE_AUTO_BEST")}
+            >
+              Play best match
+            </button>
+            <button
+              type="button"
+              data-testid="stream-mode-choose"
+              aria-pressed={
+                currentMode === "STREAM_SELECTION_MODE_ALWAYS_CHOOSE"
+              }
+              className={
+                currentMode === "STREAM_SELECTION_MODE_ALWAYS_CHOOSE"
+                  ? "active"
+                  : ""
+              }
+              disabled={busy}
+              onClick={() =>
+                setSelectionMode("STREAM_SELECTION_MODE_ALWAYS_CHOOSE")
+              }
+            >
+              Always choose
+            </button>
+          </div>
+        </div>
+
         <label className="field">
-          <span>Preferred audio languages (comma-separated codes)</span>
+          <span>Preferred audio languages</span>
           <input
             name="audio"
             type="text"
@@ -164,7 +213,7 @@ export function ProfileEditor({
           />
         </label>
         <label className="field">
-          <span>Preferred subtitle languages (comma-separated codes)</span>
+          <span>Preferred subtitle languages</span>
           <input
             name="subtitles"
             type="text"
@@ -185,16 +234,16 @@ export function ProfileEditor({
         </label>
         <label className="checkbox-row">
           <input type="checkbox" name="intro" {...toggle("autoSkipIntro")} />
-          <span>Automatically skip intro segments</span>
+          <span>Auto-skip intro</span>
         </label>
         <label className="checkbox-row">
           <input type="checkbox" name="outro" {...toggle("autoSkipOutro")} />
-          <span>Automatically skip outro segments</span>
+          <span>Auto-skip outro</span>
         </label>
         <div className="button-row">
           <button
             type="submit"
-            className="btn btn-primary"
+            className="action-pill action-pill-primary action-pill-sm"
             data-testid="profile-save"
             disabled={busy || (editing && !name.trim())}
           >
@@ -203,7 +252,7 @@ export function ProfileEditor({
           {editing && (
             <button
               type="button"
-              className="btn btn-ghost"
+              className="action-pill action-pill-ghost action-pill-sm"
               disabled={busy}
               onClick={onCancel}
             >
@@ -213,16 +262,19 @@ export function ProfileEditor({
         </div>
       </form>
       {!editing && onShare && (
-        <PlaybackSharing
-          key={JSON.stringify([
-            profile.profileId,
-            prefs.presencePluginId,
-            profile.availablePresencePluginIds,
-          ])}
-          profile={profile}
-          busy={busy}
-          onSave={onShare}
-        />
+        <>
+          <hr className="settings-divider" />
+          <PlaybackSharing
+            key={JSON.stringify([
+              profile.profileId,
+              prefs.presencePluginId,
+              profile.availablePresencePluginIds,
+            ])}
+            profile={profile}
+            busy={busy}
+            onSave={onShare}
+          />
+        </>
       )}
       {sharingFeedback}
     </section>

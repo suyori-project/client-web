@@ -16,6 +16,7 @@ interface PlaybackTarget {
   profileId: string;
   canonicalMediaId: string;
   canonicalEpisodeId?: string;
+  initialOptionId?: string;
   mediaReady: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
 }
@@ -51,6 +52,7 @@ export function usePlaybackSession(
     profileId,
     canonicalMediaId,
     canonicalEpisodeId,
+    initialOptionId,
     mediaReady,
     videoRef,
   }: PlaybackTarget,
@@ -282,7 +284,7 @@ export function usePlaybackSession(
       },
     };
     window.addEventListener("pagehide", suspend);
-    void resolve();
+    void resolve(initialOptionId);
     return () => {
       window.removeEventListener("pagehide", suspend);
       controls.current = null;
@@ -293,6 +295,7 @@ export function usePlaybackSession(
     profileId,
     canonicalMediaId,
     canonicalEpisodeId,
+    initialOptionId,
     mediaReady,
     videoRef,
   ]);

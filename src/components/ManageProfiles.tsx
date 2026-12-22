@@ -6,6 +6,7 @@ interface ManageProps {
   activeId: string;
   canCreate: boolean;
   busy: boolean;
+  onSelect?: (id: string) => void;
   onEdit: (id: string) => void;
   onCreate: (name: string) => Promise<boolean>;
   onDelete: (id: string) => Promise<boolean>;
@@ -16,6 +17,7 @@ export function ManageProfiles({
   activeId,
   canCreate,
   busy,
+  onSelect,
   onEdit,
   onCreate,
   onDelete,
@@ -25,38 +27,39 @@ export function ManageProfiles({
 
   return (
     <section
-      className="panel"
+      className="settings-section"
       data-testid="manage-profiles"
       aria-labelledby="manage-profiles-title"
     >
-      <h2 id="manage-profiles-title">Manage Profiles</h2>
-      <ul className="tracker-list">
+      <div className="page-header-row">
+        <h2 id="manage-profiles-title">Profiles</h2>
+      </div>
+
+      <ul className="list-clean">
         {profiles.map((profile) => {
           const { profileId, name, isDefault } = profile;
           const canDelete = !isDefault && profiles.length > 1;
           return (
             <li
-              className="tracker-item profile-row"
+              className="list-row"
               key={profileId}
               data-testid="profile-row"
             >
               <div className="button-row">
                 <strong>{name}</strong>
                 {profileId === activeId && (
-                  <span className="pill pill-info">Active</span>
+                  <span className="badge-pill badge-pill-accent">Active</span>
                 )}
-                {isDefault && (
-                  <span className="pill pill-neutral">Default</span>
-                )}
+                {isDefault && <span className="badge-pill">Default</span>}
               </div>
               {canDelete && confirmId === profileId ? (
                 <div className="button-row">
-                  <span>
-                    Delete this profile and its library? This cannot be undone.
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    Delete this profile and its library?
                   </span>
                   <button
                     type="button"
-                    className="btn btn-ghost btn-sm"
+                    className="action-pill action-pill-ghost action-pill-sm"
                     disabled={busy}
                     onClick={() => setConfirmId("")}
                   >
@@ -64,7 +67,7 @@ export function ManageProfiles({
                   </button>
                   <button
                     type="button"
-                    className="btn btn-danger btn-sm"
+                    className="action-pill action-pill-danger action-pill-sm"
                     data-testid="profile-delete-confirm"
                     disabled={busy}
                     onClick={async () => {
@@ -76,9 +79,19 @@ export function ManageProfiles({
                 </div>
               ) : (
                 <div className="button-row">
+                  {onSelect && profileId !== activeId && (
+                    <button
+                      type="button"
+                      className="action-pill action-pill-ghost action-pill-sm"
+                      disabled={busy}
+                      onClick={() => onSelect(profileId)}
+                    >
+                      Switch
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
+                    className="action-pill action-pill-secondary action-pill-sm"
                     data-testid="profile-edit"
                     aria-label={`Edit ${name}`}
                     disabled={busy}
@@ -92,7 +105,7 @@ export function ManageProfiles({
                   {canDelete && (
                     <button
                       type="button"
-                      className="btn btn-danger btn-sm"
+                      className="action-pill action-pill-danger action-pill-sm"
                       data-testid="profile-delete"
                       aria-label={`Delete ${name}`}
                       disabled={busy}
@@ -107,9 +120,10 @@ export function ManageProfiles({
           );
         })}
       </ul>
+
       {canCreate && (
         <form
-          className="oauth-connect-row"
+          className="inline-add-row"
           onSubmit={async (event) => {
             event.preventDefault();
             if (newName.trim() && !busy && (await onCreate(newName.trim()))) {
@@ -130,7 +144,7 @@ export function ManageProfiles({
           />
           <button
             type="submit"
-            className="btn btn-secondary"
+            className="action-pill action-pill-secondary action-pill-sm"
             data-testid="profile-create"
             disabled={busy || !newName.trim()}
           >

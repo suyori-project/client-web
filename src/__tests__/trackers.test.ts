@@ -45,8 +45,9 @@ describe("Profile tracker authorization", () => {
         method === start ? consent(name) : undefined,
       );
       await ui.open();
-      await ui.click("nav-settings");
-      await ui.select("profile-selector", second.profileId);
+      await ui.openSettingsTab("Trackers & Sync");
+      await ui.switchProfile(second.profileId);
+      await ui.openSettingsTab("Trackers & Sync");
       expect(ui.all('[aria-label="Tracker"] option')).toHaveLength(4);
       await ui.select("tracker-plugin-input", pluginId);
       await ui.click("link-tracker-button");
@@ -109,8 +110,9 @@ describe("Profile tracker authorization", () => {
     expect(ui.field("tracker-oauth-status").textContent).toContain(
       "3 imported",
     );
-    expect(ui.field("profile-selector").value).toBe(second.profileId);
-    await ui.select("profile-selector", first.profileId);
+    await ui.openSettingsTab("Profiles");
+    expect(ui.all('[data-testid="profile-row"]')[1]?.textContent).toContain("Active");
+    await ui.switchProfile(first.profileId);
     expect(ui.text()).not.toContain("Example");
     returnToApp("earlier");
     expect(takeTrackerReturn()).toMatchObject({
@@ -157,7 +159,8 @@ describe("Profile tracker authorization", () => {
       expect(ui.field("tracker-oauth-status")).toBeTruthy();
       expect(ui.text()).not.toContain("sensitive");
       if (query.startsWith("error=")) {
-        expect(ui.field("profile-selector").value).toBe(second.profileId);
+        await ui.openSettingsTab("Profiles");
+        expect(ui.all('[data-testid="profile-row"]')[1]?.textContent).toContain("Active");
       }
       expect(window.location.search).toBe("");
     },
@@ -184,11 +187,13 @@ describe("Profile tracker authorization", () => {
       method === complete ? gate.promise : undefined,
     );
     await ui.open();
-    expect(ui.field("profile-selector").value).toBe(second.profileId);
-    await ui.select("profile-selector", first.profileId);
+    await ui.openSettingsTab("Profiles");
+    expect(ui.all('[data-testid="profile-row"]')[1]?.textContent).toContain("Active");
+    await ui.switchProfile(first.profileId);
     await act(async () => gate.resolve({ link: { pluginId: scope.pluginId } }));
     expect(ui.calls(sync)).toHaveLength(0);
-    expect(ui.field("profile-selector").value).toBe(first.profileId);
+    await ui.openSettingsTab("Profiles");
+    expect(ui.all('[data-testid="profile-row"]')[0]?.textContent).toContain("Active");
     expect(ui.field("tracker-oauth-status")).toBeNull();
   });
 
@@ -203,11 +208,11 @@ describe("Profile tracker authorization", () => {
       if (method === "UnlinkProfileTracker") throw new Error("sensitive");
     });
     await ui.open();
-    await ui.click("nav-settings");
+    await ui.openSettingsTab("Trackers & Sync");
     expect(ui.all('[aria-label="Tracker"] option')).toHaveLength(3);
     await ui.click(ui.find('[data-testid="tracker-link"] button')!);
     expect(ui.text()).not.toContain("sensitive");
-    expect(ui.text()).toContain("Could not unlink");
+    expect(ui.text()).toContain("Could not disconnect");
     expect(ui.field("tracker-link")).toBeTruthy();
   });
 
@@ -225,9 +230,9 @@ describe("Profile tracker authorization", () => {
       method === start ? gate.promise : undefined,
     );
     await ui.open();
-    await ui.click("nav-settings");
+    await ui.openSettingsTab("Trackers & Sync");
     await ui.click("link-tracker-button");
-    await ui.select("profile-selector", second.profileId);
+    await ui.switchProfile(second.profileId);
     await act(async () => {
       gate.resolve(consent("late"));
     });
@@ -244,7 +249,7 @@ describe("Profile tracker authorization", () => {
         : undefined,
     );
     await ui.open();
-    await ui.click("nav-settings");
+    await ui.openSettingsTab("Trackers & Sync");
     await ui.click("link-tracker-button");
     expect(window.location.assign).not.toHaveBeenCalled();
     expect(ui.text()).toContain("Could not start");
@@ -284,7 +289,7 @@ describe("Profile tracker authorization", () => {
       },
     ];
     await ui.open();
-    await ui.click("nav-settings");
+    await ui.openSettingsTab("Trackers & Sync");
     expect(ui.field("tracker-plugin-input")).toBeNull();
     expect(ui.all('[data-testid="tracker-link"] button')).toHaveLength(1);
     await ui.click(ui.find('[data-plugin-id="library_trakt"] button')!);

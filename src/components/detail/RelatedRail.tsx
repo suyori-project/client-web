@@ -2,14 +2,15 @@ import type {
   CanonicalMedia,
   CanonicalMediaRelation,
   RelationType,
-} from "../api/types.ts";
-import { primaryTitle } from "./MediaCard.tsx";
+} from "../../api/types.ts";
+import { SmartImage } from "../../ui/ArtworkFallback.tsx";
+import { posterUrl, primaryTitle } from "../../ui/mediaHelpers.ts";
 
-const labels: Record<RelationType, string> = {
+const LABELS: Record<RelationType, string> = {
   RELATION_TYPE_UNSPECIFIED: "Related",
   RELATION_TYPE_PREQUEL: "Prequel",
   RELATION_TYPE_SEQUEL: "Sequel",
-  RELATION_TYPE_SIDE_STORY: "Side story",
+  RELATION_TYPE_SIDE_STORY: "Side Story",
   RELATION_TYPE_SPIN_OFF: "Spin-off",
   RELATION_TYPE_ADAPTATION: "Adaptation",
   RELATION_TYPE_PARENT: "Parent",
@@ -18,49 +19,60 @@ const labels: Record<RelationType, string> = {
   RELATION_TYPE_COLLECTION: "Collection",
 };
 
-interface Props {
+export interface RelatedRailProps {
   media: CanonicalMedia;
   relations: CanonicalMediaRelation[];
   onSelect: (media: CanonicalMedia) => void;
 }
 
-export function RelatedMedia({ media, relations, onSelect }: Props) {
+export function RelatedRail({ media, relations, onSelect }: RelatedRailProps) {
   const domain = media.ref?.domain ?? media.metadata?.domain;
   if (!domain || domain === "MEDIA_DOMAIN_UNSPECIFIED") return null;
+
   const seen = new Set<string>();
-  const links = relations.flatMap(({ target, titles, relationType }) => {
+  const cards = relations.flatMap(({ target, titles, relationType }) => {
     const id = target?.canonicalId;
-    if (!id || id === media.ref?.canonicalId || target.domain !== domain)
+    if (!id || id === media.ref?.canonicalId || target.domain !== domain) {
       return [];
+    }
     const key = `${relationType}-${id}`;
     if (seen.has(key)) return [];
     seen.add(key);
-    const summary = { ref: target, metadata: { titles, domain } };
+
+    const summary: CanonicalMedia = { ref: target, metadata: { titles, domain } };
     const name = primaryTitle(summary);
-    const label =
-      labels[relationType ?? "RELATION_TYPE_UNSPECIFIED"] ?? "Related";
+    const label = LABELS[relationType ?? "RELATION_TYPE_UNSPECIFIED"] ?? "Related";
+    const img = posterUrl(summary);
+
     return [
       <li key={key}>
         <button
           type="button"
-          className="relation-link"
+          className="relation-card"
           data-testid="media-relation"
           data-media-id={id}
           data-relation={relationType}
           aria-label={`${label}: ${name}`}
           onClick={() => onSelect(summary)}
         >
-          <span>{label}</span>
-          <strong>{name}</strong>
+          <div className="relation-thumb">
+            <SmartImage src={img} domain={domain} fallbackSize={20} />
+          </div>
+          <div className="relation-meta">
+            <span className="relation-kind">{label}</span>
+            <span className="relation-name">{name}</span>
+          </div>
         </button>
       </li>,
     ];
   });
-  if (!links.length) return null;
+
+  if (cards.length === 0) return null;
+
   return (
-    <section className="panel" aria-label="Related titles">
-      <h3>Related titles</h3>
-      <ul className="media-relations">{links}</ul>
+    <section className="related-section" aria-label="Related">
+      <h2>Related</h2>
+      <ul className="related-rail">{cards}</ul>
     </section>
   );
 }

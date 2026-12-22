@@ -2,13 +2,16 @@
 
 import type {
   AvailabilityState,
+  CacheProgress,
   CanonicalRef,
   ClientCapabilities,
   DeliveryMode,
+  DolbyVisionProfile,
   EpisodeRef,
   FallbackTrace,
   HdrProfile,
   MediaSegmentKind,
+  PlaybackFailureReason,
 } from "./common.ts";
 
 // PlaybackService
@@ -42,6 +45,21 @@ export interface RankedStreamOption {
   hdrProfile?: HdrProfile;
   audioChannels?: number;
   dualAudio?: boolean;
+  audioLanguages?: string[];
+  subtitleLanguages?: string[];
+  releaseGroup?: string;
+  revisionTag?: string;
+  dolbyVisionProfile?: DolbyVisionProfile;
+  perEpisodeSizeBytes?: string | number;
+  isSeasonPack?: boolean;
+  mergedIndexerIds?: string[];
+  contentIdentity?: string;
+  bitDepth?: number;
+  sourceTier?: string;
+  bitrateKbps?: number;
+  tags?: string[];
+  cacheProgress?: CacheProgress;
+  acquisitionAllowed?: boolean;
 }
 
 export interface SubtitleTrack {
@@ -86,6 +104,10 @@ export interface ResolvePlaybackRequest {
   canonicalEpisodeId?: string;
   client: ClientCapabilities;
   preferredOptionId?: string;
+  excludeOptionIds?: string[];
+  bypassDiscoveryCache?: boolean;
+  acquireUncached?: boolean;
+  acquisitionSessionId?: string;
 }
 
 export interface ResolvePlaybackResponse {
@@ -99,6 +121,33 @@ export interface ResolvePlaybackResponse {
   chapters?: ChapterMark[];
   trickplay?: TrickplaySheet;
   trace?: FallbackTrace;
+  cacheProgress?: CacheProgress;
+  acquisitionSessionId?: string;
+  acquisitionExpiresAt?: string;
+}
+
+export interface ListPlaybackOptionsRequest {
+  profileId: string;
+  canonicalMediaId: string;
+  canonicalEpisodeId?: string;
+  client: ClientCapabilities;
+  bypassDiscoveryCache?: boolean;
+}
+
+export interface ListPlaybackOptionsResponse {
+  options?: RankedStreamOption[];
+  trace?: FallbackTrace;
+}
+
+export interface ReportPlaybackFailureRequest {
+  profileId: string;
+  playbackSessionId: string;
+  reason: PlaybackFailureReason;
+  excludeOptionIds?: string[];
+}
+
+export interface ReportPlaybackFailureResponse {
+  playback?: ResolvePlaybackResponse;
 }
 
 export interface ReportPlaybackProgressRequest {

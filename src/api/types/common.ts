@@ -50,7 +50,7 @@ export const NATIVE_WATCH_STATUSES: ReadonlyArray<{
 }> = [
   { value: "WATCH_STATUS_WATCHING", label: "Watching" },
   { value: "WATCH_STATUS_REWATCHING", label: "Rewatching" },
-  { value: "WATCH_STATUS_PAUSED", label: "Paused" },
+  { value: "WATCH_STATUS_PAUSED", label: "On Hold" },
   { value: "WATCH_STATUS_COMPLETED", label: "Completed" },
   { value: "WATCH_STATUS_PLAN_TO_WATCH", label: "Plan to Watch" },
   { value: "WATCH_STATUS_DROPPED", label: "Dropped" },
@@ -91,6 +91,36 @@ export type AvailabilityState =
   | "AVAILABILITY_STATE_ON_DEMAND_STREAMABLE"
   | "AVAILABILITY_STATE_UNCACHED_DOWNLOAD_REQUIRED"
   | "AVAILABILITY_STATE_UNAVAILABLE";
+
+export type StreamSelectionMode =
+  | "STREAM_SELECTION_MODE_UNSPECIFIED"
+  | "STREAM_SELECTION_MODE_AUTO_BEST"
+  | "STREAM_SELECTION_MODE_ALWAYS_CHOOSE";
+
+export type DolbyVisionProfile =
+  | "DOLBY_VISION_PROFILE_UNSPECIFIED"
+  | "DOLBY_VISION_PROFILE_DV_ONLY"
+  | "DOLBY_VISION_PROFILE_DV_HDR10";
+
+export type CacheState =
+  | "CACHE_STATE_UNSPECIFIED"
+  | "CACHE_STATE_QUEUED"
+  | "CACHE_STATE_CACHING"
+  | "CACHE_STATE_READY"
+  | "CACHE_STATE_FAILED";
+
+export interface CacheProgress {
+  state?: CacheState;
+  progressPercent?: number;
+  retryAfterSeconds?: number;
+}
+
+export type PlaybackFailureReason =
+  | "PLAYBACK_FAILURE_REASON_UNSPECIFIED"
+  | "PLAYBACK_FAILURE_REASON_TRANSPORT"
+  | "PLAYBACK_FAILURE_REASON_DECODE"
+  | "PLAYBACK_FAILURE_REASON_UNSUPPORTED"
+  | "PLAYBACK_FAILURE_REASON_TIMEOUT";
 
 export type MediaSegmentKind =
   | "MEDIA_SEGMENT_KIND_UNSPECIFIED"

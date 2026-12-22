@@ -1,0 +1,214 @@
+/* Title Details Hero & Inline Library Popovers */
+
+.detail-page {
+  min-height: 100dvh;
+  background: var(--suyori-canvas-base);
+  padding-bottom: 56px;
+}
+
+.detail-hero {
+  position: relative;
+  width: 100%;
+  min-height: 440px;
+  display: flex;
+  align-items: flex-end;
+  z-index: 10;
+}
+
+.detail-hero-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.detail-hero-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+}
+
+.detail-back-btn {
+  position: absolute;
+  top: 20px;
+  left: 24px;
+  z-index: 12;
+  background: var(--suyori-surface-frosted);
+  backdrop-filter: blur(var(--suyori-blur-frosted));
+  border: 1px solid var(--suyori-border-subtle);
+}
+
+.detail-hero-content {
+  position: relative;
+  z-index: 11;
+  display: flex;
+  align-items: flex-end;
+  gap: 28px;
+  width: 100%;
+  max-width: 1440px;
+  padding: 88px 32px 28px;
+}
+
+.detail-poster {
+  flex: 0 0 190px;
+  width: 190px;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--suyori-radius-md);
+  overflow: hidden;
+  background: var(--suyori-surface-artwork-fallback);
+  box-shadow: var(--suyori-shadow-modal);
+  border: 0;
+}
+
+.detail-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.detail-meta-col {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 10px;
+}
+
+.detail-title {
+  margin: 0;
+  font-size: 36px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  color: var(--suyori-text-primary);
+}
+
+.detail-orig-title {
+  margin: 0;
+  font-size: 14px;
+  color: var(--suyori-text-secondary);
+}
+
+.detail-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--suyori-text-secondary);
+}
+
+.detail-genres {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.detail-next-air {
+  font-size: 13px;
+  color: var(--suyori-brand-accent-hover);
+  font-weight: 500;
+}
+
+.detail-synopsis {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--suyori-text-secondary);
+  max-width: 66ch;
+}
+
+.detail-synopsis.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.detail-more-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--suyori-text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  justify-self: start;
+}
+
+.detail-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.detail-inline-popover-wrap {
+  position: relative;
+}
+
+.inline-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 50;
+  min-width: 220px;
+  max-width: calc(100vw - 32px);
+  padding: 10px;
+  border-radius: var(--suyori-radius-lg);
+  background: var(--suyori-surface-elevated);
+  border: 1px solid var(--suyori-border-default);
+  box-shadow: var(--suyori-shadow-popover);
+  display: grid;
+  gap: 4px;
+}
+
+.inline-status-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--suyori-radius-sm);
+  background: transparent;
+  color: var(--suyori-text-secondary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.inline-status-menu-item:hover,
+.inline-status-menu-item.active {
+  background: var(--suyori-surface-interactive);
+  color: var(--suyori-text-primary);
+}
+
+.detail-body {
+  position: relative;
+  z-index: 1;
+  padding: 20px 32px 0;
+  display: grid;
+  gap: 32px;
+}
+
+@media (min-width: 1920px) {
+  .detail-hero { min-height: 500px; }
+  .detail-hero-content, .detail-body { padding-left: 48px; padding-right: 48px; }
+  .detail-poster { flex: 0 0 210px; width: 210px; }
+}
+
+@media (max-width: 767px) {
+  .detail-hero { min-height: 360px; }
+  .detail-back-btn { top: 12px; left: 12px; width: 44px; height: 44px; }
+  .detail-hero-content { flex-direction: column; align-items: center; text-align: center; padding: 72px 16px 20px; gap: 16px; }
+  .detail-poster { flex: 0 0 auto; width: 132px; aspect-ratio: 2 / 3; }
+  .detail-title { font-size: 26px; }
+  .detail-facts, .detail-genres, .detail-action-row { justify-content: center; }
+  .detail-more-link { justify-self: center; min-height: 44px; padding: 0 12px; }
+  .detail-body { padding: 16px 16px 0; gap: 24px; }
+  .inline-popover { left: 50%; transform: translateX(-50%); }
+}

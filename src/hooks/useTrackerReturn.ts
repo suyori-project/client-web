@@ -8,6 +8,7 @@ import {
 import type { SuyoriConnectClient } from "../api/connectClient.ts";
 import type { Profile, TrackerProvider } from "../api/types.ts";
 import { takeTrackerReturn, type TrackerReturn } from "../api/trackerOAuth.ts";
+import { humanizePluginId } from "../ui/mediaHelpers.ts";
 
 interface Options {
   client: SuyoriConnectClient;
@@ -100,7 +101,7 @@ export function useTrackerReturn({
     const controller = new AbortController();
     request.current = controller;
     const { signal } = controller;
-    const name = provider.displayName || pluginId;
+    const name = provider.displayName || humanizePluginId(pluginId);
     setStatus(`Linking ${name} to ${owner.name}…`);
 
     async function complete() {
@@ -112,7 +113,7 @@ export function useTrackerReturn({
         if (signal.aborted) return;
         if (link?.pluginId !== pluginId)
           throw new Error("Unexpected tracker link");
-        const linked = `Linked tracker ${pluginId} (${link.accountHandle || name})`;
+        const linked = `Linked ${name} (${link.accountHandle || name})`;
         setStatus(`${linked}. Starting initial sync…`);
         await refresh(signal);
         if (signal.aborted) return;

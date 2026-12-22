@@ -66,14 +66,14 @@ describe("Canonical media relations", () => {
         .map((el) => el.getAttribute("aria-label"));
     expect(labels()).toEqual([
       "Sequel: After",
-      "Side story: Extra",
+      "Side Story: Extra",
       "Spin-off: New",
     ]);
     await ui.click("media-relation");
     expect(labels()).toEqual(["Prequel: Before"]);
-    expect(ui.find(".player-panel h2")?.textContent).toBe("After");
+    expect(ui.find(".detail-title")?.textContent).toBe("After");
     await ui.click("media-relation");
-    expect(ui.find(".player-panel h2")?.textContent).toBe("Before");
+    expect(ui.find(".detail-title")?.textContent).toBe("Before");
     expect(ui.calls(get)).toEqual(
       ["Before", "After", "Before"].map((canonicalMediaId) => ({
         profileId: first.profileId,
@@ -93,8 +93,8 @@ describe("Canonical media relations", () => {
     });
     await details();
     await ui.click("media-relation");
-    expect(ui.text()).toContain("Could not load this title");
-    expect(ui.field("library-save-button")).toBeNull();
+    expect(ui.text()).toContain("Couldn't load this title");
+    expect(ui.field("detail-edit-button")).toBeNull();
     expect(
       ui
         .calls("ResolvePlayback")
@@ -102,8 +102,8 @@ describe("Canonical media relations", () => {
     ).toBe(false);
     recovering = true;
     await ui.click(ui.find('[role="alert"] button')!);
-    expect(ui.field("library-save-button")).toBeTruthy();
-    expect(ui.find(".player-panel h2")?.textContent).toBe("After");
+    expect(ui.field("detail-edit-button")).toBeTruthy();
+    expect(ui.find(".detail-title")?.textContent).toBe("After");
   });
 
   it("discards a late relation response after changing profiles", async () => {
@@ -118,7 +118,7 @@ describe("Canonical media relations", () => {
     });
     await details();
     await ui.click("media-relation");
-    await ui.select("profile-selector", second.profileId);
+    await ui.switchProfile(second.profileId);
     await act(async () => gate.resolve({ media: sequel }));
     expect(ui.text()).not.toContain("After");
     expect(ui.field("media-relation")).toBeNull();
@@ -155,16 +155,21 @@ describe("Canonical media relations", () => {
       }
     });
     await details();
-    const banners = '[data-testid="media-conflict-banner"]';
-    expect(ui.all(banners)).toHaveLength(2);
+    await ui.click("media-conflict-banner");
     const remote = () =>
       ui
-        .all(`${banners} button`)
-        .find((button) => button.textContent === "Keep Remote")!;
+        .all('[role="dialog"][aria-label="Sync conflicts"] button')
+        .find((button) => button.textContent === "Use Tracker")!;
     await ui.click(remote());
+    await ui.click(ui.find('[aria-label="Close conflicts drawer"]')!);
+    await ui.click("detail-edit-button");
     expect(ui.field("library-progress-input").value).toBe("3");
+    await ui.click(ui.find('[aria-label="Close"]')!);
+    await ui.click("media-conflict-banner");
     await ui.click(remote());
+    await ui.click(ui.find('[aria-label="Close conflicts drawer"]')!);
+    await ui.click("detail-edit-button");
     expect(ui.field("library-delete-button")).toBeNull();
-    expect(ui.all(banners)).toHaveLength(0);
+    expect(ui.all('[data-testid="media-conflict-banner"]')).toHaveLength(0);
   });
 });

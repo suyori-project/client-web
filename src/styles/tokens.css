@@ -1,0 +1,258 @@
+/* Generated from docs/design/tokens.json (schemaVersion 1.0.0, theme: dark-cinema) */
+:root {
+  color-scheme: dark;
+
+  --suyori-canvas-base: #09090b;
+  --suyori-canvas-subtle: #0c0c0f;
+  --suyori-canvas-black: #000000;
+  --suyori-surface-elevated: #121216;
+  --suyori-surface-overlay: #18181d;
+  --suyori-surface-interactive: #1f1f26;
+  --suyori-surface-interactive-hover: #282832;
+  --suyori-surface-frosted: #121216cc;
+  --suyori-surface-scrim-pill: #09090bcc;
+  --suyori-surface-artwork-fallback: #15151a;
+
+  --suyori-border-subtle: #ffffff14;
+  --suyori-border-default: #ffffff24;
+  --suyori-border-strong: #ffffff3d;
+
+  --suyori-text-primary: #f4f4f6;
+  --suyori-text-secondary: #a6a8b3;
+  --suyori-text-tertiary: #8e909c;
+  --suyori-text-disabled: #5e606b;
+  --suyori-text-inverse: #09090b;
+
+  --suyori-action-primary-bg: #f4f4f6;
+  --suyori-action-primary-bg-hover: #ffffff;
+  --suyori-action-primary-fg: #09090b;
+  --suyori-action-secondary-bg: #ffffff1a;
+  --suyori-action-secondary-bg-hover: #ffffff29;
+  --suyori-action-secondary-fg: #f4f4f6;
+
+  --suyori-brand-accent: #38bdf8;
+  --suyori-brand-accent-hover: #7dd3fc;
+  --suyori-brand-accent-muted: #38bdf824;
+  --suyori-brand-accent-fg: #06131c;
+  --suyori-focus-ring: #f4f4f6;
+  --suyori-focus-ring-offset: #09090b;
+
+  --suyori-status-watching: #34d399;
+  --suyori-status-completed: #38bdf8;
+  --suyori-status-plan-to-watch: #a1a1aa;
+  --suyori-status-on-hold: #fbbf24;
+  --suyori-status-dropped: #f87171;
+  --suyori-status-success: #34d399;
+  --suyori-status-warning: #fbbf24;
+  --suyori-status-error: #f87171;
+  --suyori-status-info: #38bdf8;
+
+  --suyori-player-progress-track: #ffffff24;
+  --suyori-player-progress-buffer: #ffffff47;
+  --suyori-player-progress-fill: #f4f4f6;
+  --suyori-player-card-progress-fill: #38bdf8;
+  --suyori-player-skip-segment: #fbbf24;
+
+  --suyori-badge-hdr-bg: #f59e0b26;
+  --suyori-badge-hdr-fg: #fcd34d;
+  --suyori-badge-hdr-border: #f59e0b4d;
+  --suyori-badge-dv-bg: #818cf826;
+  --suyori-badge-dv-fg: #c7d2fe;
+  --suyori-badge-dv-border: #818cf84d;
+  --suyori-badge-cached-bg: #10b98126;
+  --suyori-badge-cached-fg: #6ee7b7;
+  --suyori-badge-cached-border: #10b9814d;
+  --suyori-badge-resolution4k-bg: #fbbf2426;
+  --suyori-badge-resolution4k-fg: #fde68a;
+  --suyori-badge-resolution4k-border: #fbbf244d;
+  --suyori-badge-resolution1080p-bg: #ffffff14;
+  --suyori-badge-resolution1080p-fg: #e4e4e7;
+  --suyori-badge-resolution1080p-border: #ffffff24;
+  --suyori-badge-ass-bg: #14b8a626;
+  --suyori-badge-ass-fg: #5eead4;
+  --suyori-badge-ass-border: #14b8a64d;
+  --suyori-badge-dual-audio-bg: #38bdf826;
+  --suyori-badge-dual-audio-fg: #7dd3fc;
+  --suyori-badge-dual-audio-border: #38bdf84d;
+  --suyori-badge-remux-bg: #fb718526;
+  --suyori-badge-remux-fg: #fda4af;
+  --suyori-badge-remux-border: #fb71854d;
+  --suyori-badge-filler-bg: #f59e0b1f;
+  --suyori-badge-filler-fg: #fbbf24;
+  --suyori-badge-filler-border: #f59e0b3d;
+  --suyori-badge-neutral-bg: #ffffff12;
+  --suyori-badge-neutral-fg: #d4d4d8;
+  --suyori-badge-neutral-border: #ffffff1f;
+
+  --suyori-blur-frosted: 16px;
+  --suyori-blur-modal: 20px;
+  --suyori-shadow-card-hover: 0 12px 28px rgba(0, 0, 0, 0.45);
+  --suyori-shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --suyori-shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.72);
+  --suyori-scrim-hero-bottom: linear-gradient(
+    180deg,
+    rgba(9, 9, 11, 0) 0%,
+    rgba(9, 9, 11, 0.45) 48%,
+    rgba(9, 9, 11, 0.92) 82%,
+    var(--suyori-canvas-base) 100%
+  );
+  --suyori-scrim-hero-left: linear-gradient(
+    90deg,
+    rgba(9, 9, 11, 0.92) 0%,
+    rgba(9, 9, 11, 0.62) 45%,
+    rgba(9, 9, 11, 0) 100%
+  );
+  --suyori-scrim-card-bottom: linear-gradient(
+    180deg,
+    rgba(9, 9, 11, 0) 40%,
+    rgba(9, 9, 11, 0.82) 100%
+  );
+  --suyori-scrim-player-top: linear-gradient(
+    180deg,
+    rgba(9, 9, 11, 0.82) 0%,
+    rgba(9, 9, 11, 0) 100%
+  );
+  --suyori-scrim-player-bottom: linear-gradient(
+    180deg,
+    rgba(9, 9, 11, 0) 0%,
+    rgba(9, 9, 11, 0.9) 100%
+  );
+  --suyori-scrim-modal-backdrop: rgba(9, 9, 11, 0.74);
+
+  --suyori-font-sans:
+    "Inter", "Noto Sans", "Noto Sans JP", "Noto Sans KR", "Noto Sans SC",
+    "Noto Sans TC", "PingFang SC", "Hiragino Sans", "Malgun Gothic",
+    "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --suyori-font-mono:
+    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --suyori-space-1: 4px;
+  --suyori-space-2: 8px;
+  --suyori-space-3: 12px;
+  --suyori-space-4: 16px;
+  --suyori-space-5: 20px;
+  --suyori-space-6: 24px;
+  --suyori-space-8: 32px;
+  --suyori-space-10: 40px;
+  --suyori-space-12: 48px;
+  --suyori-space-16: 64px;
+
+  --suyori-radius-none: 0px;
+  --suyori-radius-xs: 4px;
+  --suyori-radius-sm: 6px;
+  --suyori-radius-md: 8px;
+  --suyori-radius-lg: 12px;
+  --suyori-radius-xl: 16px;
+  --suyori-radius-full: 9999px;
+
+  --suyori-rail-width: 60px;
+  --suyori-mobile-bar-height: 56px;
+  --suyori-mobile-bar-margin: 12px;
+  --suyori-min-touch: 44px;
+  --suyori-ease: cubic-bezier(0.2, 0, 0, 1);
+  --suyori-motion-fast: 120ms;
+  --suyori-motion-normal: 180ms;
+  --suyori-motion-slow: 280ms;
+
+  --bg: var(--suyori-canvas-base);
+  --bg-surface: var(--suyori-surface-elevated);
+  --bg-elevated: var(--suyori-surface-overlay);
+  --border: var(--suyori-border-subtle);
+  --text: var(--suyori-text-primary);
+  --text-muted: var(--suyori-text-secondary);
+  --accent: var(--suyori-brand-accent);
+  --cyan: var(--suyori-brand-accent);
+  --danger: var(--suyori-status-error);
+  --warn: var(--suyori-status-warning);
+  --font-mono: var(--suyori-font-mono);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  min-height: 100%;
+  background: var(--suyori-canvas-base);
+  color: var(--suyori-text-primary);
+  font-family: var(--suyori-font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--suyori-surface-interactive-hover) var(--suyori-canvas-base);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--suyori-canvas-base);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--suyori-surface-interactive-hover);
+  border-radius: var(--suyori-radius-full);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--suyori-border-strong);
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--suyori-focus-ring);
+  outline-offset: 2px;
+}
+
+img {
+  display: block;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--suyori-text-secondary);
+}
+
+.tertiary {
+  color: var(--suyori-text-tertiary);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

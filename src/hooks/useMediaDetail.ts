@@ -45,7 +45,7 @@ export function useMediaDetail(
   async function load(summary: CanonicalMedia, refresh = false) {
     const canonicalMediaId = summary.ref?.canonicalId;
     const domain = summary.ref?.domain ?? summary.metadata?.domain;
-    if (!profileId || !canonicalMediaId) return;
+    if (!profileId || !canonicalMediaId) return undefined;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -62,7 +62,7 @@ export function useMediaDetail(
         { profileId, canonicalMediaId },
         signal,
       );
-      if (signal.aborted) return;
+      if (signal.aborted) return undefined;
       const next = detail.media;
       if (
         next?.ref?.canonicalId !== canonicalMediaId ||
@@ -74,12 +74,15 @@ export function useMediaDetail(
       const list = detail.episodes ?? [];
       setEpisodes(list);
       setRelations(detail.relations ?? []);
-      if (!refresh) selectEpisode(pickInitialEpisode(list, next.profileEntry));
+      const picked = pickInitialEpisode(list, next.profileEntry);
+      if (!refresh) selectEpisode(picked);
       setStatus("ready");
+      return { media: next, episodes: list, episode: picked };
     } catch {
       // A failed progress refresh leaves known state in place. A new selection
       // must resolve successfully before playback or library changes.
       if (!refresh && !signal.aborted) setStatus("failed");
+      return undefined;
     }
   }
 

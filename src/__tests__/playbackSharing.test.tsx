@@ -98,7 +98,7 @@ describe("Playback sharing consent", () => {
   it("lets owners turn off a destination that disappeared without enabling it elsewhere", async () => {
     ui.account.profiles = [day, { ...night, availablePresencePluginIds: [] }];
     await open();
-    await ui.select("profile-selector", night.profileId);
+    await ui.switchProfile(night.profileId);
     expect(ui.text()).toContain("Your saved destination is unavailable");
     expect(
       ui.find('[data-testid="profile-presence"] option[disabled]'),
@@ -112,7 +112,7 @@ describe("Playback sharing consent", () => {
       },
     ]);
     expect(ui.find('[data-testid="profile-presence"]')).toBeNull();
-    await ui.select("profile-selector", day.profileId);
+    await ui.switchProfile(day.profileId);
     expect(destination().value).toBe("");
   });
 
@@ -152,13 +152,15 @@ describe("Playback sharing consent", () => {
   it("editing another profile cannot copy the active choice or restore a revoked one", async () => {
     await open();
     await choose("other");
+    await ui.openSettingsTab("Profiles");
     await ui.click(ui.all('[data-testid="profile-edit"]')[1]!);
     expect(ui.find('[data-testid="profile-presence"]')).toBeNull();
     await ui.click("profile-save");
     expect(ui.calls("UpdateProfile")[0]?.playbackPreferences).toEqual(
       night.playbackPreferences,
     );
-    await ui.select("profile-selector", night.profileId);
+    await ui.switchProfile(night.profileId);
+    await ui.openSettingsTab("Playback");
     ui.account.profiles[1] = { ...night, playbackPreferences: prefs };
     await ui.click("profile-save");
     expect(writes().at(-1)).toEqual({
@@ -196,7 +198,7 @@ describe("Playback sharing consent", () => {
 
   it("keeps the saved choice and sends nothing after an unavailable or foreign refresh", async () => {
     await open();
-    await ui.select("profile-selector", night.profileId);
+    await ui.switchProfile(night.profileId);
     for (const fresh of [
       new Response('{"code":"unavailable","message":"private diagnostic"}', {
         status: 503,
@@ -256,7 +258,7 @@ describe("Playback sharing consent", () => {
     await choose("other");
     await submit();
     expect(destination().disabled).toBe(true);
-    await ui.select("profile-selector", night.profileId);
+    await ui.switchProfile(night.profileId);
     await act(async () => read.resolve({ profiles: [day, night] }));
     expect(writes()).toHaveLength(0);
     expect(destination().value).toBe("presence_night");
@@ -270,12 +272,12 @@ describe("Playback sharing consent", () => {
       .mockImplementationOnce(() => reply.promise);
     await choose("other");
     await submit();
-    await ui.select("profile-selector", night.profileId);
+    await ui.switchProfile(night.profileId);
     ui.account.profiles[0] = {
       ...day,
       playbackPreferences: { ...prefs, presencePluginId: "other" },
     };
-    await ui.select("profile-selector", day.profileId);
+    await ui.switchProfile(day.profileId);
     expect(destination().value).toBe("other");
     await act(async () => reply.resolve({ profile: day }));
     expect(destination().value).toBe("other");
@@ -291,9 +293,9 @@ describe("Playback sharing consent", () => {
     await choose("other");
     await submit();
     expect(writes()).toHaveLength(1);
-    await ui.select("profile-selector", night.profileId);
+    await ui.switchProfile(night.profileId);
     expect(destination().value).toBe("presence_night");
-    await ui.select("profile-selector", day.profileId);
+    await ui.switchProfile(day.profileId);
     await act(async () =>
       reply.resolve({
         profile: {

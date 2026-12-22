@@ -14,6 +14,7 @@ import { ManageProfiles } from "./ManageProfiles.tsx";
 import { ProfileEditor, type ProfileChanges } from "./ProfileEditor.tsx";
 import { LibrarySyncPanel } from "./LibrarySyncPanel.tsx";
 import { TrackerLinks } from "./TrackerLinks.tsx";
+import type { SettingsTab } from "./settings/SettingsModal.tsx";
 
 class SharingChanged extends Error {}
 
@@ -25,6 +26,8 @@ export interface ProfileSettingsProps {
   serverBaseUrl: string;
   resetTracker: () => void;
   canCreate: boolean;
+  activeSection?: SettingsTab;
+  onSelectProfile?: (profileId: string) => void;
   onProfileCreated: (profile: Profile) => void;
   onProfileDeleted: (profileId: string) => void;
   onProfileUpdated: (profile: Profile) => void;
@@ -39,6 +42,8 @@ export function ProfileSettings({
   serverBaseUrl,
   resetTracker,
   canCreate,
+  activeSection,
+  onSelectProfile,
   onProfileCreated,
   onProfileUpdated,
   onProfileDeleted,
@@ -195,70 +200,90 @@ export function ProfileSettings({
     </div>
   ) : null;
 
+  const showAll = !activeSection;
+  const showPlayback = showAll || activeSection === "playback";
+  const showProfiles = showAll || activeSection === "profiles";
+  const showTrackers = showAll || activeSection === "trackers";
+
   return (
-    <div className="settings-stack">
-      <ManageProfiles
-        profiles={profiles}
-        activeId={profile.profileId}
-        canCreate={canCreate}
-        busy={saving}
-        onEdit={(id) => {
-          setEditingId(id);
-          setError(null);
-          setMessage(null);
-        }}
-        onCreate={(name) =>
-          change(async (signal) => {
-            const result = await client.profile.createProfile({ name }, signal);
-            signal.throwIfAborted();
-            accept(result.profile);
-          }, "Profile created.")
-        }
-        onDelete={(profileId) =>
-          change(
-            async (signal) => {
-              await client.profile.deleteProfile({ profileId }, signal);
+    <div className="settings-stack-grid">
+      {showProfiles && (
+        <ManageProfiles
+          profiles={profiles}
+          activeId={profile.profileId}
+          canCreate={canCreate}
+          busy={saving}
+          onSelect={onSelectProfile}
+          onEdit={(id) => {
+            setEditingId(id);
+            setError(null);
+            setMessage(null);
+          }}
+          onCreate={(name) =>
+            change(async (signal) => {
+              const result = await client.profile.createProfile(
+                { name },
+                signal,
+              );
               signal.throwIfAborted();
-              onProfileDeleted(profileId);
-            },
-            "Profile deleted.",
-            "delete",
-          )
-        }
-      />
+              accept(result.profile);
+            }, "Profile created.")
+          }
+          onDelete={(profileId) =>
+            change(
+              async (signal) => {
+                await client.profile.deleteProfile({ profileId }, signal);
+                signal.throwIfAborted();
+                onProfileDeleted(profileId);
+              },
+              "Profile deleted.",
+              "delete",
+            )
+          }
+        />
+      )}
+
       {!sharingFeedback && feedback}
-      <div className="settings-grid">
+
+      {(showPlayback || (showProfiles && editing)) && (
         <ProfileEditor
           key={editing?.profileId ?? "preferences"}
           profile={editing ?? profile}
           editing={Boolean(editing)}
           busy={saving}
           onSubmit={save}
-          onShare={share}
+          onShare={showPlayback ? share : undefined}
           sharingFeedback={sharingFeedback && feedback}
           onCancel={() => {
             setEditingId("");
             setError(null);
           }}
         />
-        <TrackerLinks
-          client={client}
-          profile={profile}
-          providers={availableTrackers}
-          serverBaseUrl={serverBaseUrl}
-          busy={saving}
-          setBusy={setSaving}
-          resetTracker={resetTracker}
-          onChange={onProfileUpdated}
-        />
-      </div>
+      )}
 
-      <LibrarySyncPanel
-        key={JSON.stringify(profile.trackerLinks?.map((link) => link.pluginId))}
-        client={client}
-        profileId={profile.profileId}
-        onSyncCompleted={onRefreshProfiles}
-      />
+      {showTrackers && (
+        <>
+          <TrackerLinks
+            client={client}
+            profile={profile}
+            providers={availableTrackers}
+            serverBaseUrl={serverBaseUrl}
+            busy={saving}
+            setBusy={setSaving}
+            resetTracker={resetTracker}
+            onChange={onProfileUpdated}
+          />
+          <hr className="settings-divider" />
+          <LibrarySyncPanel
+            key={JSON.stringify(
+              profile.trackerLinks?.map((link) => link.pluginId),
+            )}
+            client={client}
+            profileId={profile.profileId}
+            onSyncCompleted={onRefreshProfiles}
+          />
+        </>
+      )}
     </div>
   );
 }

@@ -58,11 +58,13 @@ export interface ListLibraryEntriesRequest {
   domain?: MediaDomain;
   statuses?: WatchStatus[];
   page?: PageRequest;
+  includeMedia?: boolean;
 }
 
 export interface ListLibraryEntriesResponse {
   entries?: LibraryEntry[];
   page?: PageResponse;
+  media?: CanonicalMedia[];
 }
 
 /**
@@ -172,6 +174,9 @@ export interface MediaMetadata {
   communityScore?: number;
   artwork?: Artwork[];
   isAdult?: boolean;
+  backdropUrl?: string;
+  nextAiringEpisode?: number;
+  nextAiringAt?: string;
 }
 
 export interface EpisodeMetadata {
@@ -181,6 +186,9 @@ export interface EpisodeMetadata {
   airedAt?: string;
   runtimeSeconds?: number;
   artwork?: Artwork[];
+  stillUrl?: string;
+  isFiller?: boolean;
+  isRecap?: boolean;
 }
 
 export interface CanonicalMedia {
@@ -215,6 +223,24 @@ export interface SearchMediaRequest {
 
 export interface SearchMediaResponse {
   items?: CanonicalMedia[];
+  page?: PageResponse;
+}
+
+export interface GetAiringScheduleRequest {
+  startAt: string;
+  endAt: string;
+  domain?: MediaDomain;
+  profileId?: string;
+  page?: PageRequest;
+}
+
+export interface AiringScheduleEntry {
+  media?: CanonicalMedia;
+  episode?: EpisodeMetadata;
+}
+
+export interface GetAiringScheduleResponse {
+  entries?: AiringScheduleEntry[];
   page?: PageResponse;
 }
 

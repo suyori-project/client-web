@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { presenceDestinations } from "../api/playbackPreferences.ts";
 import type { Profile } from "../api/types.ts";
+import { humanizePluginId } from "../ui/mediaHelpers.ts";
 
 interface Props {
   profile: Profile;
@@ -19,7 +20,7 @@ export function PlaybackSharing({ profile, busy, onSave }: Props) {
 
   return (
     <form
-      className="playback-sharing"
+      className="settings-section"
       aria-labelledby={label}
       onSubmit={async (event) => {
         event.preventDefault();
@@ -31,7 +32,7 @@ export function PlaybackSharing({ profile, busy, onSave }: Props) {
       <div className="button-row">
         <h3 id={label}>Playback sharing</h3>
         <span
-          className={current ? "pill pill-info" : "pill pill-neutral"}
+          className={current ? "badge-pill badge-pill-accent" : "badge-pill"}
           data-testid="profile-presence-status"
         >
           {current ? (unavailable ? "Unavailable" : "On") : "Off"}
@@ -44,8 +45,9 @@ export function PlaybackSharing({ profile, busy, onSave }: Props) {
         {unavailable && " Your saved destination is unavailable."}
         {current && " Choose Off to stop sharing."}
       </p>
-      <div className="oauth-connect-row">
+      <div className="inline-add-row">
         <select
+          className="settings-select"
           aria-label="Sharing destination"
           aria-describedby={hint}
           data-testid="profile-presence"
@@ -61,12 +63,12 @@ export function PlaybackSharing({ profile, busy, onSave }: Props) {
           )}
           {options.map((id) => (
             <option key={id} value={id}>
-              {id}
+              {humanizePluginId(id)}
             </option>
           ))}
         </select>
         <button
-          className="btn btn-secondary"
+          className="action-pill action-pill-secondary action-pill-sm"
           data-testid="profile-presence-save"
           type="submit"
           disabled={busy || choice === current}

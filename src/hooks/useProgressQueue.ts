@@ -48,5 +48,8 @@ export function useProgressQueue(
   const enqueue = useCallback((event: ReportPlaybackProgressRequest) => {
     queue.current?.enqueue(event);
   }, []);
-  return { ...status, enqueue };
+  const flush = useCallback(() => {
+    void queue.current?.flush();
+  }, []);
+  return { ...status, enqueue, flush };
 }

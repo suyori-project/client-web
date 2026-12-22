@@ -225,6 +225,7 @@ export function createProgressQueue(scope: ProgressScope) {
   void flush();
   return {
     enqueue,
+    flush,
     dispose() {
       disposed = true;
       window.clearTimeout(retry);
