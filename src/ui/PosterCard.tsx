@@ -45,7 +45,6 @@ export function PosterCard({
     } else {
       captionParts.push(watchStatusLabel(entry.status));
     }
-    if (scoreText) captionParts.push(scoreText);
   } else {
     if (media.metadata?.releaseYear) {
       captionParts.push(String(media.metadata.releaseYear));

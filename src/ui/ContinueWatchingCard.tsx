@@ -32,7 +32,9 @@ export function ContinueWatchingCard({
   const nextEp =
     domain === "MEDIA_DOMAIN_MOVIE"
       ? undefined
-      : (media.metadata?.nextAiringEpisode ?? watchedCount + 1);
+      : total && total > 0
+        ? Math.min(total, watchedCount + 1)
+        : watchedCount + 1;
 
   const percent =
     total && total > 0
@@ -57,25 +59,22 @@ export function ContinueWatchingCard({
 
   return (
     <article className="cw-card" data-media-id={id}>
-      <div className="cw-still-wrap">
+      <button
+        type="button"
+        className="cw-still-wrap cw-still-btn"
+        aria-label={`Play ${title}`}
+        data-testid="cw-play-button"
+        onClick={() => onPlay(media)}
+      >
         <SmartImage src={still} domain={domain} fallbackSize={28} />
         <div className="cw-still-scrim" aria-hidden="true" />
-        <button
-          type="button"
-          className="cw-play-btn"
-          aria-label={`Play ${title}`}
-          data-testid="cw-play-button"
-          onClick={() => onPlay(media)}
-        >
+        <span className="cw-play-badge" aria-hidden="true">
           <PlayIcon size={18} />
-        </button>
+        </span>
         <div className="cw-progress-track" aria-hidden="true">
-          <div
-            className="cw-progress-fill"
-            style={{ width: `${percent}%` }}
-          />
+          <div className="cw-progress-fill" style={{ width: `${percent}%` }} />
         </div>
-      </div>
+      </button>
       <button
         type="button"
         className="cw-meta-btn"

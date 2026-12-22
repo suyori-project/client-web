@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { SuyoriConnectClient } from "../api/connectClient.ts";
 import type { TriggerLibrarySyncResponse } from "../api/types.ts";
 import { ConflictBanner } from "./ConflictBanner.tsx";
 import { useSyncConflicts } from "../hooks/useSyncConflicts.ts";
-import { humanizeConflictField } from "../ui/mediaHelpers.ts";
+import {
+  humanizeConflictField,
+  primaryTitle,
+} from "../ui/mediaHelpers.ts";
 
 export interface LibrarySyncPanelProps {
   client: SuyoriConnectClient;
@@ -24,8 +27,34 @@ export function LibrarySyncPanel({
     useState<TriggerLibrarySyncResponse | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [titles, setTitles] = useState<Map<string, string>>(new Map());
 
   useEffect(() => () => request.current?.abort(), [client, profileId]);
+
+  useEffect(() => {
+    if (!review.conflicts.length) return;
+    const controller = new AbortController();
+    client.library
+      .listLibraryEntries(
+        { profileId, includeMedia: true, page: { pageSize: 100 } },
+        controller.signal,
+      )
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const map = new Map<string, string>();
+        for (const m of res.media ?? []) {
+          if (m.ref?.canonicalId) map.set(m.ref.canonicalId, primaryTitle(m));
+        }
+        setTitles(map);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [client, profileId, review.conflicts.length]);
+
+  const conflictTitle = useMemo(
+    () => (id?: string) => (id ? titles.get(id) : undefined),
+    [titles],
+  );
 
   async function handleSyncNow() {
     if (busy) return;
@@ -128,6 +157,7 @@ export function LibrarySyncPanel({
             <ConflictBanner
               key={conflict.conflictId}
               conflict={conflict}
+              mediaTitle={conflictTitle(conflict.media?.canonicalId)}
               busy={busy}
               testId="sync-conflict-item"
               onResolve={async (item, decision) => {

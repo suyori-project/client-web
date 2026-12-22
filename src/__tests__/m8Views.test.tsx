@@ -4,6 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SuyoriConnectClient } from "../api/connectClient.ts";
 import { LoginView } from "../components/LoginView.tsx";
+import { EpisodeGrid } from "../components/detail/EpisodeGrid.tsx";
+import { StreamSelectorModal } from "../components/player/StreamSelectorModal.tsx";
+import { humanizePluginId, primaryTitle } from "../ui/mediaHelpers.ts";
 import { browser, first } from "./browser.tsx";
 
 (
@@ -213,5 +216,97 @@ describe("Sign-in gate copy hygiene", () => {
     expect(host.textContent).toContain("Sign in with Pocket ID");
     expect(host.textContent).toContain("Sign in on another device");
     expect(host.textContent).not.toMatch(/PKCE|OIDC|S256|Public API URL/i);
+  });
+
+  it("humanizes plugin IDs and never leaks raw canonicalId as title", () => {
+    expect(humanizePluginId("library_anilist")).toBe("AniList");
+    expect(humanizePluginId("library_mal")).toBe("MyAnimeList");
+    expect(humanizePluginId("presence_discord")).toBe("Discord");
+    expect(
+      primaryTitle({ ref: { canonicalId: "0195f0aa-raw-uuid" } }),
+    ).toBe("Untitled");
+  });
+
+  it("tracks canonical watched state across sort reversal when watchedEpisodeIds is omitted", async () => {
+    const media = {
+      ref: { canonicalId: "m1", domain: "MEDIA_DOMAIN_ANIME" as const },
+      metadata: { titles: [{ language: "en", value: "Test" }] },
+    };
+    const episodes = [1, 2, 3].map((n) => ({
+      episodeRef: {
+        canonicalMediaId: "m1",
+        canonicalEpisodeId: `ep-${n}`,
+        episodeNumber: n,
+      },
+      titles: [{ language: "en", value: `Ep ${n}` }],
+    }));
+    await act(async () =>
+      root.render(
+        <EpisodeGrid
+          media={media}
+          episodes={episodes}
+          entry={{ profileId: "p1", progressCount: 1 }}
+          onPlayEpisode={() => {}}
+          onOpenVersions={() => {}}
+          onToggleWatched={() => {}}
+        />,
+      ),
+    );
+    const watchedBefore = () =>
+      Array.from(host.querySelectorAll(".episode-card.watched")).map(
+        (el) => el.getAttribute("data-episode-number"),
+      );
+    expect(watchedBefore()).toEqual(["1"]);
+    const sortBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("1 → 3"),
+    )!;
+    await act(async () => sortBtn.click());
+    expect(watchedBefore()).toEqual(["1"]);
+  });
+
+  it("renders Resume / From the start segmented toggle in StreamSelectorModal when resumePositionSeconds > 10", async () => {
+    const onSelectOption = vi.fn();
+    const fetchImpl = vi.fn(async () =>
+      Response.json({
+        options: [
+          {
+            optionId: "opt-1",
+            releaseTitle: "Show.S01E01.1080p.mkv",
+            height: 1080,
+            availability: "AVAILABILITY_STATE_INSTANT_CACHED",
+          },
+        ],
+      }),
+    );
+    const client = new SuyoriConnectClient({ fetchImpl });
+    await act(async () =>
+      root.render(
+        <StreamSelectorModal
+          open
+          client={client}
+          profileId="p1"
+          media={{
+            ref: { canonicalId: "m1", domain: "MEDIA_DOMAIN_ANIME" },
+            metadata: { titles: [{ language: "en", value: "Test Show" }] },
+          }}
+          resumePositionSeconds={1107}
+          onClose={() => {}}
+          onSelectOption={onSelectOption}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain("Resume from 18:27");
+    const fromStart = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent === "From the start",
+    )!;
+    await act(async () => fromStart.click());
+    const row = host.querySelector<HTMLButtonElement>(
+      '[data-testid="stream-option-row"]',
+    )!;
+    await act(async () => row.click());
+    expect(onSelectOption).toHaveBeenCalledWith(
+      expect.objectContaining({ optionId: "opt-1" }),
+      true,
+    );
   });
 });

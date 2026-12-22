@@ -12,7 +12,12 @@ import type {
 import { useSyncConflicts } from "../../hooks/useSyncConflicts.ts";
 import { BadgePill } from "../../ui/ActionPill.tsx";
 import { SmartImage } from "../../ui/ArtworkFallback.tsx";
-import { ArrowLeftIcon, LayersIcon, PlayIcon } from "../../ui/Icons.tsx";
+import {
+  AlertTriangleIcon,
+  ArrowLeftIcon,
+  LayersIcon,
+  PlayIcon,
+} from "../../ui/Icons.tsx";
 import {
   backdropUrl,
   formatAirTime,
@@ -25,7 +30,7 @@ import {
   primaryTitle,
   secondaryTitle,
 } from "../../ui/mediaHelpers.ts";
-import { ConflictBanner } from "../ConflictBanner.tsx";
+import { ConflictDrawer } from "../browse/ConflictDrawer.tsx";
 import { EpisodeGrid } from "./EpisodeGrid.tsx";
 import { InlineLibraryBar } from "./InlineLibraryBar.tsx";
 import { RelatedRail } from "./RelatedRail.tsx";
@@ -64,6 +69,7 @@ export function TitleDetailsView({
   onToast,
 }: TitleDetailsViewProps) {
   const [expandedSynopsis, setExpandedSynopsis] = useState(false);
+  const [conflictDrawerOpen, setConflictDrawerOpen] = useState(false);
   const canonicalMediaId = media.ref?.canonicalId ?? "";
   const domain = media.ref?.domain ?? media.metadata?.domain;
   const title = primaryTitle(media);
@@ -107,7 +113,11 @@ export function TitleDetailsView({
     if (!media.metadata?.nextAiringAt) return "";
     const d = new Date(media.metadata.nextAiringAt);
     if (Number.isNaN(d.getTime())) return "";
-    const day = d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+    const day = d.toLocaleDateString([], {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+    });
     const time = formatAirTime(media.metadata.nextAiringAt);
     const epNum = media.metadata.nextAiringEpisode;
     return `${epNum ? `Episode ${epNum}` : "Next episode"} airs ${day} at ${time}`;
@@ -137,6 +147,22 @@ export function TitleDetailsView({
   return (
     <div className="detail-page">
       <div className="detail-hero">
+        <div className="detail-hero-backdrop" aria-hidden="true">
+          {backdrop ? (
+            <SmartImage
+              src={backdrop}
+              className="detail-hero-img"
+              domain={domain}
+              fallbackSize={48}
+              loading="eager"
+            />
+          ) : (
+            <div className="hero-backdrop-fallback" />
+          )}
+          <div className="hero-scrim-bottom" />
+          <div className="hero-scrim-left" />
+        </div>
+
         <button
           type="button"
           className="icon-btn detail-back-btn"
@@ -145,20 +171,6 @@ export function TitleDetailsView({
         >
           <ArrowLeftIcon size={18} />
         </button>
-
-        {backdrop ? (
-          <SmartImage
-            src={backdrop}
-            className="detail-hero-img"
-            domain={domain}
-            fallbackSize={48}
-            loading="eager"
-          />
-        ) : (
-          <div className="hero-backdrop-fallback" aria-hidden="true" />
-        )}
-        <div className="hero-scrim-bottom" aria-hidden="true" />
-        <div className="hero-scrim-left" aria-hidden="true" />
 
         <div className="detail-hero-content">
           <div className="detail-poster">
@@ -240,6 +252,21 @@ export function TitleDetailsView({
                   onToast={onToast}
                 />
               )}
+
+              {review.conflicts.length > 0 && (
+                <button
+                  type="button"
+                  className="conflict-pill-btn tabular"
+                  data-testid="media-conflict-banner"
+                  onClick={() => setConflictDrawerOpen(true)}
+                >
+                  <AlertTriangleIcon size={14} />
+                  <span>
+                    {review.conflicts.length} sync conflict
+                    {review.conflicts.length === 1 ? "" : "s"}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -258,22 +285,6 @@ export function TitleDetailsView({
             </button>
           </div>
         )}
-
-        {review.conflicts.map((conflict) => (
-          <ConflictBanner
-            key={conflict.conflictId}
-            conflict={conflict}
-            busy={review.resolving || review.loading}
-            testId="media-conflict-banner"
-            onResolve={async (item, decision) => {
-              const res = await review.resolve(item, decision);
-              if (res) {
-                onEntryUpdated(res.entry);
-                onToast("Conflict resolved");
-              }
-            }}
-          />
-        ))}
 
         {status === "loading" && episodes.length === 0 && (
           <div className="episode-grid">
@@ -298,6 +309,21 @@ export function TitleDetailsView({
           onSelect={onSelectRelation}
         />
       </div>
+
+      <ConflictDrawer
+        open={conflictDrawerOpen}
+        onClose={() => setConflictDrawerOpen(false)}
+        conflicts={review.conflicts}
+        busy={review.resolving || review.loading}
+        titleLookup={() => title}
+        onResolve={async (conflict, policy) => {
+          const res = await review.resolve(conflict, policy);
+          if (res) {
+            onEntryUpdated(res.entry);
+            onToast("Conflict resolved");
+          }
+        }}
+      />
     </div>
   );
 }

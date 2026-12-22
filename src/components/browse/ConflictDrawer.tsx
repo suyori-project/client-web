@@ -1,6 +1,10 @@
+import { useEffect } from "react";
 import type { ConflictPolicy, SyncConflict } from "../../api/types.ts";
 import { XIcon } from "../../ui/Icons.tsx";
-import { humanizeConflictField } from "../../ui/mediaHelpers.ts";
+import {
+  humanizeConflictField,
+  humanizePluginId,
+} from "../../ui/mediaHelpers.ts";
 
 export interface ConflictDrawerProps {
   open: boolean;
@@ -19,6 +23,19 @@ export function ConflictDrawer({
   titleLookup,
   onResolve,
 }: ConflictDrawerProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
@@ -53,9 +70,7 @@ export function ConflictDrawer({
               const title = conflict.media?.canonicalId
                 ? (titleLookup?.(conflict.media.canonicalId) ?? "Library title")
                 : "Library title";
-              const tracker = (conflict.pluginId ?? "tracker")
-                .replace(/^library_/, "")
-                .toUpperCase();
+              const tracker = humanizePluginId(conflict.pluginId);
               return (
                 <div key={conflict.conflictId} className="conflict-card">
                   <div>
@@ -97,7 +112,7 @@ export function ConflictDrawer({
                     </button>
                     <button
                       type="button"
-                      className="action-pill action-pill-ghost action-pill-sm"
+                      className="action-pill action-pill-secondary action-pill-sm"
                       disabled={busy}
                       onClick={() =>
                         onResolve(

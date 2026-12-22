@@ -155,19 +155,21 @@ describe("Canonical media relations", () => {
       }
     });
     await details();
-    const banners = '[data-testid="media-conflict-banner"]';
-    expect(ui.all(banners)).toHaveLength(2);
+    await ui.click("media-conflict-banner");
     const remote = () =>
       ui
-        .all(`${banners} button`)
-        .find((button) => button.textContent === "Keep Remote")!;
+        .all('[role="dialog"][aria-label="Sync conflicts"] button')
+        .find((button) => button.textContent === "Use Tracker")!;
     await ui.click(remote());
+    await ui.click(ui.find('[aria-label="Close conflicts drawer"]')!);
     await ui.click("detail-edit-button");
     expect(ui.field("library-progress-input").value).toBe("3");
     await ui.click(ui.find('[aria-label="Close"]')!);
+    await ui.click("media-conflict-banner");
     await ui.click(remote());
+    await ui.click(ui.find('[aria-label="Close conflicts drawer"]')!);
     await ui.click("detail-edit-button");
     expect(ui.field("library-delete-button")).toBeNull();
-    expect(ui.all(banners)).toHaveLength(0);
+    expect(ui.all('[data-testid="media-conflict-banner"]')).toHaveLength(0);
   });
 });

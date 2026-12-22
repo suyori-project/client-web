@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   CanonicalMedia,
   EpisodeMetadata,
@@ -47,31 +47,62 @@ export function EpisodeGrid({
     return [...nums].sort((a, b) => a - b);
   }, [episodes]);
 
-  const [selectedSeason, setSelectedSeason] = useState<number | "all">(
-    seasons[0] ?? "all",
-  );
+  const [selectedSeason, setSelectedSeason] = useState<number | undefined>();
   const [sortDesc, setSortDesc] = useState(false);
   const [unwatchedOnly, setUnwatchedOnly] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
 
-  const seasonEpisodes = useMemo(() => {
-    if (seasons.length <= 1 || selectedSeason === "all") return episodes;
-    return episodes.filter(
-      (ep) => ep.episodeRef?.seasonNumber === selectedSeason,
-    );
-  }, [episodes, seasons.length, selectedSeason]);
+  useEffect(() => {
+    if (!openMenuId) return;
+    const onDown = (e: MouseEvent) => {
+      if (!gridRef.current?.contains(e.target as Node)) setOpenMenuId(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setOpenMenuId(null);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [openMenuId]);
+
+  const activeSeason =
+    selectedSeason !== undefined && seasons.includes(selectedSeason)
+      ? selectedSeason
+      : seasons[0];
+
+  const indexedSeasonEpisodes = useMemo(() => {
+    const base =
+      seasons.length <= 1 || activeSeason === undefined
+        ? episodes
+        : episodes.filter(
+            (ep) => ep.episodeRef?.seasonNumber === activeSeason,
+          );
+    return base.map((ep, canonicalIndex) => ({
+      ep,
+      canonicalIndex,
+      watched: isEpisodeWatched(ep, entry, canonicalIndex),
+    }));
+  }, [episodes, seasons.length, activeSeason, entry]);
 
   const nextUnwatchedId = useMemo(() => {
-    const ep = seasonEpisodes.find((e, idx) => !isEpisodeWatched(e, entry, idx));
-    return ep?.episodeRef?.canonicalEpisodeId;
-  }, [seasonEpisodes, entry]);
+    const found = indexedSeasonEpisodes.find((item) => !item.watched);
+    return found?.ep.episodeRef?.canonicalEpisodeId;
+  }, [indexedSeasonEpisodes]);
 
   const visibleEpisodes = useMemo(() => {
     const filtered = unwatchedOnly
-      ? seasonEpisodes.filter((ep, idx) => !isEpisodeWatched(ep, entry, idx))
-      : seasonEpisodes;
+      ? indexedSeasonEpisodes.filter((item) => !item.watched)
+      : indexedSeasonEpisodes;
     return sortDesc ? [...filtered].reverse() : filtered;
-  }, [seasonEpisodes, unwatchedOnly, sortDesc, entry]);
+  }, [indexedSeasonEpisodes, unwatchedOnly, sortDesc]);
 
   if (episodes.length === 0) return null;
 
@@ -79,7 +110,7 @@ export function EpisodeGrid({
   const now = Date.now();
 
   return (
-    <section className="episodes-section" aria-label="Episodes">
+    <section className="episodes-section" aria-label="Episodes" ref={gridRef}>
       {seasons.length > 1 && (
         <div className="season-strip" role="tablist" aria-label="Seasons">
           {seasons.map((num) => (
@@ -87,8 +118,8 @@ export function EpisodeGrid({
               key={num}
               type="button"
               role="tab"
-              aria-selected={selectedSeason === num}
-              className={`filter-chip tabular ${selectedSeason === num ? "active" : ""}`}
+              aria-selected={activeSeason === num}
+              className={`filter-chip tabular ${activeSeason === num ? "active" : ""}`}
               onClick={() => setSelectedSeason(num)}
             >
               {num === 0 ? "Specials" : `Season ${num}`}
@@ -101,12 +132,12 @@ export function EpisodeGrid({
         <h2>
           Episodes{" "}
           <span className="muted tabular" style={{ fontSize: 14, fontWeight: 500 }}>
-            {seasonEpisodes.length}
+            {indexedSeasonEpisodes.length}
           </span>
         </h2>
 
         <div className="filter-strip">
-          {seasonEpisodes.length > 12 && (
+          {indexedSeasonEpisodes.length > 12 && (
             <div className="segmented-control">
               <button
                 type="button"
@@ -132,19 +163,18 @@ export function EpisodeGrid({
             className="filter-chip tabular"
             onClick={() => setSortDesc((prev) => !prev)}
           >
-            {sortDesc ? "Newest first" : "1 → " + seasonEpisodes.length}
+            {sortDesc ? "Newest first" : `1 → ${indexedSeasonEpisodes.length}`}
           </button>
         </div>
       </div>
 
       <div className="episode-grid" role="list">
-        {visibleEpisodes.map((ep, idx) => {
-          const epId = ep.episodeRef?.canonicalEpisodeId ?? String(idx);
-          const watched = isEpisodeWatched(ep, entry, idx);
+        {visibleEpisodes.map(({ ep, canonicalIndex, watched }) => {
+          const epId = ep.episodeRef?.canonicalEpisodeId ?? String(canonicalIndex);
           const isNext = epId === nextUnwatchedId && !watched;
           const airMs = ep.airedAt ? Date.parse(ep.airedAt) : NaN;
           const unaired = Number.isFinite(airMs) && airMs > now;
-          const num = ep.episodeRef?.episodeNumber ?? idx + 1;
+          const num = ep.episodeRef?.episodeNumber ?? canonicalIndex + 1;
           const title = episodeTitle(ep);
           const duration = formatDurationMinutes(ep.runtimeSeconds);
           const airLabel = formatAirDate(ep.airedAt);
@@ -190,10 +220,7 @@ export function EpisodeGrid({
                     {unaired && airLabel ? (
                       <span>Airs {airLabel}</span>
                     ) : (
-                      <>
-                        {airLabel && <span>{airLabel}</span>}
-                        {duration && <span>· {duration}</span>}
-                      </>
+                      airLabel && <span>{airLabel}</span>
                     )}
                     {ep.isFiller && <BadgePill tone="filler">Filler</BadgePill>}
                     {ep.isRecap && <BadgePill tone="neutral">Recap</BadgePill>}
@@ -207,8 +234,7 @@ export function EpisodeGrid({
               <div className="episode-actions">
                 <button
                   type="button"
-                  className="icon-btn"
-                  style={{ width: 32, height: 32, background: "transparent" }}
+                  className="icon-btn ep-action-btn"
                   aria-label={`Choose version for episode ${num}`}
                   title="Versions"
                   data-testid="episode-versions-button"
@@ -221,8 +247,7 @@ export function EpisodeGrid({
                 </button>
                 <button
                   type="button"
-                  className="icon-btn"
-                  style={{ width: 32, height: 32, background: "transparent" }}
+                  className="icon-btn ep-action-btn"
                   aria-label={`More actions for episode ${num}`}
                   aria-expanded={openMenuId === epId}
                   onClick={(e) => {

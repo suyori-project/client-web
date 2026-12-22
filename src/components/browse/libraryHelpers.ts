@@ -53,7 +53,7 @@ export function mergeLibraryPage(res: ListLibraryEntriesResponse): CanonicalMedi
       ref: entry.media,
       metadata: {
         domain: entry.media.domain,
-        titles: [{ language: "en", value: entry.media.canonicalId }],
+        titles: [{ language: "en", value: "Untitled" }],
       },
       profileEntry: entry,
     });

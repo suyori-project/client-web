@@ -141,12 +141,21 @@ export function AiringCalendarView({
   }, [filtered]);
 
   const step = (dir: number) => {
-    setAnchor((prev) => {
-      const next = new Date(prev);
-      if (viewMode === "month") next.setMonth(prev.getMonth() + dir);
-      else next.setDate(prev.getDate() + dir * 7);
-      return next;
-    });
+    const nextAnchor = new Date(anchor);
+    if (viewMode === "month") nextAnchor.setMonth(anchor.getMonth() + dir);
+    else nextAnchor.setDate(anchor.getDate() + dir * 7);
+    setAnchor(nextAnchor);
+    if (viewMode === "week") {
+      const start = startOfWeek(nextAnchor);
+      const weekKeys = Array.from({ length: 7 }, (_, i) => {
+        const d = new Date(start);
+        d.setDate(start.getDate() + i);
+        return dayKey(d);
+      });
+      setSelectedDayKey(
+        weekKeys.includes(todayKey) ? todayKey : weekKeys[0]!,
+      );
+    }
   };
 
   const rangeLabel =
@@ -170,81 +179,83 @@ export function AiringCalendarView({
           </p>
         </div>
 
-        <div className="filter-strip">
-          <button
-            type="button"
-            className="icon-btn"
-            style={{ width: 32, height: 32 }}
-            aria-label="Previous"
-            onClick={() => step(-1)}
-          >
-            <ChevronLeftIcon size={16} />
-          </button>
-          <button
-            type="button"
-            className="filter-chip"
-            onClick={() => {
-              const now = new Date();
-              setAnchor(startOfWeek(now));
-              setSelectedDayKey(dayKey(now));
-            }}
-          >
-            Today
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            style={{ width: 32, height: 32 }}
-            aria-label="Next"
-            onClick={() => step(1)}
-          >
-            <ChevronRightIcon size={16} />
-          </button>
+        <div className="calendar-controls">
+          <div className="calendar-date-nav">
+            <button
+              type="button"
+              className="icon-btn calendar-nav-btn"
+              aria-label="Previous"
+              onClick={() => step(-1)}
+            >
+              <ChevronLeftIcon size={16} />
+            </button>
+            <button
+              type="button"
+              className="filter-chip"
+              onClick={() => {
+                const now = new Date();
+                setAnchor(startOfWeek(now));
+                setSelectedDayKey(dayKey(now));
+              }}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              className="icon-btn calendar-nav-btn"
+              aria-label="Next"
+              onClick={() => step(1)}
+            >
+              <ChevronRightIcon size={16} />
+            </button>
+          </div>
 
-          {(["", "MEDIA_DOMAIN_ANIME", "MEDIA_DOMAIN_SHOW"] as const).map(
-            (val) => (
+          <div className="filter-strip">
+            {(["", "MEDIA_DOMAIN_ANIME", "MEDIA_DOMAIN_SHOW"] as const).map(
+              (val) => (
+                <button
+                  key={val || "all"}
+                  type="button"
+                  className={`filter-chip ${domain === val ? "active" : ""}`}
+                  aria-pressed={domain === val}
+                  onClick={() => setDomain(val)}
+                >
+                  {val === ""
+                    ? "All"
+                    : val === "MEDIA_DOMAIN_ANIME"
+                      ? "Anime"
+                      : "Shows"}
+                </button>
+              ),
+            )}
+
+            <button
+              type="button"
+              className={`filter-chip ${libraryOnly ? "active" : ""}`}
+              aria-pressed={libraryOnly}
+              onClick={() => setLibraryOnly((prev) => !prev)}
+            >
+              My Library
+            </button>
+
+            <div className="segmented-control calendar-view-toggle">
               <button
-                key={val || "all"}
                 type="button"
-                className={`filter-chip ${domain === val ? "active" : ""}`}
-                aria-pressed={domain === val}
-                onClick={() => setDomain(val)}
+                className={viewMode === "week" ? "active" : ""}
+                aria-pressed={viewMode === "week"}
+                onClick={() => setViewMode("week")}
               >
-                {val === ""
-                  ? "All"
-                  : val === "MEDIA_DOMAIN_ANIME"
-                    ? "Anime"
-                    : "Shows"}
+                Week
               </button>
-            ),
-          )}
-
-          <button
-            type="button"
-            className={`filter-chip ${libraryOnly ? "active" : ""}`}
-            aria-pressed={libraryOnly}
-            onClick={() => setLibraryOnly((prev) => !prev)}
-          >
-            My Library
-          </button>
-
-          <div className="segmented-control calendar-view-toggle">
-            <button
-              type="button"
-              className={viewMode === "week" ? "active" : ""}
-              aria-pressed={viewMode === "week"}
-              onClick={() => setViewMode("week")}
-            >
-              Week
-            </button>
-            <button
-              type="button"
-              className={viewMode === "month" ? "active" : ""}
-              aria-pressed={viewMode === "month"}
-              onClick={() => setViewMode("month")}
-            >
-              Month
-            </button>
+              <button
+                type="button"
+                className={viewMode === "month" ? "active" : ""}
+                aria-pressed={viewMode === "month"}
+                onClick={() => setViewMode("month")}
+              >
+                Month
+              </button>
+            </div>
           </div>
         </div>
       </div>

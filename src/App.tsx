@@ -107,6 +107,7 @@ function Viewer({
   const [conflictCount, setConflictCount] = useState(0);
   const { toasts, pushToast } = useToasts();
   const [selectedOptionId, setSelectedOptionId] = useState<string | undefined>();
+  const [startFromBeginning, setStartFromBeginning] = useState(false);
   const [versionsTarget, setVersionsTarget] = useState<{
     media: CanonicalMedia;
     episode?: EpisodeMetadata;
@@ -135,14 +136,17 @@ function Viewer({
           target.isContentEditable);
       if (isInput || settingsOpen || versionsTarget) return;
 
-      if (event.key === "/" || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k")) {
+      if (event.key === "Escape") {
+        if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+        if (route === "player") setRoute(selectedMedia ? "detail" : lastNav);
+        else if (route === "detail") setRoute(lastNav);
+      } else if (
+        event.key === "/" ||
+        ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k")
+      ) {
         event.preventDefault();
         setRoute("discover");
         setLastNav("discover");
-      } else if (event.key === "Escape" && route === "player") {
-        setRoute(selectedMedia ? "detail" : lastNav);
-      } else if (event.key === "Escape" && route === "detail") {
-        setRoute(lastNav);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -165,6 +169,7 @@ function Viewer({
     media: CanonicalMedia,
     episode?: EpisodeMetadata,
     optionId?: string,
+    restartFromZero = false,
   ) => {
     if (!optionId && alwaysChoose) {
       setVersionsTarget({ media, episode });
@@ -175,14 +180,18 @@ function Viewer({
     }
     if (episode) detail.selectEpisode(episode);
     setSelectedOptionId(optionId);
+    setStartFromBeginning(restartFromZero);
     setRoute("player");
   };
 
-  const handleSelectStreamOption = (option: RankedStreamOption) => {
+  const handleSelectStreamOption = (
+    option: RankedStreamOption,
+    restartFromZero: boolean,
+  ) => {
     if (!versionsTarget) return;
     const { media, episode } = versionsTarget;
     setVersionsTarget(null);
-    startPlayback(media, episode, option.optionId);
+    startPlayback(media, episode, option.optionId, restartFromZero);
   };
 
   async function handleSignOut() {
@@ -217,6 +226,10 @@ function Viewer({
             onSignOut={() => void handleSignOut()}
             conflictCount={conflictCount}
             offlineCount={progress.count}
+            onFlushOffline={() => {
+              progress.flush();
+              pushToast("Syncing pending updates…");
+            }}
           />
           <MobileBottomBar
             active={
@@ -329,6 +342,7 @@ function Viewer({
               media={selectedMedia}
               episode={selectedEpisode}
               initialOptionId={selectedOptionId}
+              startFromBeginning={startFromBeginning}
               mediaReady={detail.status === "ready"}
               onProgress={progress.enqueue}
             />

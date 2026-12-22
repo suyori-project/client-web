@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  updateLibraryScore,
+  updateLibraryStatus,
+} from "./libraryBarActions.ts";
+import {
   makeIdempotencyKey,
   type SuyoriConnectClient,
 } from "../../api/connectClient.ts";
@@ -67,30 +71,32 @@ export function InlineLibraryBar({
   useEffect(() => {
     if (!statusOpen && !scoreOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (statusOpen && !statusRef.current?.contains(e.target as Node)) {
-        setStatusOpen(false);
-      }
-      if (scoreOpen && !scoreRef.current?.contains(e.target as Node)) {
-        setScoreOpen(false);
-      }
+      if (statusOpen && !statusRef.current?.contains(e.target as Node)) setStatusOpen(false);
+      if (scoreOpen && !scoreRef.current?.contains(e.target as Node)) setScoreOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.stopPropagation(); e.stopImmediatePropagation(); setStatusOpen(false); setScoreOpen(false); }
     };
     document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
   }, [statusOpen, scoreOpen]);
 
   async function saveStatus(next: WatchStatus) {
     setSaving(true);
     setStatusOpen(false);
     try {
-      const res = await client.library.updateLibraryEntry({
+      const updated = await updateLibraryStatus(
+        client,
         profileId,
         canonicalMediaId,
-        status: next,
-        updateMask: "status",
-        idempotencyKey: makeIdempotencyKey("status"),
-      });
-      if (res.entry) {
-        onEntryUpdated(res.entry);
+        next,
+      );
+      if (updated) {
+        onEntryUpdated(updated);
         onToast(`Marked as ${watchStatusLabel(next)}`);
       }
     } catch {
@@ -112,19 +118,15 @@ export function InlineLibraryBar({
       return;
     }
     try {
-      const res = await client.library.updateLibraryEntry({
+      const updated = await updateLibraryScore(
+        client,
         profileId,
         canonicalMediaId,
-        scoreNormalized: parsed,
-        clearScore:
-          entry?.scoreNormalized != null && parsed === undefined
-            ? true
-            : undefined,
-        updateMask: "scoreNormalized",
-        idempotencyKey: makeIdempotencyKey("score"),
-      });
-      if (res.entry) {
-        onEntryUpdated(res.entry);
+        parsed,
+        entry?.scoreNormalized != null,
+      );
+      if (updated) {
+        onEntryUpdated(updated);
         onToast(parsed === undefined ? "Rating cleared" : `Rated ${parsed}%`);
       }
       setScoreOpen(false);
@@ -156,16 +158,11 @@ export function InlineLibraryBar({
     setSaving(true);
     try {
       const res = await client.library.updateLibraryEntry({
-        profileId,
-        canonicalMediaId,
-        progressCount: progress,
-        scoreNormalized: score,
+        profileId, canonicalMediaId,
+        progressCount: progress, scoreNormalized: score,
         notes: notesDraft.trim() ? notesDraft : undefined,
         clearNotes: entry?.notes && !notesDraft.trim() ? true : undefined,
-        clearScore:
-          entry?.scoreNormalized != null && score === undefined
-            ? true
-            : undefined,
+        clearScore: entry?.scoreNormalized != null && score === undefined ? true : undefined,
         updateMask: [
           "progressCount",
           ...(score !== undefined ? ["scoreNormalized"] : []),

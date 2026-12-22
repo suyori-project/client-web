@@ -264,6 +264,63 @@ export function DiscoverView({
         )}
       </div>
 
+      {activeFiltersCount > 0 && (
+        <div className="filter-strip" aria-label="Active filters">
+          {domain && (
+            <button
+              type="button"
+              className="filter-chip active"
+              data-testid="active-filter-chip"
+              onClick={() => setDomain("")}
+            >
+              <span>
+                {DOMAIN_OPTIONS.find((o) => o.value === domain)?.label ?? domain}
+              </span>
+              <XIcon size={13} />
+            </button>
+          )}
+          {genre && (
+            <button
+              type="button"
+              className="filter-chip active"
+              data-testid="active-filter-chip"
+              onClick={() => setGenre("")}
+            >
+              <span>{genre}</span>
+              <XIcon size={13} />
+            </button>
+          )}
+          {year && (
+            <button
+              type="button"
+              className="filter-chip active tabular"
+              data-testid="active-filter-chip"
+              onClick={() => setYear("")}
+            >
+              <span>{year}</span>
+              <XIcon size={13} />
+            </button>
+          )}
+          {sort !== "default" && (
+            <button
+              type="button"
+              className="filter-chip active"
+              data-testid="active-filter-chip"
+              onClick={() => setSort("default")}
+            >
+              <span>
+                {sort === "score"
+                  ? "Highest rated"
+                  : sort === "year"
+                    ? "Newest"
+                    : "Title A–Z"}
+              </span>
+              <XIcon size={13} />
+            </button>
+          )}
+        </div>
+      )}
+
       {error && (
         <div className="banner banner-error" role="alert">
           <span>{error}</span>

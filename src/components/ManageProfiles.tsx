@@ -33,21 +33,6 @@ export function ManageProfiles({
     >
       <div className="page-header-row">
         <h2 id="manage-profiles-title">Profiles</h2>
-        {profiles.length > 1 && onSelect && (
-          <select
-            className="profile-select-compact"
-            aria-label="Active profile"
-            data-testid="profile-selector"
-            value={activeId}
-            onChange={(e) => onSelect(e.target.value)}
-          >
-            {profiles.map((p) => (
-              <option key={p.profileId} value={p.profileId}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        )}
       </div>
 
       <ul className="list-clean">

@@ -41,6 +41,7 @@ export interface PlayerViewProps {
   media: CanonicalMedia;
   episode?: EpisodeMetadata;
   initialOptionId?: string;
+  startFromBeginning?: boolean;
   mediaReady?: boolean;
   preferences?: PlaybackPreferences;
   onProgress?: (event: ReportPlaybackProgressRequest) => void;
@@ -53,6 +54,7 @@ export function PlayerView({
   media,
   episode,
   initialOptionId,
+  startFromBeginning = false,
   preferences,
   mediaReady = true,
   onProgress,
@@ -117,23 +119,10 @@ export function PlayerView({
 
   const reportProgress = useCallback(
     (paused: boolean) => {
-      if (
-        !activeSessionId ||
-        !isCurrent(activeSessionId) ||
-        !canonicalMediaId ||
-        !profileId
-      )
-        return;
+      if (!activeSessionId || !isCurrent(activeSessionId) || !canonicalMediaId || !profileId) return;
       const el = videoRef.current;
       // Switching src can emit pause after the browser has reset the clock.
-      // Wait for the new stream's own metadata before recording progress.
-      if (
-        !el ||
-        !el.readyState ||
-        !Number.isFinite(el.duration) ||
-        el.duration <= 0
-      )
-        return;
+      if (!el || !el.readyState || !Number.isFinite(el.duration) || el.duration <= 0) return;
       onProgress?.({
         profileId,
         canonicalMediaId,
@@ -260,6 +249,7 @@ export function PlayerView({
                 : 0,
             );
             resumePlayback(e.currentTarget);
+            if (startFromBeginning) e.currentTarget.currentTime = 0;
           }}
           onDurationChange={(e) => {
             if (Number.isFinite(e.currentTarget.duration))

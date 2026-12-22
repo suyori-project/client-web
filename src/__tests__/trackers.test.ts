@@ -111,8 +111,8 @@ describe("Profile tracker authorization", () => {
       "3 imported",
     );
     await ui.openSettingsTab("Profiles");
-    expect(ui.field("profile-selector").value).toBe(second.profileId);
-    await ui.select("profile-selector", first.profileId);
+    expect(ui.all('[data-testid="profile-row"]')[1]?.textContent).toContain("Active");
+    await ui.switchProfile(first.profileId);
     expect(ui.text()).not.toContain("Example");
     returnToApp("earlier");
     expect(takeTrackerReturn()).toMatchObject({
@@ -160,7 +160,7 @@ describe("Profile tracker authorization", () => {
       expect(ui.text()).not.toContain("sensitive");
       if (query.startsWith("error=")) {
         await ui.openSettingsTab("Profiles");
-        expect(ui.field("profile-selector").value).toBe(second.profileId);
+        expect(ui.all('[data-testid="profile-row"]')[1]?.textContent).toContain("Active");
       }
       expect(window.location.search).toBe("");
     },
@@ -188,12 +188,12 @@ describe("Profile tracker authorization", () => {
     );
     await ui.open();
     await ui.openSettingsTab("Profiles");
-    expect(ui.field("profile-selector").value).toBe(second.profileId);
-    await ui.select("profile-selector", first.profileId);
+    expect(ui.all('[data-testid="profile-row"]')[1]?.textContent).toContain("Active");
+    await ui.switchProfile(first.profileId);
     await act(async () => gate.resolve({ link: { pluginId: scope.pluginId } }));
     expect(ui.calls(sync)).toHaveLength(0);
     await ui.openSettingsTab("Profiles");
-    expect(ui.field("profile-selector").value).toBe(first.profileId);
+    expect(ui.all('[data-testid="profile-row"]')[0]?.textContent).toContain("Active");
     expect(ui.field("tracker-oauth-status")).toBeNull();
   });
 

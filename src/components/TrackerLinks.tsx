@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SuyoriConnectClient } from "../api/connectClient.ts";
 import { authorizeTracker, trackerRedirectUri } from "../api/trackerOAuth.ts";
 import type { Profile, TrackerProvider } from "../api/types.ts";
-import { formatDomain } from "../ui/mediaHelpers.ts";
+import { formatDomain, humanizePluginId } from "../ui/mediaHelpers.ts";
 
 interface Props {
   client: SuyoriConnectClient;
@@ -104,7 +104,7 @@ export function TrackerLinks({
                 data-plugin-id={link.pluginId}
               >
                 <div>
-                  <strong>{name || link.pluginId}</strong>
+                  <strong>{name || humanizePluginId(link.pluginId)}</strong>
                   <div className="muted" style={{ fontSize: 12 }}>
                     {link.accountHandle || "Connected"}
                     {link.domains?.length
@@ -143,7 +143,7 @@ export function TrackerLinks({
           >
             {remaining.map((provider) => (
               <option key={provider.pluginId} value={provider.pluginId}>
-                {provider.displayName || provider.pluginId}
+                {provider.displayName || humanizePluginId(provider.pluginId)}
                 {provider.domains?.length
                   ? ` · ${provider.domains.map(formatDomain).join(", ")}`
                   : ""}

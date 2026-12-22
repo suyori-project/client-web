@@ -10,6 +10,7 @@ import { RefreshIcon, XIcon } from "../../ui/Icons.tsx";
 import {
   backdropUrl,
   formatEpisodeCode,
+  formatTimestamp,
   primaryTitle,
 } from "../../ui/mediaHelpers.ts";
 import { Modal } from "../../ui/Modal.tsx";
@@ -22,8 +23,9 @@ export interface StreamSelectorModalProps {
   media: CanonicalMedia;
   episode?: EpisodeMetadata;
   selectedOptionId?: string;
+  resumePositionSeconds?: number;
   onClose: () => void;
-  onSelectOption: (option: RankedStreamOption) => void;
+  onSelectOption: (option: RankedStreamOption, startFromBeginning: boolean) => void;
 }
 
 type FilterId =
@@ -94,11 +96,13 @@ export function StreamSelectorModal({
   media,
   episode,
   selectedOptionId,
+  resumePositionSeconds,
   onClose,
   onSelectOption,
 }: StreamSelectorModalProps) {
   const [options, setOptions] = useState<RankedStreamOption[]>([]);
   const [activeFilters, setActiveFilters] = useState<Set<FilterId>>(new Set());
+  const [startFromBeginning, setStartFromBeginning] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reqRef = useRef<AbortController | null>(null);
@@ -148,6 +152,7 @@ export function StreamSelectorModal({
   useEffect(() => {
     if (!open) {
       setActiveFilters(new Set());
+      setStartFromBeginning(false);
       return;
     }
     void load(false);
@@ -237,6 +242,31 @@ export function StreamSelectorModal({
         </div>
       }
     >
+      {resumePositionSeconds && resumePositionSeconds > 10 && (
+        <div
+          className="segmented-control stream-resume-toggle"
+          role="group"
+          aria-label="Playback start position"
+        >
+          <button
+            type="button"
+            className={!startFromBeginning ? "active" : ""}
+            aria-pressed={!startFromBeginning}
+            onClick={() => setStartFromBeginning(false)}
+          >
+            Resume from {formatTimestamp(resumePositionSeconds)}
+          </button>
+          <button
+            type="button"
+            className={startFromBeginning ? "active" : ""}
+            aria-pressed={startFromBeginning}
+            onClick={() => setStartFromBeginning(true)}
+          >
+            From the start
+          </button>
+        </div>
+      )}
+
       {availableChips.length > 0 && (
         <div className="filter-strip" style={{ marginBottom: 14 }}>
           {availableChips.map((chip) => (
@@ -301,7 +331,7 @@ export function StreamSelectorModal({
               key={option.optionId}
               option={option}
               selected={option.optionId === selectedOptionId}
-              onSelect={onSelectOption}
+              onSelect={(opt) => onSelectOption(opt, startFromBeginning)}
             />
           ))}
         </div>

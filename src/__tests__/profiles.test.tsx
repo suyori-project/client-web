@@ -127,8 +127,8 @@ describe("Personal profiles", () => {
     expect(mutations).toHaveBeenCalledWith("CreateProfile", {
       name: "Evening",
     });
-    expect(control("profile-selector").value).toBe(primary.profileId);
     expect(rows()).toHaveLength(2);
+    expect(rows()[0]?.textContent).toContain("Active");
     await click("profile-edit", rows()[1]);
     await fill("profile-name", "  Film nights ");
     await fill("profile-domain", "MEDIA_DOMAIN_MOVIE");

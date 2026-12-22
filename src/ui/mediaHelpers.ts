@@ -12,9 +12,7 @@ export function primaryTitle(media: CanonicalMedia): string {
   const english = titles.find((t) =>
     t.language?.toLowerCase().startsWith("en"),
   );
-  return (
-    english?.value || titles[0]?.value || media.ref?.canonicalId || "Untitled"
-  );
+  return english?.value || titles[0]?.value || "Untitled";
 }
 
 export function secondaryTitle(media: CanonicalMedia): string | undefined {
@@ -232,19 +230,44 @@ export function humanizeConflictField(field: string): string {
   }
 }
 
+export function humanizePluginId(pluginId?: string): string {
+  if (!pluginId) return "Tracker";
+  const key = pluginId.trim().toLowerCase();
+  const known: Record<string, string> = {
+    library_anilist: "AniList",
+    anilist: "AniList",
+    library_mal: "MyAnimeList",
+    mal: "MyAnimeList",
+    library_trakt: "Trakt",
+    trakt: "Trakt",
+    library_simkl: "Simkl",
+    simkl: "Simkl",
+    presence_discord: "Discord",
+    discord: "Discord",
+  };
+  if (known[key]) return known[key]!;
+  return pluginId
+    .replace(/^(library|presence|auth|source|metadata)_/i, "")
+    .split(/[_-]+/)
+    .filter(Boolean)
+    .map((part) => part[0]!.toUpperCase() + part.slice(1).toLowerCase())
+    .join(" ");
+}
+
 export function isEpisodeWatched(
   ep: EpisodeMetadata,
   entry?: LibraryEntry,
-  index?: number,
+  canonicalIndex?: number,
 ): boolean {
   const id = ep.episodeRef?.canonicalEpisodeId;
   if (id && entry?.watchedEpisodeIds?.includes(id)) return true;
   if (
-    entry?.watchedEpisodeIds?.length === 0 &&
-    typeof entry.progressCount === "number" &&
-    index !== undefined
+    !entry?.watchedEpisodeIds?.length &&
+    typeof entry?.progressCount === "number" &&
+    entry.progressCount > 0 &&
+    canonicalIndex !== undefined
   ) {
-    return index < entry.progressCount;
+    return canonicalIndex < entry.progressCount;
   }
   return false;
 }
