@@ -61,6 +61,7 @@ export function usePlaybackLaunch({
   onEnqueueProgress: (event: ReportPlaybackProgressRequest) => void;
 }) {
   const [selectedOptionId, setSelectedOptionId] = useState<string | undefined>();
+  const [acquireUncached, setAcquireUncached] = useState(false);
   const [startFromBeginning, setStartFromBeginning] = useState(false);
   const [versionsTarget, setVersionsTarget] = useState<{
     media: CanonicalMedia;
@@ -113,6 +114,7 @@ export function usePlaybackLaunch({
       episode?: EpisodeMetadata,
       optionId?: string,
       restartFromZero = false,
+      acquire = false,
     ) => {
       const seq = ++launchSeq.current;
       if (!optionId && alwaysChoose) {
@@ -146,6 +148,7 @@ export function usePlaybackLaunch({
       }
       if (episode) detail.selectEpisode(episode);
       setSelectedOptionId(optionId);
+      setAcquireUncached(acquire);
       setStartFromBeginning(restartFromZero);
       setRoute("player");
     },
@@ -156,15 +159,22 @@ export function usePlaybackLaunch({
     (option: RankedStreamOption, restartFromZero: boolean) => {
       if (!versionsTarget) return;
       const { media, episode } = versionsTarget;
+      const acquire =
+        option.availability === "AVAILABILITY_STATE_UNCACHED_DOWNLOAD_REQUIRED" &&
+        option.acquisitionAllowed === true;
       setVersionsTarget(null);
-      void startPlayback(media, episode, option.optionId, restartFromZero);
+      void startPlayback(media, episode, option.optionId, restartFromZero, acquire);
     },
     [versionsTarget, startPlayback],
   );
 
   return {
     selectedOptionId,
-    clearSelectedOptionId: () => setSelectedOptionId(undefined),
+    acquireUncached,
+    clearSelectedOptionId: () => {
+      setSelectedOptionId(undefined);
+      setAcquireUncached(false);
+    },
     startFromBeginning,
     versionsTarget,
     openVersions: (media: CanonicalMedia, episode?: EpisodeMetadata) =>

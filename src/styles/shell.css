@@ -247,6 +247,15 @@
   padding: 6px 10px;
 }
 
+@media (max-width: 767px) {
+  .auth-device-toggle {
+    min-height: var(--suyori-min-touch);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
 .auth-device-toggle:hover {
   color: var(--suyori-text-primary);
 }
@@ -311,6 +320,12 @@
     display: grid;
     grid-template-columns: repeat(5, 1fr);
     align-items: center;
+  }
+
+  @supports not (backdrop-filter: blur(1px)) {
+    .mobile-bottom-bar {
+      background: var(--suyori-surface-frosted-solid);
+    }
   }
 
   .mobile-nav-btn {

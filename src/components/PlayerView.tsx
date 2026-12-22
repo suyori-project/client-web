@@ -7,26 +7,24 @@ import {
   useState,
   type Ref,
 } from "react";
-import {
-  makeIdempotencyKey,
-  type SuyoriConnectClient,
-} from "../api/connectClient.ts";
+import { makeIdempotencyKey, type SuyoriConnectClient } from "../api/connectClient.ts";
 import type {
   CanonicalMedia,
   EpisodeMetadata,
   PlaybackPreferences,
+  RankedStreamOption,
   ReportPlaybackProgressRequest,
+  WatchTogetherRoom,
 } from "../api/types.ts";
+import { useHudVisibility, usePlayerMediaControls } from "../hooks/usePlayerControls.ts";
+import { usePlayerHotkeys } from "../hooks/usePlayerHotkeys.ts";
+import { computeBufferedEnd, mapMediaErrorToReason } from "../player/sessionHelpers.ts";
 import { usePlaybackSession } from "../player/usePlaybackSession.ts";
-import { SkipSegment } from "./SkipSegment.tsx";
 import { useSubtitleTrack } from "../player/useSubtitleTrack.ts";
 import { formatVideoPlaybackError } from "../player/videoError.ts";
-import { formatEpisodeCode } from "./EpisodeList.tsx";
-import { FallbackTraceDrawer } from "./FallbackTraceDrawer.tsx";
-import { primaryTitle } from "./MediaCard.tsx";
-import { WatchTogetherBar } from "./WatchTogetherBar.tsx";
-import { PlayerTimeline } from "./PlayerTimeline.tsx";
-import { VersionPicker } from "./VersionPicker.tsx";
+import { findActiveSegment } from "./SkipSegment.tsx";
+import { PlayerHudOverlay, type ActivePopover } from "./player/PlayerHudOverlay.tsx";
+import { PlayerOverlays } from "./player/PlayerOverlays.tsx";
 
 const PROGRESS_HEARTBEAT_MS = 10_000;
 
@@ -40,12 +38,17 @@ export interface PlayerViewProps {
   profileId: string;
   media: CanonicalMedia;
   episode?: EpisodeMetadata;
+  nextEpisode?: EpisodeMetadata;
   initialOptionId?: string;
+  initialAcquireUncached?: boolean;
   startFromBeginning?: boolean;
   resumePositionSeconds?: number;
   mediaReady?: boolean;
   preferences?: PlaybackPreferences;
   onProgress?: (event: ReportPlaybackProgressRequest) => void;
+  onSelectEpisode?: (episode: EpisodeMetadata) => void;
+  onBack?: () => void;
+  onToast?: (text: string) => void;
 }
 
 export function PlayerView({
@@ -54,47 +57,70 @@ export function PlayerView({
   profileId,
   media,
   episode,
+  nextEpisode,
   initialOptionId,
+  initialAcquireUncached = false,
   startFromBeginning = false,
   resumePositionSeconds,
   preferences,
   mediaReady = true,
   onProgress,
+  onSelectEpisode,
+  onBack,
+  onToast,
 }: PlayerViewProps) {
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [duration, setDuration] = useState(0);
+  const lastSubtitleRef = useRef<string>("");
 
-  const [following, setFollowing] = useState(false);
+  const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
-  const [showTrace, setShowTrace] = useState(false);
+  const [bufferedEnd, setBufferedEnd] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [buffering, setBuffering] = useState(false);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [activePopover, setActivePopover] = useState<ActivePopover>(null);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [showStats, setShowStats] = useState(false);
+  const [localToast, setLocalToast] = useState<string | null>(null);
+
+  const [assStyling, setAssStyling] = useState(true);
+  const [subtitleDelay, setSubtitleDelay] = useState(0);
+  const [autoNext, setAutoNext] = useState(true);
+  const [autoSkipIntro, setAutoSkipIntro] = useState(Boolean(preferences?.autoSkipIntro));
+  const [autoSkipOutro, setAutoSkipOutro] = useState(Boolean(preferences?.autoSkipOutro));
+  const [upNextDismissed, setUpNextDismissed] = useState(false);
+
+  const [room, setRoom] = useState<WatchTogetherRoom | undefined>();
+  const [following, setFollowing] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
+
+  const showTransientToast = useCallback(
+    (msg: string) => {
+      if (onToast) onToast(msg);
+      else {
+        setLocalToast(msg);
+        window.setTimeout(() => setLocalToast((p) => (p === msg ? null : p)), 3000);
+      }
+    },
+    [onToast],
+  );
 
   const canonicalMediaId = media.ref?.canonicalId ?? "";
   const canonicalEpisodeId = episode?.episodeRef?.canonicalEpisodeId;
-  const {
-    playback,
-    selectedSubtitleId,
-    setSelectedSubtitleId,
-    loading,
-    error,
-    demuxed,
-    selectVersion,
-    recoverVideoError,
-    resumePlayback,
-    isCurrent,
-    stop,
-    finish,
-    restart,
-    replay,
-  } = usePlaybackSession(client, {
+  const session = usePlaybackSession(client, {
     profileId,
     canonicalMediaId,
     canonicalEpisodeId,
     initialOptionId,
+    initialAcquireUncached,
     mediaReady,
     videoRef,
+    onFailover: showTransientToast,
   });
-  useImperativeHandle(ref, () => ({ stop }), [stop]);
+  const { playback, selectedSubtitleId, setSelectedSubtitleId, restart } = session;
+  useImperativeHandle(ref, () => ({ stop: session.stop }), [session.stop]);
+
   const activeSessionId = playback?.primaryStream?.sessionId ?? "";
   const streamUrl = playback?.primaryStream?.streamUrl;
 
@@ -102,28 +128,33 @@ export function PlayerView({
     if (restart !== "Retry") setVideoError(null);
     setDuration(0);
     setCurrentTime(0);
+    setBufferedEnd(0);
+    setUpNextDismissed(false);
   }, [streamUrl, restart]);
 
+  useEffect(() => {
+    if (selectedSubtitleId) lastSubtitleRef.current = selectedSubtitleId;
+  }, [selectedSubtitleId]);
+
   const selectedTrack = useMemo(
-    () =>
-      (playback?.subtitles ?? []).find((t) => t.trackId === selectedSubtitleId),
+    () => (playback?.subtitles ?? []).find((t) => t.trackId === selectedSubtitleId),
     [playback, selectedSubtitleId],
   );
 
-  const { subtitleBlobUrl, displayedCue, subtitleError } = useSubtitleTrack(
+  const { subtitleBlobUrl, displayedCue, subtitleError, assActive } = useSubtitleTrack(
     client,
     profileId,
     selectedTrack,
     videoRef,
     currentTime,
     playback?.fontUrls,
+    { preferPlainText: !assStyling, delaySeconds: subtitleDelay },
   );
 
   const reportProgress = useCallback(
     (paused: boolean) => {
-      if (!activeSessionId || !isCurrent(activeSessionId) || !canonicalMediaId || !profileId) return;
+      if (!activeSessionId || !session.isCurrent(activeSessionId) || !canonicalMediaId || !profileId) return;
       const el = videoRef.current;
-      // Switching src can emit pause after the browser has reset the clock.
       if (!el || !el.readyState || !Number.isFinite(el.duration) || el.duration <= 0) return;
       onProgress?.({
         profileId,
@@ -137,259 +168,227 @@ export function PlayerView({
         recordedAt: new Date().toISOString(),
       });
     },
-    [
-      activeSessionId,
-      isCurrent,
-      canonicalMediaId,
-      canonicalEpisodeId,
-      onProgress,
-      profileId,
-    ],
+    [activeSessionId, session.isCurrent, canonicalMediaId, canonicalEpisodeId, onProgress, profileId],
   );
 
-  // Periodic 10s progress heartbeat while playing
   useEffect(() => {
     if (!activeSessionId) return;
     const timer = window.setInterval(() => {
       const el = videoRef.current;
-      if (el && !el.paused && !el.ended) {
-        void reportProgress(false);
-      }
+      if (el && !el.paused && !el.ended) void reportProgress(false);
     }, PROGRESS_HEARTBEAT_MS);
     return () => window.clearInterval(timer);
   }, [activeSessionId, reportProgress]);
 
+  const holdHudOpen =
+    !playing || buffering || scrubbing || Boolean(activePopover) ||
+    versionsOpen || Boolean(restart) || Boolean(session.error) || Boolean(videoError);
+  const { hudVisible, revealHud } = useHudVisibility(holdHudOpen);
+  const mediaControls = usePlayerMediaControls({
+    stageRef, videoRef, duration, restart, setCurrentTime, revealHud,
+  });
+
+  const toggleSubtitlesShortcut = useCallback(() => {
+    if (selectedSubtitleId) {
+      lastSubtitleRef.current = selectedSubtitleId;
+      setSelectedSubtitleId("");
+      showTransientToast("Subtitles off");
+    } else {
+      const next = lastSubtitleRef.current || playback?.subtitles?.[0]?.trackId || "";
+      if (next) {
+        setSelectedSubtitleId(next);
+        showTransientToast("Subtitles on");
+      }
+    }
+    revealHud();
+  }, [selectedSubtitleId, playback, setSelectedSubtitleId, showTransientToast, revealHud]);
+
+  const handleRoomChange = useCallback(
+    (nextRoom: WatchTogetherRoom | undefined, nextFollowing: boolean) => {
+      setRoom(nextRoom);
+      setFollowing(nextFollowing);
+    },
+    [],
+  );
+
+  usePlayerHotkeys({
+    videoRef, playback, currentTime, following,
+    volume: mediaControls.volume, muted: mediaControls.muted,
+    versionsOpen, activePopover, showStats,
+    onTogglePlay: mediaControls.togglePlay,
+    onSkipBy: mediaControls.skipBy,
+    onChangeVolume: mediaControls.changeVolume,
+    onToggleMute: mediaControls.toggleMute,
+    onToggleFullscreen: mediaControls.toggleFullscreen,
+    onToggleSubtitles: toggleSubtitlesShortcut,
+    onOpenVersions: () => { setActivePopover(null); setVersionsOpen(true); },
+    onToggleStats: () => setShowStats((prev) => !prev),
+    onClosePopover: () => setActivePopover(null),
+    onCloseStats: () => setShowStats(false),
+    onBack,
+    onRevealHud: revealHud,
+  });
+
+  const pipSupported = typeof document !== "undefined" && Boolean(document.pictureInPictureEnabled);
+  const activeSegment = findActiveSegment(playback?.segments, currentTime);
+  const inOutro =
+    activeSegment?.kind === "MEDIA_SEGMENT_KIND_OUTRO" ||
+    activeSegment?.kind === "MEDIA_SEGMENT_KIND_CREDITS";
+  const showUpNext =
+    Boolean(nextEpisode && onSelectEpisode) &&
+    !upNextDismissed &&
+    !restart &&
+    duration > 0 &&
+    (inOutro || (!activeSegment && duration >= 60 && duration - currentTime <= 30));
+  const isCaching =
+    session.cacheProgress?.state === "CACHE_STATE_QUEUED" ||
+    session.cacheProgress?.state === "CACHE_STATE_CACHING";
+
+  const handleSelectOption = (option: RankedStreamOption, restartZero: boolean) => {
+    setVersionsOpen(false);
+    if (restartZero && videoRef.current) videoRef.current.currentTime = 0;
+    const isUncached =
+      option.availability === "AVAILABILITY_STATE_UNCACHED_DOWNLOAD_REQUIRED" &&
+      option.acquisitionAllowed === true;
+    session.selectVersion(option.optionId, isUncached);
+  };
+
   return (
-    <section className="panel player-panel" aria-label="Video player">
-      <div className="section-heading">
-        <div>
-          <h2>
-            {primaryTitle(media)}
-            {episode ? ` — ${formatEpisodeCode(episode)}` : ""}
-          </h2>
-          <p className="muted">
-            Renderer:{" "}
-            <strong data-testid="player-engine">
-              {demuxed ? "Matroska · MSE" : "HTML5 <video>"}
-            </strong>
-          </p>
-        </div>
-        <div className="button-row">
-          {playback?.primaryStream?.deliveryMode && (
-            <span className="pill pill-info">
-              {playback.primaryStream.deliveryMode.replace(
-                "DELIVERY_MODE_",
-                "",
-              )}
-            </span>
-          )}
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setShowTrace((prev) => !prev)}
-          >
-            {showTrace ? "Hide FallbackTrace" : "Inspect FallbackTrace"}
-          </button>
-        </div>
-      </div>
-
-      {!mediaReady ? (
-        <div
-          className="banner banner-info"
-          role="status"
-          data-testid="player-loading"
-        >
-          Loading episodes...
-        </div>
-      ) : loading ? (
-        <div
-          className="banner banner-info"
-          role="status"
-          data-testid="player-loading"
-        >
-          Negotiating stream...
-        </div>
-      ) : null}
-      {error && (
-        <div className="banner banner-error" role="alert">
-          {error}
-        </div>
-      )}
-      {videoError && (
-        <div
-          className="banner banner-error"
-          role="alert"
-          data-testid="video-playback-error"
-        >
-          {videoError}
-        </div>
-      )}
-      {subtitleError && (
-        <div className="banner banner-warn" role="status">
-          Subtitle warning: {subtitleError}
-        </div>
-      )}
-
-      <div className="player-stage">
-        <video
-          ref={videoRef}
-          data-testid="player-video"
-          className="video-surface"
-          src={streamUrl}
-          crossOrigin="anonymous"
-          hidden={Boolean(restart)}
-          controls
-          playsInline
-          onTimeUpdate={(e) => {
-            setCurrentTime(e.currentTarget.currentTime);
-          }}
-          onLoadedMetadata={(e) => {
-            setVideoError(null);
-            setDuration(
-              Number.isFinite(e.currentTarget.duration)
-                ? e.currentTarget.duration
-                : 0,
-            );
-            resumePlayback(e.currentTarget);
-            if (startFromBeginning) e.currentTarget.currentTime = 0;
-            else if (resumePositionSeconds && resumePositionSeconds > 10 && e.currentTarget.currentTime < 1 && Number.isFinite(e.currentTarget.duration) && resumePositionSeconds < e.currentTarget.duration - 5) {
-              e.currentTarget.currentTime = resumePositionSeconds;
+    <section
+      ref={stageRef}
+      className={`cinema-player${!hudVisible && playing ? " hud-hidden" : ""}`}
+      aria-label="Cinema player"
+      data-testid="cinema-player"
+      data-hud-visible={hudVisible ? "true" : "false"}
+      onPointerMove={revealHud}
+      onClick={() => (activePopover ? setActivePopover(null) : mediaControls.togglePlay())}
+      onDoubleClick={(e) => {
+        if ((e.target as HTMLElement).closest("button, input, [role='dialog'], [role='menu']")) return;
+        if (window.innerWidth < 768) {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const relX = (e.clientX - rect.left) / rect.width;
+          if (relX < 0.33) mediaControls.skipBy(-10);
+          else if (relX > 0.67) mediaControls.skipBy(10);
+          else mediaControls.togglePlay();
+        } else {
+          mediaControls.toggleFullscreen();
+        }
+      }}
+    >
+      <video
+        ref={videoRef}
+        data-testid="player-video"
+        className="cinema-video"
+        src={streamUrl}
+        crossOrigin="anonymous"
+        hidden={Boolean(restart)}
+        playsInline
+        onTimeUpdate={(e) => {
+          setCurrentTime(e.currentTarget.currentTime);
+          setBufferedEnd(computeBufferedEnd(e.currentTarget));
+        }}
+        onProgress={(e) => setBufferedEnd(computeBufferedEnd(e.currentTarget))}
+        onLoadedMetadata={(e) => {
+          setVideoError(null);
+          const dur = Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0;
+          setDuration(dur);
+          e.currentTarget.playbackRate = mediaControls.playbackRate;
+          mediaControls.readAudioTracks();
+          session.resumePlayback(e.currentTarget);
+          if (startFromBeginning) e.currentTarget.currentTime = 0;
+          else if (resumePositionSeconds && resumePositionSeconds > 10 && e.currentTarget.currentTime < 1 && dur > 0 && resumePositionSeconds < dur - 5) {
+            e.currentTarget.currentTime = resumePositionSeconds;
+          }
+        }}
+        onDurationChange={(e) => {
+          if (Number.isFinite(e.currentTarget.duration)) setDuration(e.currentTarget.duration);
+        }}
+        onWaiting={() => setBuffering(true)}
+        onCanPlay={() => setBuffering(false)}
+        onPlaying={(e) => {
+          setPlaying(true);
+          setBuffering(false);
+          if (!e.currentTarget.paused && !e.currentTarget.ended) reportProgress(false);
+        }}
+        onPause={(e) => {
+          setPlaying(false);
+          if (e.currentTarget.paused && !e.currentTarget.ended) reportProgress(true);
+        }}
+        onError={(e) => {
+          if (!streamUrl || !session.isCurrent(activeSessionId) || session.recoverVideoError()) return;
+          const mediaError = e.currentTarget.error;
+          void session.failoverStream(mapMediaErrorToReason(mediaError)).then((switched) => {
+            if (!switched) {
+              setVideoError(formatVideoPlaybackError(mediaError));
+              session.finish("Retry");
             }
-          }}
-          onDurationChange={(e) => {
-            if (Number.isFinite(e.currentTarget.duration))
-              setDuration(e.currentTarget.duration);
-          }}
-          onError={(e) => {
-            if (
-              !streamUrl ||
-              !isCurrent(activeSessionId) ||
-              recoverVideoError()
-            )
-              return;
-            setVideoError(formatVideoPlaybackError(e.currentTarget.error));
-            finish("Retry");
-          }}
-          onSeeked={(e) => {
-            setCurrentTime(e.currentTarget.currentTime);
-            if (!e.currentTarget.ended) reportProgress(e.currentTarget.paused);
-          }}
-          onPlaying={(e) => {
-            if (!e.currentTarget.paused && !e.currentTarget.ended)
-              reportProgress(false);
-          }}
-          onPause={(e) => {
-            if (e.currentTarget.paused && !e.currentTarget.ended)
-              reportProgress(true);
-          }}
-          onEnded={(e) => {
-            if (!e.currentTarget.ended || !isCurrent(activeSessionId)) return;
-            reportProgress(true);
-            finish("Replay");
-          }}
-        >
-          {subtitleBlobUrl && selectedTrack && (
-            <track
-              key={subtitleBlobUrl}
-              kind="subtitles"
-              default
-              src={subtitleBlobUrl}
-              label={selectedTrack.label || selectedTrack.language}
-              srcLang={selectedTrack.language || "en"}
-            />
-          )}
-        </video>
-
-        {restart && (
-          <button
-            type="button"
-            className="btn btn-primary player-replay"
-            data-testid="player-replay"
-            disabled={loading}
-            onClick={replay}
-          >
-            {restart}
-          </button>
-        )}
-
-        {displayedCue && (
-          <div
-            className="subtitle-cue-banner"
-            data-testid="active-subtitle-cue"
-            aria-live="polite"
-          >
-            {displayedCue}
-          </div>
-        )}
-
-        {!following && playback?.segments && (
-          <SkipSegment
-            key={activeSessionId}
-            videoRef={videoRef}
-            segments={playback.segments}
-            preferences={preferences}
-            currentTime={currentTime}
+          });
+        }}
+        onSeeked={(e) => {
+          setCurrentTime(e.currentTarget.currentTime);
+          if (!e.currentTarget.ended) reportProgress(e.currentTarget.paused);
+        }}
+        onEnded={(e) => {
+          setPlaying(false);
+          if (!e.currentTarget.ended || !session.isCurrent(activeSessionId)) return;
+          reportProgress(true);
+          session.finish("Replay");
+        }}
+      >
+        {subtitleBlobUrl && selectedTrack && (
+          <track
+            key={subtitleBlobUrl}
+            kind="subtitles"
+            default
+            src={subtitleBlobUrl}
+            label={selectedTrack.label || selectedTrack.language}
+            srcLang={selectedTrack.language || "en"}
           />
         )}
-      </div>
+      </video>
 
-      {duration > 0 && playback && (
-        <PlayerTimeline
-          duration={duration}
-          currentTime={currentTime}
-          chapters={playback.chapters}
-          trickplay={playback.trickplay}
-          onSeek={(time) => {
-            if (videoRef.current) videoRef.current.currentTime = time;
-          }}
-        />
-      )}
+      <PlayerHudOverlay
+        media={media} episode={episode} nextEpisode={nextEpisode} playback={playback}
+        visible={hudVisible} playing={playing} currentTime={currentTime} duration={duration}
+        bufferedEnd={bufferedEnd} volume={mediaControls.volume} muted={mediaControls.muted}
+        fullscreen={mediaControls.fullscreen} pipSupported={pipSupported}
+        activePopover={activePopover} room={room} onBack={onBack}
+        onTogglePlay={mediaControls.togglePlay} onSeek={mediaControls.seekTo}
+        onSkipBy={mediaControls.skipBy}
+        onNextEpisode={nextEpisode && onSelectEpisode ? () => onSelectEpisode(nextEpisode) : undefined}
+        onToggleMute={mediaControls.toggleMute} onChangeVolume={mediaControls.changeVolume}
+        onOpenVersions={() => { setActivePopover(null); setVersionsOpen(true); }}
+        onTogglePopover={(pop) => setActivePopover((p) => (p === pop ? null : pop))}
+        onTogglePip={mediaControls.togglePip} onToggleFullscreen={mediaControls.toggleFullscreen}
+        onScrubStateChange={setScrubbing} onInteract={revealHud}
+      />
 
-      <div className="player-controls-row">
-        <label className="field inline-field">
-          <span>Subtitle Track</span>
-          <select
-            data-testid="subtitle-select"
-            value={selectedSubtitleId}
-            onChange={(e) => setSelectedSubtitleId(e.target.value)}
-          >
-            <option value="">Off</option>
-            {(playback?.subtitles ?? []).map((track) => (
-              <option key={track.trackId} value={track.trackId}>
-                {track.label} ({track.language} ·{" "}
-                {(track.format || "text").toUpperCase()})
-              </option>
-            ))}
-          </select>
-        </label>
-
-        {playback && (
-          <VersionPicker
-            key={JSON.stringify([
-              profileId,
-              canonicalMediaId,
-              canonicalEpisodeId,
-            ])}
-            playback={playback}
-            disabled={loading}
-            onChoose={selectVersion}
-          />
-        )}
-      </div>
-
-      {activeSessionId && (
-        <WatchTogetherBar
-          key={[profileId, canonicalMediaId, canonicalEpisodeId].join(":")}
-          client={client}
-          profileId={profileId}
-          canonicalMediaId={canonicalMediaId}
-          canonicalEpisodeId={canonicalEpisodeId}
-          videoRef={videoRef}
-          onFollowing={setFollowing}
-        />
-      )}
-
-      {showTrace && <FallbackTraceDrawer trace={playback?.trace} />}
+      <PlayerOverlays
+        client={client} profileId={profileId} media={media} episode={episode}
+        nextEpisode={nextEpisode} canonicalMediaId={canonicalMediaId}
+        canonicalEpisodeId={canonicalEpisodeId} activeSessionId={activeSessionId}
+        videoRef={videoRef} session={session}
+        mediaReady={mediaReady} buffering={buffering} isCaching={isCaching}
+        restart={restart} videoError={videoError} subtitleError={subtitleError}
+        displayedCue={displayedCue} localToast={localToast}
+        preferences={preferences}
+        hudVisible={hudVisible} playing={playing} currentTime={currentTime}
+        duration={duration} bufferedEnd={bufferedEnd} playbackRate={mediaControls.playbackRate}
+        following={following} showUpNext={showUpNext} assActive={assActive}
+        assStyling={assStyling} subtitleDelay={subtitleDelay} autoNext={autoNext}
+        autoSkipIntro={autoSkipIntro} autoSkipOutro={autoSkipOutro}
+        audioTracks={mediaControls.audioTracks} activePopover={activePopover}
+        versionsOpen={versionsOpen} showStats={showStats}
+        onChangePlaybackRate={mediaControls.changePlaybackRate}
+        onToggleAutoNext={setAutoNext} onToggleAutoSkipIntro={setAutoSkipIntro}
+        onToggleAutoSkipOutro={setAutoSkipOutro} onToggleAssStyling={setAssStyling}
+        onChangeSubtitleDelay={setSubtitleDelay} onSelectAudioTrack={mediaControls.selectAudioTrack}
+        onSelectEpisode={onSelectEpisode} onDismissUpNext={() => setUpNextDismissed(true)}
+        onOpenVersions={() => setVersionsOpen(true)} onCloseVersions={() => setVersionsOpen(false)}
+        onSelectOption={handleSelectOption} onClosePopover={() => setActivePopover(null)}
+        onToggleStats={() => setShowStats((prev) => !prev)} onCloseStats={() => setShowStats(false)}
+        onRoomChange={handleRoomChange} onToast={showTransientToast}
+      />
     </section>
   );
 }

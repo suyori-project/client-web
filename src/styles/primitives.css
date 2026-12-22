@@ -54,13 +54,13 @@
 }
 
 .action-pill-danger {
-  background: #f871711f;
+  background: var(--suyori-danger-bg);
   color: var(--suyori-status-dropped);
-  border: 1px solid #f871714d;
+  border: 1px solid var(--suyori-danger-border);
 }
 
 .action-pill-danger:hover:not(:disabled) {
-  background: #f8717133;
+  background: var(--suyori-danger-bg-hover);
 }
 
 .action-pill-sm {
@@ -115,9 +115,9 @@
 }
 
 .btn-danger {
-  background: #f871711f;
+  background: var(--suyori-danger-bg);
   color: var(--suyori-status-dropped);
-  border-color: #f871714d;
+  border-color: var(--suyori-danger-border);
 }
 
 .btn-sm {
@@ -229,7 +229,7 @@
 .badge-pill-accent {
   background: var(--suyori-brand-accent-muted);
   color: var(--suyori-brand-accent-hover);
-  border-color: #38bdf84d;
+  border-color: var(--suyori-accent-border);
 }
 
 .status-dot {
@@ -254,20 +254,20 @@
 }
 
 .banner-info {
-  background: #38bdf814;
-  border-color: #38bdf833;
+  background: var(--suyori-banner-info-bg);
+  border-color: var(--suyori-banner-info-border);
   color: var(--suyori-brand-accent-hover);
 }
 
 .banner-warn {
-  background: #fbbf2414;
-  border-color: #fbbf2433;
+  background: var(--suyori-banner-warn-bg);
+  border-color: var(--suyori-banner-warn-border);
   color: var(--suyori-badge-hdr-fg);
 }
 
 .banner-error {
-  background: #f8717114;
-  border-color: #f8717138;
+  background: var(--suyori-banner-error-bg);
+  border-color: var(--suyori-banner-error-border);
   color: var(--suyori-status-dropped);
 }
 
@@ -287,7 +287,7 @@
 .pill-info {
   background: var(--suyori-brand-accent-muted);
   color: var(--suyori-brand-accent-hover);
-  border-color: #38bdf84d;
+  border-color: var(--suyori-accent-border);
 }
 
 .pill-neutral {

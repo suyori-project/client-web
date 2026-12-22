@@ -10,22 +10,13 @@ const LABELS = {
   MEDIA_SEGMENT_KIND_UNSPECIFIED: "Skip Segment",
 };
 
-interface SkipSegmentProps {
-  videoRef: RefObject<HTMLVideoElement | null>;
-  segments: MediaSegment[];
-  preferences?: PlaybackPreferences;
-  currentTime: number;
-}
-
-export function SkipSegment({
-  videoRef,
-  segments,
-  preferences,
-  currentTime,
-}: SkipSegmentProps) {
-  const skipped = useRef(new Set<MediaSegment>());
+export function findActiveSegment(
+  segments: MediaSegment[] | undefined,
+  currentTime: number,
+): MediaSegment | undefined {
+  if (!segments?.length) return undefined;
   // ProtoJSON omits a zero start time.
-  const segment = segments.find((s) => {
+  return segments.find((s) => {
     const start = s.startSeconds ?? 0;
     return (
       Number.isFinite(start) &&
@@ -35,21 +26,50 @@ export function SkipSegment({
       currentTime < s.endSeconds
     );
   });
+}
 
-  function seek(video: HTMLVideoElement, target: MediaSegment) {
-    video.currentTime = Number.isFinite(video.duration)
-      ? Math.min(target.endSeconds, video.duration)
-      : target.endSeconds;
-  }
+export function seekPastSegment(
+  video: HTMLVideoElement,
+  target: MediaSegment,
+): void {
+  video.currentTime = Number.isFinite(video.duration)
+    ? Math.min(target.endSeconds, video.duration)
+    : target.endSeconds;
+}
+
+interface SkipSegmentProps {
+  videoRef: RefObject<HTMLVideoElement | null>;
+  segments: MediaSegment[];
+  preferences?: PlaybackPreferences;
+  currentTime: number;
+  autoSkipIntroOverride?: boolean;
+  autoSkipOutroOverride?: boolean;
+  hudVisible?: boolean;
+  showKeycap?: boolean;
+}
+
+export function SkipSegment({
+  videoRef,
+  segments,
+  preferences,
+  currentTime,
+  autoSkipIntroOverride,
+  autoSkipOutroOverride,
+  hudVisible = false,
+  showKeycap = false,
+}: SkipSegmentProps) {
+  const skipped = useRef(new Set<MediaSegment>());
+  const segment = findActiveSegment(segments, currentTime);
+
+  const autoSkipIntro = autoSkipIntroOverride ?? preferences?.autoSkipIntro;
+  const autoSkipOutro = autoSkipOutroOverride ?? preferences?.autoSkipOutro;
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !segment || skipped.current.has(segment)) return;
     const automatic =
-      (segment.kind === "MEDIA_SEGMENT_KIND_INTRO" &&
-        preferences?.autoSkipIntro) ||
-      (segment.kind === "MEDIA_SEGMENT_KIND_OUTRO" &&
-        preferences?.autoSkipOutro);
+      (segment.kind === "MEDIA_SEGMENT_KIND_INTRO" && autoSkipIntro) ||
+      (segment.kind === "MEDIA_SEGMENT_KIND_OUTRO" && autoSkipOutro);
     if (!automatic) return;
     // A deliberate rewind into this segment should let the viewer watch it.
     function skipOnce() {
@@ -63,24 +83,30 @@ export function SkipSegment({
       )
         return;
       skipped.current.add(segment);
-      seek(video, segment);
+      seekPastSegment(video, segment);
     }
     skipOnce();
     video.addEventListener("playing", skipOnce);
     return () => video.removeEventListener("playing", skipOnce);
-  }, [preferences, segment, videoRef]);
+  }, [autoSkipIntro, autoSkipOutro, segment, videoRef]);
 
   if (!segment) return null;
   return (
     <button
       type="button"
       data-testid="skip-segment"
-      className="skip-segment-btn"
-      onClick={() => {
-        if (videoRef.current) seek(videoRef.current, segment);
+      className={`skip-segment-pill${hudVisible ? " hud-up" : ""}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (videoRef.current) seekPastSegment(videoRef.current, segment);
       }}
     >
-      {LABELS[segment.kind] ?? "Skip Segment"}
+      <span>{LABELS[segment.kind] ?? "Skip Segment"}</span>
+      {showKeycap && (
+        <kbd className="skip-segment-keycap" aria-hidden="true">
+          S
+        </kbd>
+      )}
     </button>
   );
 }

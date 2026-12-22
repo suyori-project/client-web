@@ -21,7 +21,7 @@ import {
 } from "./components/settings/SettingsModal.tsx";
 import { MobileBottomBar } from "./components/shell/MobileBottomBar.tsx";
 import { NavigationRail } from "./components/shell/NavigationRail.tsx";
-import { ArrowLeftIcon, SuyoriLogo } from "./ui/Icons.tsx";
+import { SuyoriLogo } from "./ui/Icons.tsx";
 import { ToastHost } from "./ui/Toast.tsx";
 import { useToasts } from "./hooks/useToasts.ts";
 import { StatusBanners } from "./components/shell/StatusBanners.tsx";
@@ -288,35 +288,37 @@ function Viewer({
         )}
 
         {activeProfile && isPlayer && selectedMedia && (
-          <div className="player-shell">
-            <div className="player-shell-top">
-              <button
-                type="button"
-                className="action-pill action-pill-secondary action-pill-sm"
-                data-testid="player-back-button"
-                onClick={() => setRoute("detail")}
-              >
-                <ArrowLeftIcon size={16} />
-                <span>Back to details</span>
-              </button>
-            </div>
-            <PlayerView
-              ref={player}
-              client={session.client}
-              profileId={activeProfile.profileId}
-              preferences={activeProfile.playbackPreferences}
-              media={selectedMedia}
-              episode={selectedEpisode}
-              initialOptionId={playback.selectedOptionId}
-              startFromBeginning={playback.startFromBeginning}
-              resumePositionSeconds={playback.getResumePosition(
-                selectedMedia,
-                selectedEpisode,
-              )}
-              mediaReady={detail.status === "ready"}
-              onProgress={playback.recordProgress}
-            />
-          </div>
+          <PlayerView
+            ref={player}
+            client={session.client}
+            profileId={activeProfile.profileId}
+            preferences={activeProfile.playbackPreferences}
+            media={selectedMedia}
+            episode={selectedEpisode}
+            nextEpisode={(() => {
+              if (!selectedEpisode || episodes.length === 0) return undefined;
+              const idx = episodes.findIndex(
+                (ep) =>
+                  ep.episodeRef?.canonicalEpisodeId ===
+                  selectedEpisode.episodeRef?.canonicalEpisodeId,
+              );
+              return idx >= 0 && idx + 1 < episodes.length
+                ? episodes[idx + 1]
+                : undefined;
+            })()}
+            initialOptionId={playback.selectedOptionId}
+            initialAcquireUncached={playback.acquireUncached}
+            startFromBeginning={playback.startFromBeginning}
+            resumePositionSeconds={playback.getResumePosition(
+              selectedMedia,
+              selectedEpisode,
+            )}
+            mediaReady={detail.status === "ready"}
+            onProgress={playback.recordProgress}
+            onSelectEpisode={(ep) => void playback.startPlayback(selectedMedia, ep)}
+            onBack={() => setRoute("detail")}
+            onToast={pushToast}
+          />
         )}
 
         {!activeProfile && !session.profileError && (

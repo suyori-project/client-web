@@ -1,0 +1,286 @@
+import type { RefObject } from "react";
+import type { SuyoriConnectClient } from "../../api/connectClient.ts";
+import type {
+  CanonicalMedia,
+  EpisodeMetadata,
+  PlaybackPreferences,
+  RankedStreamOption,
+  WatchTogetherRoom,
+} from "../../api/types.ts";
+import type { usePlaybackSession } from "../../player/usePlaybackSession.ts";
+import { SkipSegment } from "../SkipSegment.tsx";
+import type { ActivePopover } from "./PlayerHudOverlay.tsx";
+import { PlayerSettingsMenu } from "./PlayerSettingsMenu.tsx";
+import { StatsForNerdsPopover } from "./StatsForNerdsPopover.tsx";
+import { StreamSelectorModal } from "./StreamSelectorModal.tsx";
+import {
+  TrackPickerPopover,
+  type BrowserAudioTrack,
+} from "./TrackPickerPopover.tsx";
+import { UpNextCard } from "./UpNextCard.tsx";
+import { WatchTogetherPopover } from "./WatchTogetherPopover.tsx";
+
+export interface PlayerOverlaysProps {
+  client: SuyoriConnectClient;
+  profileId: string;
+  media: CanonicalMedia;
+  episode?: EpisodeMetadata;
+  nextEpisode?: EpisodeMetadata;
+  canonicalMediaId: string;
+  canonicalEpisodeId?: string;
+  activeSessionId: string;
+  videoRef: RefObject<HTMLVideoElement | null>;
+  session: ReturnType<typeof usePlaybackSession>;
+  mediaReady: boolean;
+  buffering: boolean;
+  isCaching: boolean;
+  restart: string | null;
+  videoError: string | null;
+  subtitleError: string | null;
+  displayedCue: string;
+  localToast: string | null;
+  preferences?: PlaybackPreferences;
+  hudVisible: boolean;
+  playing: boolean;
+  currentTime: number;
+  duration: number;
+  bufferedEnd: number;
+  playbackRate: number;
+  following: boolean;
+  showUpNext: boolean;
+  assActive: boolean;
+  assStyling: boolean;
+  subtitleDelay: number;
+  autoNext: boolean;
+  autoSkipIntro: boolean;
+  autoSkipOutro: boolean;
+  audioTracks: BrowserAudioTrack[];
+  activePopover: ActivePopover;
+  versionsOpen: boolean;
+  showStats: boolean;
+  onChangePlaybackRate: (rate: number) => void;
+  onToggleAutoNext: (enabled: boolean) => void;
+  onToggleAutoSkipIntro: (enabled: boolean) => void;
+  onToggleAutoSkipOutro: (enabled: boolean) => void;
+  onToggleAssStyling: (enabled: boolean) => void;
+  onChangeSubtitleDelay: (delay: number) => void;
+  onSelectAudioTrack: (id: string) => void;
+  onSelectEpisode?: (episode: EpisodeMetadata) => void;
+  onDismissUpNext: () => void;
+  onOpenVersions: () => void;
+  onCloseVersions: () => void;
+  onSelectOption: (option: RankedStreamOption, startFromBeginning: boolean) => void;
+  onClosePopover: () => void;
+  onToggleStats: () => void;
+  onCloseStats: () => void;
+  onRoomChange: (room: WatchTogetherRoom | undefined, following: boolean) => void;
+  onToast: (text: string) => void;
+}
+
+export function PlayerOverlays({
+  client,
+  profileId,
+  media,
+  episode,
+  nextEpisode,
+  canonicalMediaId,
+  canonicalEpisodeId,
+  activeSessionId,
+  videoRef,
+  session,
+  mediaReady,
+  buffering,
+  isCaching,
+  restart,
+  videoError,
+  subtitleError,
+  displayedCue,
+  localToast,
+  preferences,
+  hudVisible,
+  playing,
+  currentTime,
+  duration,
+  bufferedEnd,
+  playbackRate,
+  following,
+  showUpNext,
+  assActive,
+  assStyling,
+  subtitleDelay,
+  autoNext,
+  autoSkipIntro,
+  autoSkipOutro,
+  audioTracks,
+  activePopover,
+  versionsOpen,
+  showStats,
+  onChangePlaybackRate,
+  onToggleAutoNext,
+  onToggleAutoSkipIntro,
+  onToggleAutoSkipOutro,
+  onToggleAssStyling,
+  onChangeSubtitleDelay,
+  onSelectAudioTrack,
+  onSelectEpisode,
+  onDismissUpNext,
+  onOpenVersions,
+  onCloseVersions,
+  onSelectOption,
+  onClosePopover,
+  onToggleStats,
+  onCloseStats,
+  onRoomChange,
+  onToast,
+}: PlayerOverlaysProps) {
+  const { playback, selectedSubtitleId, setSelectedSubtitleId } = session;
+
+  return (
+    <>
+      {displayedCue && !assActive && (
+        <div className={`subtitle-cue-banner${hudVisible ? " hud-up" : ""}`} data-testid="active-subtitle-cue" aria-live="polite">
+          {displayedCue}
+        </div>
+      )}
+
+      {(!mediaReady || (session.loading && !isCaching) || buffering) && !session.error && !videoError && !restart && (
+        <div className="cinema-center-status" role="status" data-testid="player-loading">
+          <div className="cinema-spinner" aria-hidden="true" />
+          <span className="sr-only">{!mediaReady ? "Loading episodes..." : "Loading stream..."}</span>
+        </div>
+      )}
+
+      {isCaching && (
+        <div className="cinema-cache-pill" role="status" data-testid="cache-progress-pill" onClick={(e) => e.stopPropagation()}>
+          <span className="tabular">Preparing stream… {Math.round(session.cacheProgress?.progressPercent ?? 0)}%</span>
+          <div className="cinema-cache-bar" aria-hidden="true">
+            <div className="cinema-cache-bar-fill" style={{ width: `${Math.min(100, Math.max(4, session.cacheProgress?.progressPercent ?? 0))}%` }} />
+          </div>
+          <button type="button" className="action-pill action-pill-ghost action-pill-sm" onClick={session.cancelAcquisition}>Cancel</button>
+        </div>
+      )}
+
+      {(session.error || videoError || restart) && (
+        <div className="cinema-recovery-overlay" onClick={(e) => e.stopPropagation()}>
+          {session.error && <div className="banner banner-error" role="alert">{session.error}</div>}
+          {videoError && <div className="banner banner-error" role="alert" data-testid="video-playback-error">{videoError}</div>}
+          <div className="button-row" style={{ justifyContent: "center" }}>
+            {restart && (
+              <button type="button" className="action-pill action-pill-primary" data-testid="player-replay" disabled={session.loading} onClick={session.replay}>
+                {restart}
+              </button>
+            )}
+            {(session.error || videoError) && (
+              <button type="button" className="action-pill action-pill-secondary" onClick={onOpenVersions}>Choose version</button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {subtitleError && <div className="cinema-inline-toast" role="status">{subtitleError}</div>}
+      {localToast && <div className="cinema-inline-toast" role="status" data-testid="player-toast">{localToast}</div>}
+
+      {!following && !showUpNext && !activePopover && !versionsOpen && playback?.segments && (
+        <SkipSegment
+          key={activeSessionId}
+          videoRef={videoRef}
+          segments={playback.segments}
+          preferences={preferences}
+          autoSkipIntroOverride={autoSkipIntro}
+          autoSkipOutroOverride={autoSkipOutro}
+          currentTime={currentTime}
+          hudVisible={hudVisible}
+          showKeycap
+        />
+      )}
+
+      {showUpNext && !activePopover && !versionsOpen && nextEpisode && onSelectEpisode && (
+        <UpNextCard
+          media={media}
+          nextEpisode={nextEpisode}
+          autoNext={autoNext}
+          playing={playing}
+          hudVisible={hudVisible}
+          onPlayNext={onSelectEpisode}
+          onDismiss={onDismissUpNext}
+        />
+      )}
+
+      {activePopover === "tracks" && (
+        <TrackPickerPopover
+          subtitles={playback?.subtitles ?? []}
+          selectedSubtitleId={selectedSubtitleId}
+          onSelectSubtitle={setSelectedSubtitleId}
+          assStyling={assStyling}
+          onToggleAssStyling={onToggleAssStyling}
+          subtitleDelay={subtitleDelay}
+          onChangeSubtitleDelay={onChangeSubtitleDelay}
+          audioTracks={audioTracks}
+          onSelectAudioTrack={onSelectAudioTrack}
+          audioSummary={playback?.primaryStream?.audioCodec?.toUpperCase()}
+          onOpenVersions={onOpenVersions}
+          onClose={onClosePopover}
+        />
+      )}
+
+      {activePopover === "settings" && (
+        <PlayerSettingsMenu
+          playbackRate={playbackRate}
+          onChangePlaybackRate={onChangePlaybackRate}
+          autoNext={autoNext}
+          onToggleAutoNext={onToggleAutoNext}
+          autoSkipIntro={autoSkipIntro}
+          onToggleAutoSkipIntro={onToggleAutoSkipIntro}
+          autoSkipOutro={autoSkipOutro}
+          onToggleAutoSkipOutro={onToggleAutoSkipOutro}
+          assStyling={assStyling}
+          onToggleAssStyling={onToggleAssStyling}
+          subtitleDelay={subtitleDelay}
+          onChangeSubtitleDelay={onChangeSubtitleDelay}
+          showStats={showStats}
+          onToggleStats={onToggleStats}
+          onClose={onClosePopover}
+        />
+      )}
+
+      {activeSessionId && (
+        <WatchTogetherPopover
+          open={activePopover === "watchTogether"}
+          client={client}
+          profileId={profileId}
+          canonicalMediaId={canonicalMediaId}
+          canonicalEpisodeId={canonicalEpisodeId}
+          videoRef={videoRef}
+          onRoomChange={onRoomChange}
+          onToast={onToast}
+          onClose={onClosePopover}
+        />
+      )}
+
+      {showStats && (
+        <StatsForNerdsPopover
+          playback={playback}
+          demuxed={session.demuxed}
+          assActive={assActive}
+          bufferedAheadSeconds={Math.max(0, bufferedEnd - currentTime)}
+          currentTime={currentTime}
+          duration={duration}
+          playbackRate={playbackRate}
+          onClose={onCloseStats}
+        />
+      )}
+
+      <StreamSelectorModal
+        open={versionsOpen}
+        client={client}
+        profileId={profileId}
+        media={media}
+        episode={episode}
+        selectedOptionId={playback?.selectedOptionId}
+        resumePositionSeconds={currentTime > 10 ? currentTime : undefined}
+        onClose={onCloseVersions}
+        onSelectOption={onSelectOption}
+      />
+    </>
+  );
+}

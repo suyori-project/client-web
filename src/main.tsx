@@ -13,6 +13,8 @@ import "./styles/detail.css";
 import "./styles/episodes.css";
 import "./styles/stream-selector.css";
 import "./styles/playback.css";
+import "./styles/player-timeline.css";
+import "./styles/player-popovers.css";
 
 const rootEl = document.getElementById("root");
 if (rootEl) {
