@@ -17,7 +17,7 @@ export interface TimelineProps {
   trickplay?: TrickplaySheet;
   onSeek: (time: number) => void;
   onScrubStateChange?: (scrubbing: boolean) => void;
-  showControlsRow?: boolean;
+  onHoverStateChange?: (hovering: boolean) => void;
 }
 
 export function PlayerTimeline({
@@ -29,7 +29,7 @@ export function PlayerTimeline({
   trickplay,
   onSeek,
   onScrubStateChange,
-  showControlsRow = true,
+  onHoverStateChange,
 }: TimelineProps) {
   const [hover, setHover] = useState<number | null>(null);
   const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
@@ -51,7 +51,6 @@ export function PlayerTimeline({
     }))
     .filter((s) => safeDuration > 0 && s.end > s.start);
 
-  const active = marks.filter((mark) => currentTime >= mark.start).at(-1);
   const hoveredChapter =
     hover !== null ? marks.filter((m) => hover >= m.start).at(-1) : undefined;
 
@@ -68,10 +67,14 @@ export function PlayerTimeline({
             className="timeline-buffer-fill"
             style={{ width: pct(bufferedEnd) }}
           />
+          <div
+            className="timeline-played-fill"
+            style={{ width: pct(currentTime) }}
+          />
           {skipRanges.map((seg) => (
             <div
               key={seg.key}
-              className="timeline-skip-segment"
+              className={`timeline-skip-segment${currentTime >= seg.end ? " passed" : ""}`}
               data-testid="skip-segment-marker"
               style={{
                 left: pct(seg.start),
@@ -79,10 +82,6 @@ export function PlayerTimeline({
               }}
             />
           ))}
-          <div
-            className="timeline-played-fill"
-            style={{ width: pct(currentTime) }}
-          />
           <div
             className="timeline-thumb"
             style={{ left: pct(currentTime) }}
@@ -111,16 +110,21 @@ export function PlayerTimeline({
                 Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)) *
                   safeDuration,
               );
+              onHoverStateChange?.(true);
             }
           }}
           onPointerLeave={() => {
             setHover(null);
+            onHoverStateChange?.(false);
             onScrubStateChange?.(false);
           }}
           onKeyUp={(e) => {
             if (safeDuration) setHover(e.currentTarget.valueAsNumber);
           }}
-          onBlur={() => setHover(null)}
+          onBlur={() => {
+            setHover(null);
+            onHoverStateChange?.(false);
+          }}
         />
 
         {marks.map(({ start, name }, i) => (
@@ -162,35 +166,6 @@ export function PlayerTimeline({
           </output>
         )}
       </div>
-
-      {showControlsRow && (
-        <div className="player-controls-row">
-          <span className="timeline-time tabular">
-            {formatTimestamp(currentTime)} / {formatTimestamp(safeDuration)}
-          </span>
-          {marks.length > 0 && (
-            <label className="field inline-field">
-              <span>Chapter</span>
-              <select
-                data-testid="chapter-select"
-                value={active?.start ?? ""}
-                onChange={(e) => onSeek(Number(e.target.value))}
-              >
-                {!active && (
-                  <option value="" disabled>
-                    Choose chapter
-                  </option>
-                )}
-                {marks.map(({ start, name }, i) => (
-                  <option key={i} value={start}>
-                    {formatTimestamp(start)} · {name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-      )}
     </div>
   );
 }

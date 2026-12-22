@@ -20,7 +20,7 @@
   inset: 0;
   background: linear-gradient(
     180deg,
-    rgba(18, 18, 22, 0.35) 0%,
+    var(--suyori-modal-header-fade) 0%,
     var(--suyori-surface-elevated) 100%
   );
   pointer-events: none;
@@ -70,6 +70,22 @@
 
 .stream-row:hover {
   background: var(--suyori-surface-interactive);
+}
+
+.stream-row:hover .stream-row-play {
+  background: var(--suyori-action-primary-bg);
+  color: var(--suyori-action-primary-fg);
+}
+
+.stream-filter-strip {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.stream-filter-strip::-webkit-scrollbar {
+  display: none;
 }
 
 .stream-row.selected {

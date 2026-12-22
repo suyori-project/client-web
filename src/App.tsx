@@ -135,12 +135,11 @@ function Viewer({
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
           target.isContentEditable);
-      if (isInput || settingsOpen || playback.versionsTarget) return;
+      if (isInput || settingsOpen || playback.versionsTarget || route === "player") return;
 
       if (event.key === "Escape") {
         if (document.querySelector('[role="dialog"], [role="menu"]')) return;
-        if (route === "player") setRoute(selectedMedia ? "detail" : lastNav);
-        else if (route === "detail") setRoute(lastNav);
+        if (route === "detail") setRoute(lastNav);
       } else if (
         event.key === "/" ||
         ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k")

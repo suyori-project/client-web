@@ -15,6 +15,7 @@ import "./styles/stream-selector.css";
 import "./styles/playback.css";
 import "./styles/player-timeline.css";
 import "./styles/player-popovers.css";
+import "./styles/player-stats.css";
 
 const rootEl = document.getElementById("root");
 if (rootEl) {

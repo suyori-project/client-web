@@ -9,6 +9,7 @@ import type {
   ResolvePlaybackResponse,
 } from "../api/types.ts";
 import { PlayerView } from "../components/PlayerView.tsx";
+import { browser, first } from "./browser.tsx";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -284,5 +285,86 @@ describe("Cinema Player HUD, shortcuts, failover & diagnostics", () => {
       playbackSessionId: "acq-1",
     });
     expect(host.querySelector('[data-testid="cache-progress-pill"]')).toBeNull();
+  });
+
+  it("does not toggle play/pause when clicking inside the Versions modal and ignores Ctrl+C / Space on buttons", async () => {
+    vi.spyOn(client.playback, "resolvePlayback").mockResolvedValueOnce(basePlayback);
+    await renderPlayer();
+    const video = host.querySelector("video")!;
+    Object.defineProperty(video, "paused", { configurable: true, value: true });
+    const playSpy = vi.spyOn(video, "play").mockResolvedValue();
+
+    // Space on a focused button must not trigger global player toggle.
+    const settingsBtn = host.querySelector<HTMLButtonElement>('[data-testid="player-settings-button"]')!;
+    settingsBtn.focus();
+    await act(async () => {
+      settingsBtn.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    });
+    expect(playSpy).not.toHaveBeenCalled();
+
+    // Ctrl+C must not toggle subtitles.
+    await act(async () => key("c", { ctrlKey: true }));
+
+    // Open Versions modal and click inside its backdrop/surface; video must not toggle play.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-versions-button"]')!.click();
+    });
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    await act(async () => dialog.click());
+    expect(playSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("App-level Escape layering in Cinema Player", () => {
+  const ui = browser();
+
+  beforeEach(() => {
+    ui.rpc.mockImplementation((name) => {
+      switch (name) {
+        case "GetLayout":
+          return { shelves: [{ shelfId: "featured", items: [media] }] };
+        case "GetMedia":
+          return { media, episodes: [ep1, ep2] };
+        case "ResolvePlayback":
+          return basePlayback;
+        case "ListPlaybackOptions":
+          return { options: [] };
+        case "StopPlaybackSession":
+          return { released: true };
+      }
+    });
+  });
+
+  it("closes Stats for Nerds and popovers on Esc before leaving the player, and ignores / and Ctrl+K", async () => {
+    await ui.open();
+    await ui.click("media-card");
+    await ui.click("detail-play-button");
+    expect(ui.find('[data-testid="cinema-player"]')).not.toBeNull();
+
+    // `/` and Ctrl+K must not jump to Discover while in the player.
+    await act(async () => key("/"));
+    await act(async () => key("k", { ctrlKey: true }));
+    expect(ui.find('[data-testid="cinema-player"]')).not.toBeNull();
+
+    // Open Stats for Nerds via I; first Esc closes Stats without leaving player.
+    await act(async () => key("i"));
+    expect(ui.find('[data-testid="stats-for-nerds"]')).not.toBeNull();
+    await act(async () => key("Escape"));
+    expect(ui.find('[data-testid="stats-for-nerds"]')).toBeNull();
+    expect(ui.find('[data-testid="cinema-player"]')).not.toBeNull();
+
+    // Open Settings popover; Esc closes popover without leaving player.
+    await ui.click("player-settings-button");
+    expect(ui.find('[data-testid="player-settings-menu"]')).not.toBeNull();
+    await act(async () => key("Escape"));
+    expect(ui.find('[data-testid="player-settings-menu"]')).toBeNull();
+    expect(ui.find('[data-testid="cinema-player"]')).not.toBeNull();
+
+    // Final Esc returns to Title Details.
+    await act(async () => key("Escape"));
+    expect(ui.find('[data-testid="cinema-player"]')).toBeNull();
+    expect(ui.find('[data-testid="detail-play-button"]')).not.toBeNull();
+    expect(first.profileId).toBeTruthy();
   });
 });

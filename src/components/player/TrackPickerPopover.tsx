@@ -126,6 +126,7 @@ export function TrackPickerPopover({
             <span>Original ASS styling</span>
             <input
               type="checkbox"
+              className="cinema-switch"
               data-testid="ass-styling-toggle"
               checked={assStyling}
               onChange={(e) => onToggleAssStyling(e.target.checked)}

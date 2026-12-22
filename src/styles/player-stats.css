@@ -1,0 +1,115 @@
+/* Secondary Hidden Diagnostics Popover ("Stats for Nerds") */
+
+.stats-popover {
+  position: absolute;
+  top: 76px;
+  left: 24px;
+  z-index: 22;
+  width: min(360px, calc(100vw - 48px));
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 12px 14px;
+  border-radius: var(--suyori-radius-lg);
+  border: 1px solid var(--suyori-border-default);
+  background: var(--suyori-surface-frosted-solid);
+  backdrop-filter: blur(var(--suyori-blur-modal));
+  -webkit-backdrop-filter: blur(var(--suyori-blur-modal));
+  box-shadow: var(--suyori-shadow-popover);
+  font-family: var(--suyori-font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.stats-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  color: var(--suyori-text-primary);
+  font-family: var(--suyori-font-sans);
+  font-size: 13px;
+}
+
+.stats-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 3px 8px;
+}
+
+.stats-grid dt {
+  color: var(--suyori-text-tertiary);
+}
+
+.stats-grid dd {
+  margin: 0;
+  color: var(--suyori-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.stats-trace {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.stats-trace-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--suyori-text-primary);
+}
+
+.stats-mono {
+  color: var(--suyori-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.stats-empty {
+  margin: 0;
+  color: var(--suyori-text-tertiary);
+}
+
+.stats-decisions {
+  display: grid;
+  gap: 4px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+.stats-decision-row {
+  display: grid;
+  gap: 1px;
+  padding: 4px 6px;
+  border-radius: var(--suyori-radius-xs);
+  background: var(--suyori-surface-overlay);
+}
+
+.stats-decision-step {
+  color: var(--suyori-text-secondary);
+}
+
+.stats-decision-outcome {
+  color: var(--suyori-brand-accent-hover);
+}
+
+.stats-decision-reason {
+  color: var(--suyori-text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .stats-popover {
+    background: var(--suyori-surface-frosted-solid);
+  }
+}
+
+@media (max-width: 767px) {
+  .stats-popover {
+    top: 72px;
+    left: 14px;
+    right: 14px;
+    width: auto;
+  }
+}

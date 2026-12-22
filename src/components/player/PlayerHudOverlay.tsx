@@ -66,6 +66,7 @@ export interface PlayerHudOverlayProps {
   onTogglePip: () => void;
   onToggleFullscreen: () => void;
   onScrubStateChange: (scrubbing: boolean) => void;
+  onTimelineHoverChange: (hovering: boolean) => void;
   onInteract: () => void;
 }
 
@@ -97,6 +98,7 @@ export function PlayerHudOverlay({
   onTogglePip,
   onToggleFullscreen,
   onScrubStateChange,
+  onTimelineHoverChange,
   onInteract,
 }: PlayerHudOverlayProps) {
   const [clock, setClock] = useState(() => formatWallClock(new Date()));
@@ -190,7 +192,7 @@ export function PlayerHudOverlay({
           trickplay={playback?.trickplay}
           onSeek={onSeek}
           onScrubStateChange={onScrubStateChange}
-          showControlsRow={false}
+          onHoverStateChange={onTimelineHoverChange}
         />
 
         <div className="cinema-control-bar">
@@ -265,10 +267,8 @@ export function PlayerHudOverlay({
               <span className="hud-time-current">
                 {formatTime(currentTime)}
               </span>
-              <span className="hud-time-sep hud-desktop-only"> / </span>
-              <span className="hud-time-total hud-desktop-only">
-                {formatTime(duration)}
-              </span>
+              <span className="hud-time-sep"> / </span>
+              <span className="hud-time-total">{formatTime(duration)}</span>
             </span>
           </div>
 

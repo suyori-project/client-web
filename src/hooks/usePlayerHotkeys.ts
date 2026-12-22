@@ -68,6 +68,28 @@ export function usePlayerHotkeys({
       }
       const key = event.key;
       const lower = key.toLowerCase();
+      const hasModifier = event.ctrlKey || event.metaKey || event.altKey;
+      const isStatsChord =
+        (event.ctrlKey || event.metaKey) && event.shiftKey && lower === "d";
+
+      if (isStatsChord) {
+        event.preventDefault();
+        onToggleStats();
+        return;
+      }
+      if (hasModifier) return;
+
+      const onInteractive =
+        typeof target?.closest === "function" &&
+        Boolean(
+          target.closest(
+            "button, a, [role='button'], [role='menuitem'], [role='tab']",
+          ),
+        );
+
+      if (key === " " && onInteractive) {
+        return;
+      }
       if (key === " " || lower === "k") {
         event.preventDefault();
         onTogglePlay();
@@ -102,24 +124,24 @@ export function usePlayerHotkeys({
       } else if (lower === "v") {
         event.preventDefault();
         onOpenVersions();
-      } else if (
-        lower === "i" ||
-        ((event.ctrlKey || event.metaKey) && event.shiftKey && lower === "d")
-      ) {
+      } else if (lower === "i") {
         event.preventDefault();
         onToggleStats();
       } else if (key === "Escape") {
         if (activePopover) {
           event.preventDefault();
           event.stopPropagation();
+          event.stopImmediatePropagation();
           onClosePopover();
         } else if (showStats) {
           event.preventDefault();
           event.stopPropagation();
+          event.stopImmediatePropagation();
           onCloseStats();
         } else if (document.fullscreenElement) {
           event.preventDefault();
           event.stopPropagation();
+          event.stopImmediatePropagation();
           void document.exitFullscreen?.().catch(() => {});
         } else if (onBack) {
           event.preventDefault();

@@ -46,6 +46,7 @@ interface SkipSegmentProps {
   autoSkipOutroOverride?: boolean;
   hudVisible?: boolean;
   showKeycap?: boolean;
+  hidden?: boolean;
 }
 
 export function SkipSegment({
@@ -57,6 +58,7 @@ export function SkipSegment({
   autoSkipOutroOverride,
   hudVisible = false,
   showKeycap = false,
+  hidden = false,
 }: SkipSegmentProps) {
   const skipped = useRef(new Set<MediaSegment>());
   const segment = findActiveSegment(segments, currentTime);
@@ -90,7 +92,7 @@ export function SkipSegment({
     return () => video.removeEventListener("playing", skipOnce);
   }, [autoSkipIntro, autoSkipOutro, segment, videoRef]);
 
-  if (!segment) return null;
+  if (!segment || hidden) return null;
   return (
     <button
       type="button"

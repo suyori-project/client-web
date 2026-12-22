@@ -250,6 +250,10 @@
   white-space: nowrap;
 }
 
+.hud-mobile-only {
+  display: none;
+}
+
 .cinema-center-status {
   position: absolute;
   left: 50%;
@@ -373,6 +377,10 @@
   .hud-desktop-only,
   .cinema-hud-clock {
     display: none;
+  }
+
+  .hud-mobile-only {
+    display: flex;
   }
 }
 

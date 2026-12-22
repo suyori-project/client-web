@@ -1,5 +1,5 @@
 import { PlusIcon, XIcon } from "../../ui/Icons.tsx";
-import { ActivityIcon, MinusIcon } from "../../ui/PlayerIcons.tsx";
+import { ActivityIcon, MinusIcon, UsersIcon } from "../../ui/PlayerIcons.tsx";
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
@@ -18,6 +18,7 @@ export interface PlayerSettingsMenuProps {
   onChangeSubtitleDelay: (delay: number) => void;
   showStats: boolean;
   onToggleStats: () => void;
+  onOpenWatchTogether: () => void;
   onClose: () => void;
 }
 
@@ -36,6 +37,7 @@ export function PlayerSettingsMenu({
   onChangeSubtitleDelay,
   showStats,
   onToggleStats,
+  onOpenWatchTogether,
   onClose,
 }: PlayerSettingsMenuProps) {
   return (
@@ -82,6 +84,7 @@ export function PlayerSettingsMenu({
           <span>Auto-play next episode</span>
           <input
             type="checkbox"
+            className="cinema-switch"
             checked={autoNext}
             onChange={(e) => onToggleAutoNext(e.target.checked)}
           />
@@ -91,6 +94,7 @@ export function PlayerSettingsMenu({
           <span>Auto-skip intro</span>
           <input
             type="checkbox"
+            className="cinema-switch"
             checked={autoSkipIntro}
             onChange={(e) => onToggleAutoSkipIntro(e.target.checked)}
           />
@@ -100,6 +104,7 @@ export function PlayerSettingsMenu({
           <span>Auto-skip outro</span>
           <input
             type="checkbox"
+            className="cinema-switch"
             checked={autoSkipOutro}
             onChange={(e) => onToggleAutoSkipOutro(e.target.checked)}
           />
@@ -111,6 +116,7 @@ export function PlayerSettingsMenu({
           <span>Original ASS styling</span>
           <input
             type="checkbox"
+            className="cinema-switch"
             checked={assStyling}
             onChange={(e) => onToggleAssStyling(e.target.checked)}
           />
@@ -155,6 +161,18 @@ export function PlayerSettingsMenu({
         </div>
 
         <div className="popover-divider" />
+
+        <button
+          type="button"
+          className="popover-item hud-mobile-only"
+          data-testid="settings-watch-together"
+          onClick={onOpenWatchTogether}
+        >
+          <span className="popover-item-inline">
+            <UsersIcon size={15} />
+            <span>Watch Together</span>
+          </span>
+        </button>
 
         <button
           type="button"

@@ -41,6 +41,7 @@ export interface PlayerOverlaysProps {
   localToast: string | null;
   preferences?: PlaybackPreferences;
   hudVisible: boolean;
+  timelineHovering: boolean;
   playing: boolean;
   currentTime: number;
   duration: number;
@@ -71,6 +72,7 @@ export interface PlayerOverlaysProps {
   onCloseVersions: () => void;
   onSelectOption: (option: RankedStreamOption, startFromBeginning: boolean) => void;
   onClosePopover: () => void;
+  onOpenWatchTogether: () => void;
   onToggleStats: () => void;
   onCloseStats: () => void;
   onRoomChange: (room: WatchTogetherRoom | undefined, following: boolean) => void;
@@ -98,6 +100,7 @@ export function PlayerOverlays({
   localToast,
   preferences,
   hudVisible,
+  timelineHovering,
   playing,
   currentTime,
   duration,
@@ -128,6 +131,7 @@ export function PlayerOverlays({
   onCloseVersions,
   onSelectOption,
   onClosePopover,
+  onOpenWatchTogether,
   onToggleStats,
   onCloseStats,
   onRoomChange,
@@ -138,7 +142,11 @@ export function PlayerOverlays({
   return (
     <>
       {displayedCue && !assActive && (
-        <div className={`subtitle-cue-banner${hudVisible ? " hud-up" : ""}`} data-testid="active-subtitle-cue" aria-live="polite">
+        <div
+          className={`subtitle-cue-banner${hudVisible ? " hud-up" : ""}${timelineHovering ? " preview-dim" : ""}`}
+          data-testid="active-subtitle-cue"
+          aria-live="polite"
+        >
           {displayedCue}
         </div>
       )}
@@ -180,7 +188,7 @@ export function PlayerOverlays({
       {subtitleError && <div className="cinema-inline-toast" role="status">{subtitleError}</div>}
       {localToast && <div className="cinema-inline-toast" role="status" data-testid="player-toast">{localToast}</div>}
 
-      {!following && !showUpNext && !activePopover && !versionsOpen && playback?.segments && (
+      {!following && playback?.segments && (
         <SkipSegment
           key={activeSessionId}
           videoRef={videoRef}
@@ -191,6 +199,7 @@ export function PlayerOverlays({
           currentTime={currentTime}
           hudVisible={hudVisible}
           showKeycap
+          hidden={Boolean(activePopover || versionsOpen || showUpNext)}
         />
       )}
 
@@ -239,6 +248,7 @@ export function PlayerOverlays({
           onChangeSubtitleDelay={onChangeSubtitleDelay}
           showStats={showStats}
           onToggleStats={onToggleStats}
+          onOpenWatchTogether={onOpenWatchTogether}
           onClose={onClosePopover}
         />
       )}

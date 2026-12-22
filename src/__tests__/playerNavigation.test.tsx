@@ -244,7 +244,7 @@ describe("player navigation", () => {
     expect(host.querySelector("video")!.src).toContain("worker");
   });
 
-  it("seeks via the chapter menu and markers even when a zero timestamp is omitted", async () => {
+  it("seeks via chapter markers even when a zero timestamp is omitted", async () => {
     const onSeek = vi.fn();
     const chapters = [
       { title: "Opening", startSeconds: 0, endSeconds: 7 },
@@ -261,18 +261,14 @@ describe("player navigation", () => {
         />,
       ),
     );
-    const menu = select("chapter-select");
-    expect(menu.value).toBe("0");
-    menu.value = "7";
-    await act(async () => {
-      menu.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    const markers = host.querySelectorAll<HTMLButtonElement>(
+      '[data-testid="chapter-marker"]',
+    );
+    expect(markers).toHaveLength(2);
+    await act(async () => markers[1]!.click());
     expect(onSeek).toHaveBeenLastCalledWith(7);
-    await act(async () => select("chapter-marker").click());
+    await act(async () => markers[0]!.click());
     expect(onSeek).toHaveBeenLastCalledWith(0);
-    expect(
-      host.querySelectorAll('[data-testid="chapter-marker"]'),
-    ).toHaveLength(2);
   });
 
   it("crops the correct sprite tile, reuses the decoded image, and never renders a signed URL", async () => {

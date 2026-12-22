@@ -167,6 +167,7 @@ export function StreamSelectorModal({
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
         return;
       }
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key.toLowerCase() === "r") {
         event.preventDefault();
         void load(true);
@@ -305,7 +306,7 @@ export function StreamSelectorModal({
       )}
 
       {availableChips.length > 0 && (
-        <div className="filter-strip" style={{ marginBottom: 14 }}>
+        <div className="filter-strip stream-filter-strip" style={{ marginBottom: 14 }}>
           {availableChips.map((chip) => (
             <button
               key={chip.id}

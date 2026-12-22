@@ -36,7 +36,7 @@ interface Lease {
 }
 
 interface Controls {
-  select: (id: string, acquireUncached?: boolean) => void;
+  select: (id: string, acquireUncached?: boolean, startFromZero?: boolean) => void;
   recover: () => boolean;
   failover: (reason: PlaybackFailureReason) => Promise<boolean>;
   isCurrent: (sessionId: string) => boolean;
@@ -329,7 +329,16 @@ export function usePlaybackSession(
     }
 
     controls.current = {
-      select: (id, acquire = false) => void resolve(id, acquire),
+      select: (id, acquire = false, startFromZero = false) => {
+        if (startFromZero) {
+          resume.current = {
+            time: 0,
+            playing: true,
+            rate: videoRef.current?.playbackRate ?? 1,
+          };
+        }
+        void resolve(id, acquire);
+      },
       recover,
       failover,
       isCurrent: (sessionId) => active?.sessionId === sessionId,
@@ -378,8 +387,8 @@ export function usePlaybackSession(
     loading,
     error,
     demuxed: source?.demuxed ?? false,
-    selectVersion: (id: string, acquireUncached = false) =>
-      controls.current?.select(id, acquireUncached),
+    selectVersion: (id: string, acquireUncached = false, startFromZero = false) =>
+      controls.current?.select(id, acquireUncached, startFromZero),
     recoverVideoError: () => controls.current?.recover() ?? false,
     failoverStream: (reason: PlaybackFailureReason) =>
       controls.current?.failover(reason) ?? Promise.resolve(false),
