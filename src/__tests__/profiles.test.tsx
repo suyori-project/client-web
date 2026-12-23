@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import type { Profile, UpdateProfileRequest } from "../api/types.ts";
+import { viewCache } from "../state/viewCache.ts";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -39,6 +40,7 @@ describe("Personal profiles", () => {
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
+    viewCache.clearAll();
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -224,7 +226,6 @@ describe("Personal profiles", () => {
       complete = resolve;
     });
     mutations.mockImplementationOnce(() => detail);
-    await open([primary, { ...other, defaultDomain: "MEDIA_DOMAIN_ANIME" }]);
     layouts.mockReturnValueOnce({
       shelves: [
         {
@@ -240,6 +241,7 @@ describe("Personal profiles", () => {
         },
       ],
     });
+    await open([primary, { ...other, defaultDomain: "MEDIA_DOMAIN_ANIME" }]);
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[aria-label="Close"]')?.click(),
     );

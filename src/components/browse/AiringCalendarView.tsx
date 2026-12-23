@@ -5,6 +5,8 @@ import type {
   CanonicalMedia,
   MediaDomain,
 } from "../../api/types.ts";
+import { useDelayedBusy } from "../../hooks/useDelayedBusy.ts";
+import { viewCache } from "../../state/viewCache.ts";
 import { StatusDot } from "../../ui/ActionPill.tsx";
 import { SmartImage } from "../../ui/ArtworkFallback.tsx";
 import { ChevronLeftIcon, ChevronRightIcon } from "../../ui/Icons.tsx";
@@ -51,6 +53,7 @@ export function AiringCalendarView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const reqRef = useRef<AbortController | null>(null);
+  const showSkeleton = useDelayedBusy(loading && entries.length === 0);
 
   const { rangeStart, rangeEnd, days } = useMemo(() => {
     if (viewMode === "month") {
@@ -80,7 +83,15 @@ export function AiringCalendarView({
     reqRef.current?.abort();
     const controller = new AbortController();
     reqRef.current = controller;
-    setLoading(true);
+    const startIso = rangeStart.toISOString();
+    const endIso = rangeEnd.toISOString();
+    const cached = viewCache.getCalendar(profileId, startIso, endIso, domain);
+    if (cached) {
+      setEntries(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
       const collected: AiringScheduleEntry[] = [];
@@ -89,8 +100,8 @@ export function AiringCalendarView({
       do {
         const res = await client.media.getAiringSchedule(
           {
-            startAt: rangeStart.toISOString(),
-            endAt: rangeEnd.toISOString(),
+            startAt: startIso,
+            endAt: endIso,
             domain: domain || undefined,
             profileId,
             page: { pageSize: 100, pageToken },
@@ -102,9 +113,10 @@ export function AiringCalendarView({
         pageToken = res.page?.nextPageToken || undefined;
         guard += 1;
       } while (pageToken && guard < 10);
+      viewCache.setCalendar(profileId, startIso, endIso, domain, collected);
       setEntries(collected);
     } catch {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && !cached) {
         setError("Couldn't load the airing schedule.");
       }
     } finally {
@@ -313,7 +325,9 @@ export function AiringCalendarView({
               </div>
 
               {loading && entries.length === 0 ? (
-                <div className="skeleton" style={{ height: 48 }} />
+                showSkeleton ? (
+                  <div className="skeleton" style={{ height: 48 }} />
+                ) : null
               ) : dayItems.length === 0 ? (
                 viewMode === "week" ? (
                   <span className="calendar-empty-day">Nothing airing</span>

@@ -7,7 +7,9 @@ import {
   STATUS_TABS,
   type StatusTabId,
 } from "./libraryHelpers.ts";
+import { useDelayedBusy } from "../../hooks/useDelayedBusy.ts";
 import { useSyncConflicts } from "../../hooks/useSyncConflicts.ts";
+import { viewCache } from "../../state/viewCache.ts";
 import {
   AlertTriangleIcon,
   RefreshIcon,
@@ -36,18 +38,34 @@ export function LibraryView({
   onToast,
   onConflictCountChange,
 }: LibraryViewProps) {
-  const [activeTab, setActiveTab] = useState<StatusTabId>("watching");
-  const [domain, setDomain] = useState<MediaDomain | "">("");
-  const [filterText, setFilterText] = useState("");
-  const [sort, setSort] = useState<"updated" | "title" | "score" | "progress">(
-    "updated",
+  const initialUi = viewCache.getLibraryState(profileId);
+  const initialLib = viewCache.getLibrary(profileId);
+  const [activeTab, setActiveTab] = useState<StatusTabId>(
+    initialUi?.activeTab ?? "watching",
   );
-  const [allMedia, setAllMedia] = useState<CanonicalMedia[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [domain, setDomain] = useState<MediaDomain | "">(
+    initialUi?.domain ?? "",
+  );
+  const [filterText, setFilterText] = useState(initialUi?.filterText ?? "");
+  const [sort, setSort] = useState<"updated" | "title" | "score" | "progress">(
+    initialUi?.sort ?? "updated",
+  );
+  const [allMedia, setAllMedia] = useState<CanonicalMedia[]>(
+    () => initialLib ?? [],
+  );
+  const [loading, setLoading] = useState(() => initialLib === undefined);
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const reqRef = useRef<AbortController | null>(null);
+  const hasDataRef = useRef(initialLib !== undefined);
+  hasDataRef.current = allMedia.length > 0 || initialLib !== undefined;
+
+  useEffect(() => {
+    viewCache.setLibraryState(profileId, { activeTab, domain, filterText, sort });
+  }, [profileId, activeTab, domain, filterText, sort]);
+
+  const showSkeleton = useDelayedBusy(loading && allMedia.length === 0);
 
   const review = useSyncConflicts(client, profileId);
 
@@ -59,7 +77,9 @@ export function LibraryView({
     reqRef.current?.abort();
     const controller = new AbortController();
     reqRef.current = controller;
-    setLoading(true);
+    if (!viewCache.getLibrary(profileId)) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const items: CanonicalMedia[] = [];
@@ -79,9 +99,10 @@ export function LibraryView({
         pageToken = res.page?.nextPageToken || undefined;
         guard += 1;
       } while (pageToken && guard < 10);
+      viewCache.setLibrary(profileId, items);
       setAllMedia(items);
     } catch {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && !hasDataRef.current) {
         setError("Couldn't load your library.");
       }
     } finally {
@@ -189,21 +210,6 @@ export function LibraryView({
             <option value="progress">Progress</option>
           </select>
 
-          {review.conflicts.length > 0 && (
-            <button
-              type="button"
-              className="conflict-pill-btn tabular"
-              data-testid="library-conflicts-pill"
-              onClick={() => setDrawerOpen(true)}
-            >
-              <AlertTriangleIcon size={14} />
-              <span>
-                {review.conflicts.length} sync conflict
-                {review.conflicts.length === 1 ? "" : "s"}
-              </span>
-            </button>
-          )}
-
           <button
             type="button"
             className="icon-btn"
@@ -217,22 +223,38 @@ export function LibraryView({
         </div>
       </div>
 
-      <div className="status-tab-bar" role="tablist" aria-label="Library status">
-        {STATUS_TABS.map((tab) => (
+      <div className="status-tab-row">
+        <div className="status-tab-bar" role="tablist" aria-label="Library status">
+          {STATUS_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              className={`status-tab ${activeTab === tab.id ? "active" : ""}`}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              <span>{tab.label}</span>
+              <span className="status-tab-count tabular">
+                {loading && allMedia.length === 0 ? "\u00a0" : counts[tab.id]}
+              </span>
+            </button>
+          ))}
+        </div>
+        {review.conflicts.length > 0 && (
           <button
-            key={tab.id}
             type="button"
-            role="tab"
-            aria-selected={activeTab === tab.id}
-            className={`status-tab ${activeTab === tab.id ? "active" : ""}`}
-            onClick={() => setActiveTab(tab.id)}
+            className="conflict-pill-btn tabular"
+            data-testid="library-conflicts-pill"
+            onClick={() => setDrawerOpen(true)}
           >
-            <span>{tab.label}</span>
-            {!loading && (
-              <span className="status-tab-count tabular">{counts[tab.id]}</span>
-            )}
+            <AlertTriangleIcon size={14} />
+            <span>
+              {review.conflicts.length} sync conflict
+              {review.conflicts.length === 1 ? "" : "s"}
+            </span>
           </button>
-        ))}
+        )}
       </div>
 
       <div className="filter-strip">
@@ -270,15 +292,17 @@ export function LibraryView({
       )}
 
       {loading && allMedia.length === 0 ? (
-        <div className="poster-grid">
-          {Array.from({ length: 12 }).map((_, i) => (
-            <div
-              key={i}
-              className="skeleton"
-              style={{ aspectRatio: "2 / 3", width: "100%" }}
-            />
-          ))}
-        </div>
+        showSkeleton ? (
+          <div className="poster-grid" aria-hidden="true">
+            {Array.from({ length: 12 }).map((_, i) => (
+              <div key={i} className="poster-card-skeleton">
+                <div className="skeleton poster-frame-skeleton" />
+                <div className="skeleton skeleton-line" />
+                <div className="skeleton skeleton-line-short" />
+              </div>
+            ))}
+          </div>
+        ) : null
       ) : allMedia.length === 0 && !error ? (
         <div className="empty-state">
           <p>

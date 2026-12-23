@@ -28,6 +28,7 @@ export interface InlineLibraryBarProps {
   canonicalMediaId: string;
   totalEpisodes?: number;
   entry?: LibraryEntry;
+  disabled?: boolean;
   onEntryUpdated: (entry: LibraryEntry) => void;
   onEntryDeleted?: () => void;
   onToast: (message: string) => void;
@@ -39,6 +40,7 @@ export function InlineLibraryBar({
   canonicalMediaId,
   totalEpisodes,
   entry,
+  disabled = false,
   onEntryUpdated,
   onEntryDeleted,
   onToast,
@@ -210,7 +212,7 @@ export function InlineLibraryBar({
           type="button"
           className="action-pill action-pill-secondary"
           data-testid="detail-status-button"
-          disabled={saving}
+          disabled={saving || disabled}
           aria-expanded={statusOpen}
           onClick={() => setStatusOpen((p) => !p)}
         >
@@ -252,7 +254,7 @@ export function InlineLibraryBar({
           type="button"
           className="action-pill action-pill-secondary tabular"
           data-testid="detail-score-button"
-          disabled={saving}
+          disabled={saving || disabled}
           aria-expanded={scoreOpen}
           onClick={() => setScoreOpen((p) => !p)}
         >
@@ -308,6 +310,7 @@ export function InlineLibraryBar({
         aria-label="Edit progress and notes"
         title="Edit progress and notes"
         data-testid="detail-edit-button"
+        disabled={saving || disabled}
         onClick={() => {
           setError(null);
           setEditOpen(true);

@@ -5,6 +5,7 @@ import type {
   MediaDomain,
   RenderedShelf,
 } from "../api/types.ts";
+import { viewCache } from "../state/viewCache.ts";
 
 export interface Placement {
   id: string;
@@ -22,7 +23,9 @@ interface Results {
   items?: CanonicalMedia[];
   next?: string;
   loading?: boolean;
+  refreshing?: boolean;
   error?: string;
+  fromCache?: boolean;
 }
 
 // Selection and order come from Core. Enforce the active domain and profile on
@@ -51,14 +54,38 @@ function visible(
   });
 }
 
+function readCachedResults(
+  profileId: string,
+  placementId: string,
+): Results | undefined {
+  const cached = viewCache.getLayout(profileId, placementId);
+  if (!cached) return undefined;
+  return {
+    shelves: cached.shelves,
+    items: cached.items,
+    next: cached.next,
+    loading: false,
+    refreshing: true,
+    fromCache: true,
+  };
+}
+
 export function useDiscovery(
   client: SuyoriConnectClient,
   profileId: string,
   placement: Placement,
 ) {
+  const placementId = placement.id;
+  const placementLabel = placement.label;
+  const placementDomain = placement.domain;
+
   const [search, setSearch] = useState<Search | null>(null);
-  const [results, setResults] = useState<Results>({ loading: true });
+  const [results, setResults] = useState<Results>(
+    () => readCachedResults(profileId, placementId) ?? { loading: true },
+  );
   const request = useRef<AbortController | null>(null);
+  const resultsRef = useRef(results);
+  resultsRef.current = results;
 
   const load = useCallback(
     async (pageToken?: string) => {
@@ -66,30 +93,59 @@ export function useDiscovery(
       const controller = new AbortController();
       request.current = controller;
       const { signal } = controller;
-      const domain = placement.domain ?? search?.domain;
-      setResults((prev) =>
-        pageToken
-          ? { ...prev, loading: true, error: undefined }
-          : { loading: true },
+      const domain = placementDomain ?? search?.domain;
+      const cached =
+        !search && !pageToken
+          ? viewCache.getLayout(profileId, placementId)
+          : undefined;
+      const hasExisting = Boolean(
+        cached ||
+          resultsRef.current.shelves !== undefined ||
+          (resultsRef.current.items?.length ?? 0) > 0,
       );
+
+      setResults((prev) => {
+        if (pageToken) {
+          return { ...prev, loading: true, refreshing: true, error: undefined };
+        }
+        if (cached) {
+          return {
+            shelves: cached.shelves,
+            items: cached.items,
+            next: cached.next,
+            loading: false,
+            refreshing: true,
+            error: undefined,
+            fromCache: true,
+          };
+        }
+        if (hasExisting && !search) {
+          return { ...prev, loading: false, refreshing: true, error: undefined };
+        }
+        return { loading: true, refreshing: false, error: undefined };
+      });
 
       try {
         if (!search && !pageToken) {
           const layout = await client.view.getLayout(
-            { profileId, placement: placement.id, itemsPerShelf: 20 },
+            { profileId, placement: placementId, itemsPerShelf: 20 },
             signal,
           );
           if (signal.aborted) return;
           const shelves = (layout.shelves ?? [])
             .filter(
-              (shelf) => !shelf.placement || shelf.placement === placement.id,
+              (shelf) => !shelf.placement || shelf.placement === placementId,
             )
             .map((shelf) => ({
               ...shelf,
               items: visible(shelf.items, profileId, domain),
             }));
           if (shelves.length || !domain) {
-            setResults({ shelves });
+            viewCache.setLayout(profileId, placementId, {
+              shelves,
+              updatedAt: Date.now(),
+            });
+            setResults({ shelves, loading: false, refreshing: false });
             return;
           }
         }
@@ -105,27 +161,46 @@ export function useDiscovery(
         );
         if (signal.aborted) return;
         const next = response.page?.nextPageToken;
-        setResults((prev) => ({
-          items: visible(
-            [...(prev.items ?? []), ...(response.items ?? [])],
+        const nextToken = next !== pageToken ? next : undefined;
+        setResults((prev) => {
+          const merged = visible(
+            pageToken
+              ? [...(prev.items ?? []), ...(response.items ?? [])]
+              : (response.items ?? []),
             profileId,
             domain,
-          ),
-          next: next !== pageToken ? next : undefined,
-        }));
+          );
+          if (!search && !pageToken) {
+            viewCache.setLayout(profileId, placementId, {
+              items: merged,
+              next: nextToken,
+              updatedAt: Date.now(),
+            });
+          }
+          return {
+            items: merged,
+            next: nextToken,
+            loading: false,
+            refreshing: false,
+          };
+        });
       } catch {
         if (!signal.aborted) {
           setResults((prev) => ({
             ...prev,
             loading: false,
-            error: search
-              ? "Could not search titles."
-              : `Could not load ${placement.label}.`,
+            refreshing: false,
+            error:
+              prev.shelves !== undefined || (prev.items?.length ?? 0) > 0
+                ? undefined
+                : search
+                  ? "Could not search titles."
+                  : `Could not load ${placementLabel}.`,
           }));
         }
       }
     },
-    [client, placement, profileId, search],
+    [client, placementId, placementLabel, placementDomain, profileId, search],
   );
 
   useEffect(() => {

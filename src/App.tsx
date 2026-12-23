@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CanonicalMedia } from "./api/types.ts";
 import { useMediaDetail } from "./hooks/useMediaDetail.ts";
 import { usePlaybackLaunch } from "./hooks/usePlaybackLaunch.ts";
@@ -26,6 +26,7 @@ import { ToastHost } from "./ui/Toast.tsx";
 import { useToasts } from "./hooks/useToasts.ts";
 import { StatusBanners } from "./components/shell/StatusBanners.tsx";
 import { useAppRoute, type AppRoute } from "./hooks/useAppRoutes.ts";
+import { viewCache } from "./state/viewCache.ts";
 
 export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -126,6 +127,16 @@ function Viewer({
     return () => controller.abort();
   }, [settingsOpen, refreshProfiles]);
 
+  const pendingScrollRestore = useRef<number | null>(null);
+  const profileId = activeProfile?.profileId;
+
+  const returnFromDetail = useCallback(() => {
+    if (profileId) {
+      pendingScrollRestore.current = viewCache.getScroll(profileId, lastNav);
+    }
+    navigate(lastNav, true);
+  }, [lastNav, navigate, profileId]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -139,27 +150,41 @@ function Viewer({
 
       if (event.key === "Escape") {
         if (document.querySelector('[role="dialog"], [role="menu"]')) return;
-        if (route === "detail") setRoute(lastNav);
+        if (route === "detail") returnFromDetail();
       } else if (
         event.key === "/" ||
         ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k")
       ) {
         event.preventDefault();
+        if (profileId && route !== "detail") {
+          viewCache.setScroll(profileId, route, window.scrollY);
+        }
         setRoute("discover");
         setLastNav("discover");
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [settingsOpen, playback.versionsTarget, route, selectedMedia, lastNav]);
+  }, [settingsOpen, playback.versionsTarget, route, selectedMedia, lastNav, profileId, returnFromDetail, setRoute, setLastNav]);
 
   // Poster / card click ALWAYS opens Title Details (never auto-plays).
   const openTitleDetails = (media: CanonicalMedia) => {
+    if (profileId && route !== "detail" && route !== "player") {
+      viewCache.setScroll(profileId, route, window.scrollY);
+    }
     playback.clearSelectedOptionId();
     setRoute("detail");
     void detail.load(media);
     window.scrollTo({ top: 0 });
   };
+
+  useLayoutEffect(() => {
+    if (route === "detail" || route === "player") return;
+    if (pendingScrollRestore.current === null) return;
+    const targetY = pendingScrollRestore.current;
+    pendingScrollRestore.current = null;
+    window.scrollTo({ top: targetY });
+  }, [route]);
 
   async function handleSignOut() {
     if (signingOut) return;
@@ -232,8 +257,10 @@ function Viewer({
               client={session.client}
               profileId={activeProfile.profileId}
               placement={domainPlacement(activeRoute)}
+              alwaysChoose={alwaysChoose}
               onSelectMedia={openTitleDetails}
               onPlayMedia={(media) => void playback.startPlayback(media)}
+              onOpenVersions={(media) => playback.openVersions(media)}
               onOpenSearch={() => navigate("discover")}
               onOpenSettings={() => openSettings("trackers")}
             />
@@ -276,7 +303,8 @@ function Viewer({
             selectedEpisode={selectedEpisode}
             relations={detail.relations}
             status={detail.status}
-            onBack={() => navigate(lastNav)}
+            alwaysChoose={alwaysChoose}
+            onBack={returnFromDetail}
             onRetry={() => void detail.load(selectedMedia)}
             onSelectRelation={openTitleDetails}
             onPlay={(ep) => void playback.startPlayback(selectedMedia, ep)}

@@ -6,11 +6,7 @@ import type {
 } from "../../api/types.ts";
 import { BadgePill } from "../../ui/ActionPill.tsx";
 import { SmartImage } from "../../ui/ArtworkFallback.tsx";
-import {
-  CheckIcon,
-  LayersIcon,
-  MoreVerticalIcon,
-} from "../../ui/Icons.tsx";
+import { CheckIcon, MoreVerticalIcon } from "../../ui/Icons.tsx";
 import {
   episodeSynopsis,
   episodeStillUrl,
@@ -232,19 +228,6 @@ export function EpisodeGrid({
               </button>
 
               <div className="episode-actions">
-                <button
-                  type="button"
-                  className="icon-btn ep-action-btn"
-                  aria-label={`Choose version for episode ${num}`}
-                  title="Versions"
-                  data-testid="episode-versions-button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenVersions(ep);
-                  }}
-                >
-                  <LayersIcon size={16} />
-                </button>
                 <button
                   type="button"
                   className="icon-btn ep-action-btn"

@@ -1,44 +1,54 @@
-/* Stream Selector Modal, 4-Tier StreamRow & Player Stage Wrapper */
+/* Stream Selector Modal, Frosted Sticky Header & 4-Tier StreamRow */
 
 .stream-modal-header {
-  position: relative;
-  overflow: hidden;
-}
-
-.stream-modal-backdrop-art {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  opacity: 0.16;
-  pointer-events: none;
-}
-
-.stream-modal-backdrop-fade {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    180deg,
-    var(--suyori-modal-header-fade) 0%,
-    var(--suyori-surface-elevated) 100%
-  );
-  pointer-events: none;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex-shrink: 0;
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--suyori-border-subtle);
+  background: transparent;
 }
 
 .stream-modal-header-inner {
-  position: relative;
-  z-index: 1;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px;
   width: 100%;
+  min-width: 0;
 }
 
-.stream-modal-header-inner .button-row {
-  flex-wrap: nowrap;
+.stream-modal-heading {
+  min-width: 0;
+  flex: 1;
+}
+
+.stream-modal-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stream-modal-subtitle {
+  margin: 2px 0 0;
+  font-size: 13px;
+  min-height: 20px;
+  line-height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stream-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex-shrink: 0;
+}
+
+.modal-surface-frosted .modal-body {
+  padding-top: 16px;
 }
 
 .stream-resume-toggle {
@@ -49,6 +59,10 @@
 .stream-list {
   display: grid;
   gap: 8px;
+}
+
+.stream-list-reserve {
+  min-height: 360px;
 }
 
 .stream-row {
@@ -66,6 +80,12 @@
   transition:
     background var(--suyori-motion-fast) var(--suyori-ease),
     border-color var(--suyori-motion-fast) var(--suyori-ease);
+}
+
+.stream-row-skeleton {
+  min-height: 98px;
+  cursor: default;
+  pointer-events: none;
 }
 
 .stream-row:hover {
@@ -136,4 +156,18 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (max-width: 767px) {
+  .stream-modal-header {
+    padding: 14px 16px 12px;
+  }
+
+  .stream-modal-header-inner {
+    gap: 12px;
+  }
+
+  .modal-surface-frosted .modal-body {
+    padding-top: 12px;
+  }
 }

@@ -19,6 +19,38 @@
     opacity var(--suyori-motion-fast) var(--suyori-ease);
 }
 
+.action-pill:active:not(:disabled),
+.icon-btn:active:not(:disabled),
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.action-pill-split {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: var(--suyori-radius-full);
+  overflow: hidden;
+  background: var(--suyori-action-primary-bg);
+}
+
+.action-pill-split-main {
+  border-radius: var(--suyori-radius-full) 0 0 var(--suyori-radius-full);
+  padding-right: 14px;
+}
+
+.action-pill-split-divider {
+  width: 1px;
+  background: rgba(9, 9, 11, 0.16);
+  margin: 9px 0;
+  flex-shrink: 0;
+}
+
+.action-pill-split-chevron {
+  border-radius: 0 var(--suyori-radius-full) var(--suyori-radius-full) 0;
+  padding: 0 12px 0 10px;
+  min-width: 38px;
+}
+
 .action-pill:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -320,6 +352,39 @@
   animation: suyori-spin 0.9s linear infinite;
 }
 
+.smart-img {
+  opacity: 0;
+  transition: opacity var(--suyori-motion-normal) var(--suyori-ease);
+}
+
+.smart-img.is-loaded {
+  opacity: 1;
+}
+
+.skeleton-heading {
+  width: 180px;
+  height: 24px;
+  border-radius: var(--suyori-radius-sm);
+}
+
+.skeleton-line {
+  width: 82%;
+  height: 16px;
+  border-radius: var(--suyori-radius-xs);
+}
+
+.skeleton-line-short {
+  width: 48%;
+  height: 13px;
+  border-radius: var(--suyori-radius-xs);
+}
+
+.skeleton-line-synopsis {
+  width: 94%;
+  height: 28px;
+  border-radius: var(--suyori-radius-xs);
+}
+
 @media (max-width: 767px) {
   .icon-btn {
     min-width: 44px;
@@ -329,9 +394,26 @@
   .action-pill-sm {
     min-height: 44px;
   }
+
+  .action-pill-split-chevron {
+    min-width: 44px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .smart-img {
+    opacity: 1;
+  }
+
   .skeleton,
   .spin {
     animation: none;

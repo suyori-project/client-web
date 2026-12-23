@@ -120,6 +120,49 @@ export function usePlaybackLaunch({
     [positions, detail.media, detail.episodeProgress],
   );
 
+  const resolveEpisodeTarget = useCallback(
+    async (media: CanonicalMedia, episode: EpisodeMetadata | undefined, seq: number) => {
+      const domain = media.ref?.domain ?? media.metadata?.domain;
+      let resolvedMedia = media;
+      let resolvedEpisode = episode;
+      if (!resolvedEpisode && domain !== "MEDIA_DOMAIN_MOVIE") {
+        if (
+          detail.media &&
+          detail.media.ref?.canonicalId === media.ref?.canonicalId &&
+          detail.status === "ready" &&
+          detail.episode
+        ) {
+          resolvedMedia = detail.media;
+          resolvedEpisode = detail.episode;
+        } else {
+          const loaded = await detail.load(media);
+          if (seq !== launchSeq.current) return null;
+          if (loaded) {
+            resolvedMedia = loaded.media;
+            resolvedEpisode = loaded.episode;
+          }
+        }
+      }
+      return { media: resolvedMedia, episode: resolvedEpisode };
+    },
+    [detail],
+  );
+
+  const openVersions = useCallback(
+    (media: CanonicalMedia, episode?: EpisodeMetadata) => {
+      const domain = media.ref?.domain ?? media.metadata?.domain;
+      if (episode || domain === "MEDIA_DOMAIN_MOVIE") {
+        setVersionsTarget({ media, episode });
+        return;
+      }
+      const seq = ++launchSeq.current;
+      void resolveEpisodeTarget(media, episode, seq).then((target) => {
+        if (target) setVersionsTarget(target);
+      });
+    },
+    [resolveEpisodeTarget],
+  );
+
   const startPlayback = useCallback(
     async (
       media: CanonicalMedia,
@@ -130,28 +173,9 @@ export function usePlaybackLaunch({
     ) => {
       const seq = ++launchSeq.current;
       if (!optionId && alwaysChoose) {
-        const domain = media.ref?.domain ?? media.metadata?.domain;
-        let resolvedMedia = media;
-        let resolvedEpisode = episode;
-        if (!resolvedEpisode && domain !== "MEDIA_DOMAIN_MOVIE") {
-          if (
-            detail.media &&
-            detail.media.ref?.canonicalId === media.ref?.canonicalId &&
-            detail.status === "ready" &&
-            detail.episode
-          ) {
-            resolvedMedia = detail.media;
-            resolvedEpisode = detail.episode;
-          } else {
-            const loaded = await detail.load(media);
-            if (seq !== launchSeq.current) return;
-            if (loaded) {
-              resolvedMedia = loaded.media;
-              resolvedEpisode = loaded.episode;
-            }
-          }
-        }
-        setVersionsTarget({ media: resolvedMedia, episode: resolvedEpisode });
+        const target = await resolveEpisodeTarget(media, episode, seq);
+        if (!target) return;
+        setVersionsTarget(target);
         return;
       }
 
@@ -165,7 +189,7 @@ export function usePlaybackLaunch({
       setLaunchId((n) => n + 1);
       setRoute("player");
     },
-    [alwaysChoose, detail, setRoute],
+    [alwaysChoose, detail, resolveEpisodeTarget, setRoute],
   );
 
   const handleSelectStreamOption = useCallback(
@@ -191,8 +215,7 @@ export function usePlaybackLaunch({
     },
     startFromBeginning,
     versionsTarget,
-    openVersions: (media: CanonicalMedia, episode?: EpisodeMetadata) =>
-      setVersionsTarget({ media, episode }),
+    openVersions,
     closeVersions: () => setVersionsTarget(null),
     startPlayback,
     handleSelectStreamOption,

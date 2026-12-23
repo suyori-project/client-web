@@ -112,12 +112,26 @@
   cursor: pointer;
 }
 
+.status-tab-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--suyori-border-subtle);
+}
+
+.status-tab-row .conflict-pill-btn {
+  flex-shrink: 0;
+  margin-bottom: 4px;
+}
+
 .status-tab-bar {
   display: flex;
+  flex: 1;
+  min-width: 0;
   gap: 4px;
   overflow-x: auto;
   scrollbar-width: none;
-  border-bottom: 1px solid var(--suyori-border-subtle);
 }
 
 .status-tab-bar::-webkit-scrollbar {
@@ -160,6 +174,8 @@
 }
 
 .status-tab-count {
+  min-width: 1.6ch;
+  text-align: center;
   font-size: 12px;
   color: var(--suyori-text-tertiary);
 }
@@ -268,6 +284,17 @@
     min-height: 44px;
     height: 44px;
     padding: 0 14px;
+  }
+
+  .status-tab-row {
+    flex-wrap: wrap;
+    border-bottom: 0;
+    gap: 8px;
+  }
+
+  .status-tab-bar {
+    flex: 1 1 100%;
+    border-bottom: 1px solid var(--suyori-border-subtle);
   }
 
   .status-tab {

@@ -162,9 +162,9 @@
   --suyori-mobile-bar-margin: 12px;
   --suyori-min-touch: 44px;
   --suyori-ease: cubic-bezier(0.2, 0, 0, 1);
-  --suyori-motion-fast: 120ms;
-  --suyori-motion-normal: 180ms;
-  --suyori-motion-slow: 280ms;
+  --suyori-motion-fast: 150ms;
+  --suyori-motion-normal: 200ms;
+  --suyori-motion-slow: 250ms;
 
   --bg: var(--suyori-canvas-base);
   --bg-surface: var(--suyori-surface-elevated);

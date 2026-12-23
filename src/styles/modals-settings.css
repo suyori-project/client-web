@@ -9,8 +9,8 @@
   justify-content: center;
   padding: 24px;
   background: var(--suyori-scrim-modal-backdrop);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
 
 .modal-surface {
@@ -34,7 +34,7 @@
 }
 
 .modal-surface-frosted {
-  background: var(--suyori-surface-frosted);
+  background: rgba(16, 16, 21, 0.88);
   backdrop-filter: blur(var(--suyori-blur-modal));
   -webkit-backdrop-filter: blur(var(--suyori-blur-modal));
 }

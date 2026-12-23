@@ -34,6 +34,12 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
+      - name: Install Chromium for UX stability E2E tests
+        run: npx playwright-core install --with-deps chromium
+
+      - name: Run Web Vitals and visual stability regression suite
+        run: npm run test:e2e:ux
+
       - name: Test media routes and streaming library transfers in the production image
         run: bash tests/media-proxy-image.sh
 

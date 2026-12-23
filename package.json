@@ -10,6 +10,7 @@
     "check:agnosticism": "node scripts/check-provider-agnosticism.mjs",
     "test": "node --test tests/media-proxy.test.mjs && vitest run",
     "test:e2e": "node --test tests/webgpu-playback.e2e.mjs",
+    "test:e2e:ux": "node --test tests/ux-stability.e2e.mjs",
     "build": "vite build",
     "preview": "vite preview"
   },

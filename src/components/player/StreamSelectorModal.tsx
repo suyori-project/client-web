@@ -6,9 +6,9 @@ import type {
   RankedStreamOption,
 } from "../../api/types.ts";
 import { probeBrowserCapabilities } from "../../player/capabilities.ts";
+import { useDelayedBusy } from "../../hooks/useDelayedBusy.ts";
 import { RefreshIcon, XIcon } from "../../ui/Icons.tsx";
 import {
-  backdropUrl,
   formatEpisodeCode,
   formatTimestamp,
   primaryTitle,
@@ -229,7 +229,7 @@ export function StreamSelectorModal({
     .filter(Boolean)
     .join(" · ");
 
-  const art = backdropUrl(media);
+  const showSkeleton = useDelayedBusy(loading && options.length === 0);
 
   return (
     <Modal
@@ -239,25 +239,16 @@ export function StreamSelectorModal({
       ariaLabel={`Versions for ${primaryTitle(media)}`}
       header={
         <div className="modal-header stream-modal-header">
-          {art && (
-            <img
-              src={art}
-              alt=""
-              className="stream-modal-backdrop-art"
-              aria-hidden="true"
-            />
-          )}
-          <div className="stream-modal-backdrop-fade" aria-hidden="true" />
           <div className="stream-modal-header-inner">
-            <div>
-              <h2 className="modal-title">{primaryTitle(media)}</h2>
-              {subtitle && (
-                <p className="muted tabular" style={{ margin: "2px 0 0", fontSize: 13 }}>
-                  {subtitle}
-                </p>
-              )}
+            <div className="stream-modal-heading">
+              <h2 className="modal-title stream-modal-title">
+                {primaryTitle(media)}
+              </h2>
+              <p className="muted tabular stream-modal-subtitle">
+                {subtitle || "\u00a0"}
+              </p>
             </div>
-            <div className="button-row">
+            <div className="stream-modal-actions">
               <button
                 type="button"
                 className="icon-btn"
@@ -335,11 +326,22 @@ export function StreamSelectorModal({
       )}
 
       {loading && options.length === 0 ? (
-        <div className="stream-list">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="skeleton" style={{ height: 96 }} />
-          ))}
-        </div>
+        showSkeleton ? (
+          <div className="stream-list" aria-hidden="true">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="stream-row stream-row-skeleton">
+                <span className="stream-row-play skeleton" />
+                <span className="stream-row-content">
+                  <span className="skeleton skeleton-line-short" />
+                  <span className="skeleton skeleton-line" />
+                  <span className="skeleton skeleton-line-synopsis" />
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="stream-list-reserve" aria-hidden="true" />
+        )
       ) : options.length === 0 && !error ? (
         <div className="empty-state" style={{ padding: "36px 16px" }}>
           <p>No playable streams found for this title.</p>

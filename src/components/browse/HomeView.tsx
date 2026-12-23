@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SuyoriConnectClient } from "../../api/connectClient.ts";
 import type { CanonicalMedia, MediaDomain } from "../../api/types.ts";
+import { useDelayedBusy } from "../../hooks/useDelayedBusy.ts";
 import { useDiscovery, type Placement } from "../../hooks/useDiscovery.ts";
+import { viewCache } from "../../state/viewCache.ts";
 import { ContinueWatchingCard } from "../../ui/ContinueWatchingCard.tsx";
 import { ChevronLeftIcon, ChevronRightIcon } from "../../ui/Icons.tsx";
 import { backdropUrl } from "../../ui/mediaHelpers.ts";
@@ -12,11 +14,35 @@ export interface HomeViewProps {
   client: SuyoriConnectClient;
   profileId: string;
   placement: Placement;
+  alwaysChoose?: boolean;
   onSelectMedia: (media: CanonicalMedia) => void;
   onPlayMedia: (media: CanonicalMedia) => void;
+  onOpenVersions?: (media: CanonicalMedia) => void;
   onOpenSearch: () => void;
   onOpenSettings: () => void;
 }
+
+const DOMAIN_PLACEMENTS: Record<
+  "home" | "anime" | "shows" | "movies",
+  Placement
+> = {
+  home: { id: "home", label: "Home" },
+  anime: {
+    id: "anime_home",
+    label: "Anime",
+    domain: "MEDIA_DOMAIN_ANIME" as MediaDomain,
+  },
+  shows: {
+    id: "shows_home",
+    label: "Shows",
+    domain: "MEDIA_DOMAIN_SHOW" as MediaDomain,
+  },
+  movies: {
+    id: "movies_home",
+    label: "Movies",
+    domain: "MEDIA_DOMAIN_MOVIE" as MediaDomain,
+  },
+};
 
 function ShelfRow({
   title,
@@ -34,7 +60,10 @@ function ShelfRow({
   const scroll = (dir: number) => {
     const el = railRef.current;
     if (!el) return;
-    el.scrollBy({ left: dir * Math.max(360, el.clientWidth * 0.78), behavior: "smooth" });
+    el.scrollBy({
+      left: dir * Math.max(360, el.clientWidth * 0.78),
+      behavior: "smooth",
+    });
   };
 
   return (
@@ -86,14 +115,20 @@ export function HomeView({
   client,
   profileId,
   placement,
+  alwaysChoose = false,
   onSelectMedia,
   onPlayMedia,
+  onOpenVersions,
   onOpenSearch,
   onOpenSettings,
 }: HomeViewProps) {
   const { results, load } = useDiscovery(client, profileId, placement);
   const { loading, error, shelves, items } = results;
-  const [continueItems, setContinueItems] = useState<CanonicalMedia[]>([]);
+  const cachedCw = viewCache.getContinueWatching(profileId, placement.domain);
+  const [continueItems, setContinueItems] = useState<CanonicalMedia[]>(
+    () => cachedCw ?? [],
+  );
+  const [cwSettled, setCwSettled] = useState(() => cachedCw !== undefined);
   const cwRailRef = useRef<HTMLDivElement>(null);
 
   const scrollContinue = (dir: number) => {
@@ -107,6 +142,13 @@ export function HomeView({
 
   useEffect(() => {
     const controller = new AbortController();
+    const existing = viewCache.getContinueWatching(profileId, placement.domain);
+    if (existing !== undefined) {
+      setContinueItems(existing);
+      setCwSettled(true);
+    } else {
+      setCwSettled(false);
+    }
     client.library
       .listLibraryEntries(
         {
@@ -127,14 +169,17 @@ export function HomeView({
               m.profileEntry.status === "WATCH_STATUS_WATCHING" ||
               m.profileEntry.status === "WATCH_STATUS_REWATCHING"),
         );
-        if (projected.length > 0) {
-          setContinueItems(projected);
-          return;
-        }
-        setContinueItems([]);
+        viewCache.setContinueWatching(profileId, placement.domain, projected);
+        setContinueItems(projected);
+        setCwSettled(true);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setContinueItems([]);
+        if (!controller.signal.aborted) {
+          if (existing === undefined) {
+            setContinueItems([]);
+          }
+          setCwSettled(true);
+        }
       });
     return () => controller.abort();
   }, [client, profileId, placement.domain]);
@@ -157,9 +202,22 @@ export function HomeView({
     return (withBackdrop.length > 0 ? withBackdrop : unique).slice(0, 5);
   }, [continueItems, shelves, items]);
 
+  const coldLoading = Boolean(loading && !results.fromCache);
   const hasAnyShelfItems = (shelves ?? []).some((s) => (s.items?.length ?? 0) > 0);
+  const hasAnyData =
+    heroItems.length > 0 || hasAnyShelfItems || (items?.length ?? 0) > 0;
+  // Coordinate initial below-the-fold reveal so late Continue Watching never
+  // pushes already-rendered shelves downward (zero CLS).
+  const shelvesReady =
+    results.fromCache || (!coldLoading && cwSettled) || Boolean(error);
+  const showHeroSkeleton = useDelayedBusy(heroItems.length === 0 && coldLoading);
+  const showShelvesSkeleton = useDelayedBusy(
+    !shelvesReady && !hasAnyData && !error,
+  );
+
   const isTrulyEmpty =
-    !loading &&
+    !coldLoading &&
+    cwSettled &&
     !error &&
     heroItems.length === 0 &&
     !hasAnyShelfItems &&
@@ -167,42 +225,23 @@ export function HomeView({
 
   return (
     <div className="home-view" data-placement={placement.id}>
-      {loading && heroItems.length === 0 ? (
-        <>
-          <div className="skeleton" style={{ height: 540, borderRadius: 0 }} />
-          <div className="home-shelves">
-            <div className="shelf-rail">
-              {[0, 1, 2, 3].map((i) => (
-                <div
-                  key={i}
-                  className="skeleton"
-                  style={{ flex: "0 0 312px", aspectRatio: "16 / 9" }}
-                />
-              ))}
-            </div>
-            <div className="shelf-rail">
-              {[0, 1, 2, 3, 4, 5, 6].map((i) => (
-                <div
-                  key={i}
-                  className="skeleton"
-                  style={{ flex: "0 0 184px", aspectRatio: "2 / 3" }}
-                />
-              ))}
-            </div>
-          </div>
-        </>
-      ) : null}
-
-      {!loading && heroItems.length > 0 && (
+      {heroItems.length > 0 ? (
         <HeroSpotlight
           items={heroItems}
+          alwaysChoose={alwaysChoose}
           onPlay={onPlayMedia}
+          onOpenVersions={onOpenVersions}
           onOpenDetails={onSelectMedia}
         />
-      )}
+      ) : coldLoading || !cwSettled ? (
+        <div
+          className={`hero-spotlight-slot${showHeroSkeleton ? " skeleton" : ""}`}
+          aria-hidden="true"
+        />
+      ) : null}
 
       <div
-        className={`home-shelves${heroItems.length === 0 ? " home-shelves-no-hero" : ""}`}
+        className={`home-shelves${heroItems.length === 0 && !coldLoading && cwSettled ? " home-shelves-no-hero" : ""}`}
       >
         {error && (
           <div className="banner banner-error" role="alert">
@@ -217,7 +256,36 @@ export function HomeView({
           </div>
         )}
 
-        {continueItems.length > 0 && (
+        {showShelvesSkeleton && (
+          <>
+            <div className="shelf-section" aria-hidden="true">
+              <div className="skeleton skeleton-heading" />
+              <div className="shelf-rail">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="cw-card-skeleton">
+                    <div className="skeleton cw-still-skeleton" />
+                    <div className="skeleton skeleton-line" />
+                    <div className="skeleton skeleton-line-short" />
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="shelf-section" aria-hidden="true">
+              <div className="skeleton skeleton-heading" />
+              <div className="shelf-rail">
+                {[0, 1, 2, 3, 4, 5, 6].map((i) => (
+                  <div key={i} className="poster-card-skeleton">
+                    <div className="skeleton poster-frame-skeleton" />
+                    <div className="skeleton skeleton-line" />
+                    <div className="skeleton skeleton-line-short" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+
+        {shelvesReady && continueItems.length > 0 && (
           <section className="shelf-section">
             <div className="shelf-header">
               <h2>Continue Watching</h2>
@@ -255,19 +323,20 @@ export function HomeView({
           </section>
         )}
 
-        {shelves?.map((shelf) =>
-          (shelf.items?.length ?? 0) > 0 ? (
-            <ShelfRow
-              key={shelf.shelfId}
-              title={shelf.title}
-              degraded={shelf.degraded}
-              items={shelf.items ?? []}
-              onSelectMedia={onSelectMedia}
-            />
-          ) : null,
-        )}
+        {shelvesReady &&
+          shelves?.map((shelf) =>
+            (shelf.items?.length ?? 0) > 0 ? (
+              <ShelfRow
+                key={shelf.shelfId}
+                title={shelf.title}
+                degraded={shelf.degraded}
+                items={shelf.items ?? []}
+                onSelectMedia={onSelectMedia}
+              />
+            ) : null,
+          )}
 
-        {items && items.length > 0 && (
+        {shelvesReady && items && items.length > 0 && (
           <section className="shelf-section">
             <div className="shelf-header">
               <h2>{placement.label}</h2>
@@ -316,27 +385,5 @@ export function HomeView({
 export function domainPlacement(
   id: "home" | "anime" | "shows" | "movies",
 ): Placement {
-  switch (id) {
-    case "anime":
-      return {
-        id: "anime_home",
-        label: "Anime",
-        domain: "MEDIA_DOMAIN_ANIME" as MediaDomain,
-      };
-    case "shows":
-      return {
-        id: "shows_home",
-        label: "Shows",
-        domain: "MEDIA_DOMAIN_SHOW" as MediaDomain,
-      };
-    case "movies":
-      return {
-        id: "movies_home",
-        label: "Movies",
-        domain: "MEDIA_DOMAIN_MOVIE" as MediaDomain,
-      };
-    case "home":
-    default:
-      return { id: "home", label: "Home" };
-  }
+  return DOMAIN_PLACEMENTS[id] ?? DOMAIN_PLACEMENTS.home;
 }
