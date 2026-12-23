@@ -969,6 +969,54 @@ test(
         `[${vp.name}] INP ${Math.round(inp)}ms >= ${inpBudgetMs}ms (${inpInfo.detail})`,
       );
 
+      // Verify Library has no horizontal page overflow (regression for mobile .status-tab-row)
+      await pageA.getByRole("button", { name: "Library", exact: true }).click();
+      await pageA.getByRole("tablist", { name: "Library status" }).waitFor({ state: "visible" });
+      await pageA.getByTestId("library-conflicts-pill").waitFor({ state: "visible" });
+      await pageA.waitForTimeout(100);
+
+      const libLayout = await pageA.evaluate(() => {
+        const doc = document.documentElement;
+        const row = document.querySelector(".status-tab-row");
+        const bar = document.querySelector(".status-tab-bar");
+        const rowRect = row ? row.getBoundingClientRect() : null;
+        let barScrolled = false;
+        let barOverflow = false;
+        if (bar) {
+          barOverflow = bar.scrollWidth > bar.clientWidth;
+          bar.scrollLeft = bar.scrollWidth;
+          barScrolled = bar.scrollLeft > 0;
+          bar.scrollLeft = 0;
+        }
+        return {
+          docScrollWidth: doc.scrollWidth,
+          docClientWidth: doc.clientWidth,
+          rowRight: rowRect ? rowRect.right : 0,
+          barOverflow,
+          barScrolled,
+        };
+      });
+      assert.ok(
+        libLayout.docScrollWidth <= libLayout.docClientWidth,
+        `[${vp.name}] Library horizontal overflow: scrollWidth=${libLayout.docScrollWidth} > clientWidth=${libLayout.docClientWidth}`,
+      );
+      assert.ok(
+        libLayout.rowRight <= libLayout.docClientWidth + 1,
+        `[${vp.name}] .status-tab-row exceeded viewport: right=${libLayout.rowRight} > clientWidth=${libLayout.docClientWidth}`,
+      );
+      if (vp.name === "mobile") {
+        assert.ok(
+          libLayout.barOverflow && libLayout.barScrolled,
+          `[${vp.name}] Expected .status-tab-bar to scroll horizontally within viewport (overflow=${libLayout.barOverflow}, scrolled=${libLayout.barScrolled})`,
+        );
+      }
+
+      if (SCREENSHOT_DIR) {
+        await pageA.screenshot({
+          path: path.join(SCREENSHOT_DIR, `library-${vp.name}${SCREENSHOT_SUFFIX}.png`),
+        });
+      }
+
       await ctxA.close();
 
       // 2. Out-of-order Case B: GetLayout (40ms) BEFORE Continue Watching (380ms) + AUTO_PLAY + fast load check
