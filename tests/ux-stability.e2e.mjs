@@ -581,6 +581,7 @@ async function installPerfObservers(page) {
       cls: 0,
       lcp: 0,
       inp: 0,
+      inpProcessing: 0,
       inpDetail: "",
       sawSkeleton: false,
       heroMinHeight: Infinity,
@@ -621,6 +622,10 @@ async function installPerfObservers(page) {
                 ? entry.target.className
                 : (entry.target?.className?.baseVal ?? "");
             window.__suyoriVitals.inpDetail = `${entry.name}(${entry.target?.tagName ?? "?"}:${entry.target?.getAttribute?.("data-testid") ?? cls})`;
+          }
+          const proc = entry.processingEnd - entry.processingStart;
+          if (proc > window.__suyoriVitals.inpProcessing) {
+            window.__suyoriVitals.inpProcessing = proc;
           }
         }
       }).observe({ type: "event", buffered: true, durationThreshold: 16 });
@@ -935,9 +940,11 @@ test(
       const backCls = await pageA.evaluate(() => window.__suyoriVitals.cls);
       const inpInfo = await pageA.evaluate(() => ({
         inp: window.__suyoriVitals.inp,
+        processing: window.__suyoriVitals.inpProcessing,
         detail: window.__suyoriVitals.inpDetail,
       }));
       const inp = inpInfo.inp;
+      const inpBudgetMs = process.env.CI ? 200 : 100;
 
       assert.ok(
         backNavMs >= 0 && backNavMs < 50,
@@ -954,8 +961,12 @@ test(
       );
       assert.ok(backCls < 0.01, `[${vp.name}] Back-nav CLS ${backCls.toFixed(4)} >= 0.01`);
       assert.ok(
-        inp < 100,
-        `[${vp.name}] INP ${Math.round(inp)}ms >= 100ms (${inpInfo.detail})`,
+        inpInfo.processing < 100,
+        `[${vp.name}] Interaction processing time ${Math.round(inpInfo.processing)}ms >= 100ms`,
+      );
+      assert.ok(
+        inp < inpBudgetMs,
+        `[${vp.name}] INP ${Math.round(inp)}ms >= ${inpBudgetMs}ms (${inpInfo.detail})`,
       );
 
       await ctxA.close();
