@@ -21,7 +21,7 @@ export function ConflictBanner({
   onResolve,
 }: ConflictBannerProps) {
   const fieldLabel = humanizeConflictField(conflict.fieldName);
-  const tracker = humanizePluginId(conflict.pluginId);
+  const tracker = humanizePluginId(conflict.pluginId, conflict.pluginDisplayName);
 
   return (
     <div

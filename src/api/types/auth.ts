@@ -110,6 +110,7 @@ export interface TrackerLinkSummary {
   domains?: MediaDomain[];
   declarativelyManaged?: boolean;
   lastSyncedAt?: string;
+  pluginDisplayName?: string;
 }
 
 export interface Profile {

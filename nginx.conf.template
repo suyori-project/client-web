@@ -61,41 +61,28 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    location /plugins/storage_local/files/ {
-        limit_except GET { deny all; }
-        set $plugin_runner_upstream "${SUYORI_PLUGIN_RUNNER_UPSTREAM}";
-        proxy_pass http://$plugin_runner_upstream;
-        proxy_http_version 1.1;
-        proxy_set_header Host $http_host;
-        proxy_set_header Cookie "";
-        proxy_set_header Authorization "";
-        proxy_hide_header Set-Cookie;
-        proxy_buffering off;
+    # Generic same-origin media relay for streams, subtitles, fonts, and
+    # trickplay assets. Strip browser auth headers, avoid disk buffering,
+    # and keep signed tickets out of access and error logs.
+    location /media/ {
         access_log off;
         error_log /dev/null;
-    }
-
-    # Match exactly one opaque session path. Only the runner validates the
-    # signature. Keep the raw URI intact and pass just the media headers.
-    location /plugins/source_nntp/streams {
-        access_log off;
-        error_log /dev/null;
-        if ($request_uri !~ "^/plugins/source_nntp/streams/[A-Za-z0-9_-]+(?:[?]|$)") {
-            return 404;
-        }
         limit_except GET { deny all; }
-        set $plugin_runner_upstream "${SUYORI_PLUGIN_RUNNER_UPSTREAM}";
-        proxy_pass http://$plugin_runner_upstream;
+        set $media_relay_upstream "${SUYORI_MEDIA_RELAY_UPSTREAM}";
+        proxy_pass http://$media_relay_upstream;
         proxy_http_version 1.1;
         proxy_pass_request_headers off;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
         proxy_set_header Range $http_range;
         proxy_set_header If-Range $http_if_range;
+        proxy_set_header If-None-Match $http_if_none_match;
+        proxy_set_header If-Modified-Since $http_if_modified_since;
         proxy_hide_header Set-Cookie;
         proxy_buffering off;
     }
 
+    # Never expose internal plugin mount paths through the web gateway.
     location /plugins/ {
         access_log off;
         error_log /dev/null;
@@ -126,6 +113,29 @@ server {
         proxy_buffering off;
         access_log off;
         error_log /dev/null;
+    }
+
+    location /webgpu-player/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        types {
+            application/javascript js mjs;
+            application/wasm wasm;
+            application/octet-stream bin;
+            text/plain txt;
+        }
+        default_type application/octet-stream;
+    }
+
+    location /webgpu-passes/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        types {
+            text/plain wgsl;
+        }
+        default_type text/plain;
     }
 
     location /assets/ {

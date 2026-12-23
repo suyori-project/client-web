@@ -93,9 +93,9 @@ export function TrackerLinks({
       {links.length ? (
         <ul className="list-clean">
           {links.map((link) => {
-            const name = providers.find(
-              (p) => p.pluginId === link.pluginId,
-            )?.displayName;
+            const name =
+              link.pluginDisplayName ||
+              providers.find((p) => p.pluginId === link.pluginId)?.displayName;
             return (
               <li
                 className="list-row"

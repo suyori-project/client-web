@@ -2,8 +2,16 @@ import type { ClientCapabilities, HdrProfile } from "../api/types.ts";
 
 import { supportsStyledSubtitles } from "./assRenderer.ts";
 import { probeDemuxSupport, type DemuxSupport } from "./matroska/support.ts";
+import { probeWebGpuRuntime } from "./webgpu/loader.ts";
+import {
+  WEBGPU_AUDIO_CODECS,
+  WEBGPU_DIRECT_CONTAINERS,
+  WEBGPU_SUPPLEMENTAL_AUDIO_CODECS,
+  WEBGPU_SUPPLEMENTAL_VIDEO_CODECS,
+  WEBGPU_VIDEO_CODECS,
+} from "./webgpu/types.ts";
 
-export type RendererMode = "html5";
+export type RendererMode = "webgpu" | "html5";
 
 export interface VideoElementProbeLike {
   canPlayType: (mimeType: string) => "" | "maybe" | "probably";
@@ -18,12 +26,16 @@ export interface CapabilityProbeEnv {
   maxAudioChannels?: number;
   styledSubtitles?: boolean;
   demuxSupport?: DemuxSupport;
+  webgpuSupported?: boolean;
 }
 
 export interface CapabilityDiagnostics {
+  webgpuAvailable: boolean;
   html5VideoAvailable: boolean;
   hdrDisplaySupported: boolean;
   demux: DemuxSupport;
+  supplementalVideoCodecs: string[];
+  supplementalAudioCodecs: string[];
 }
 
 export interface BrowserCapabilityResult {
@@ -230,8 +242,9 @@ async function probeBitDepth(
 }
 
 /**
- * Probe HTML5 containers and codecs and confirm 10-bit decoding with
- * MediaCapabilities before resolving playback.
+ * Probe WebGPU-Player readiness, HTML5 containers/codecs, supplemental WASM/WGSL
+ * decoders, subtitle renderers, HDR tone mapping, and 10-bit depth before
+ * resolving playback.
  */
 export async function probeBrowserCapabilities(
   overrideEnv?: CapabilityProbeEnv,
@@ -263,6 +276,24 @@ export async function probeBrowserCapabilities(
   }
 
   const demux = env.demuxSupport ?? (await probeDemuxSupport());
+  const g = globalThis as unknown as {
+    isSecureContext?: boolean;
+    navigator?: { gpu?: { requestAdapter?: unknown } };
+    VideoDecoder?: unknown;
+    AudioWorkletNode?: unknown;
+  };
+  const hasWebGpuGlobals =
+    Boolean(g.isSecureContext) &&
+    typeof g.navigator?.gpu?.requestAdapter === "function" &&
+    typeof g.VideoDecoder === "function" &&
+    typeof g.AudioWorkletNode === "function";
+  const webgpuAvailable =
+    env.webgpuSupported !== undefined
+      ? env.webgpuSupported
+      : hasWebGpuGlobals
+        ? await probeWebGpuRuntime()
+        : false;
+
   if (
     env.styledSubtitles &&
     containers.has("webm") &&
@@ -271,44 +302,88 @@ export async function probeBrowserCapabilities(
   ) {
     containers.add("mkv");
   }
+
   const hdr = probeHdrProfiles(env);
+  const hdrProfiles = new Set<HdrProfile>(hdr.profiles);
+  const supplementalVideoCodecs: string[] = [];
+  const supplementalAudioCodecs: string[] = [];
+
+  if (webgpuAvailable) {
+    for (const container of WEBGPU_DIRECT_CONTAINERS) containers.add(container);
+    for (const codec of WEBGPU_VIDEO_CODECS) videoCodecs.add(codec);
+    for (const codec of WEBGPU_AUDIO_CODECS) audioCodecs.add(codec);
+    supplementalVideoCodecs.push(...WEBGPU_SUPPLEMENTAL_VIDEO_CODECS);
+    supplementalAudioCodecs.push(...WEBGPU_SUPPLEMENTAL_AUDIO_CODECS);
+    hdrProfiles.add("HDR_PROFILE_HDR10");
+    hdrProfiles.add("HDR_PROFILE_HDR10_PLUS");
+    hdrProfiles.add("HDR_PROFILE_HLG");
+    hdrProfiles.add("HDR_PROFILE_DOLBY_VISION");
+  }
+
+  const subtitleFormats = env.styledSubtitles
+    ? webgpuAvailable
+      ? ["webvtt", "vtt", "srt", "ass", "ssa", "pgs"]
+      : ["webvtt", "vtt", "srt", "ass", "ssa"]
+    : webgpuAvailable
+      ? ["webvtt", "vtt", "srt", "pgs"]
+      : ["webvtt", "vtt", "srt"];
+
+  const supportedSubtitleRenderers = [
+    ...(env.styledSubtitles ? ["jassub"] : []),
+    ...(webgpuAvailable ? ["pgs"] : []),
+    "webvtt",
+  ];
+
   // Modern browsers decode at least 1080p streams and scale cleanly in the compositor
   // even when the display or viewport height is 720p/768p.
   const maxHeight = Math.max(1080, Math.min(4320, env.screenHeight ?? 1080));
+  const rendererMode: RendererMode = webgpuAvailable ? "webgpu" : "html5";
+
+  const maxBitDepth = webgpuAvailable
+    ? 10
+    : await probeBitDepth(
+        videoEl,
+        env.decodingInfo,
+        containers,
+        videoCodecs,
+        demux,
+      );
 
   const capabilities: ClientCapabilities = {
     clientId: env.clientId ?? "suyori-client-web",
     platform: "web",
-    playerEngine: "html5-video",
+    playerEngine: webgpuAvailable ? "webgpu-player" : "html5-video",
     directContainers: Array.from(containers),
     videoCodecs: Array.from(videoCodecs),
     audioCodecs: Array.from(audioCodecs),
-    subtitleFormats: env.styledSubtitles
-      ? ["webvtt", "vtt", "srt", "ass", "ssa"]
-      : ["webvtt", "vtt", "srt"],
-    hdrProfiles: hdr.profiles,
+    subtitleFormats,
+    hdrProfiles: Array.from(hdrProfiles),
     maxHeight,
-    maxAudioChannels: env.maxAudioChannels ?? 2,
+    maxAudioChannels: webgpuAvailable
+      ? Math.max(6, env.maxAudioChannels ?? 2)
+      : (env.maxAudioChannels ?? 2),
     supportsEmbeddedFonts: Boolean(env.styledSubtitles),
     supportsChapters: true,
-    supportsDirectRedirect: true,
+    supportsDirectRedirect: false,
     supportsCustomHeaders: false,
-    maxBitDepth: await probeBitDepth(
-      videoEl,
-      env.decodingInfo,
-      containers,
-      videoCodecs,
-      demux,
-    ),
+    maxBitDepth,
+    supportsWebgpu: webgpuAvailable,
+    supplementalVideoCodecs,
+    supplementalAudioCodecs,
+    supportedSubtitleRenderers,
+    supportsToneMapping: webgpuAvailable,
   };
 
   return {
-    rendererMode: "html5",
+    rendererMode,
     capabilities,
     diagnostics: {
+      webgpuAvailable,
       html5VideoAvailable,
       hdrDisplaySupported: hdr.hdrDisplaySupported,
       demux,
+      supplementalVideoCodecs,
+      supplementalAudioCodecs,
     },
   };
 }

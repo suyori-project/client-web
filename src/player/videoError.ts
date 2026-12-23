@@ -9,7 +9,7 @@ const MEDIA_ERR_DECODE = 3;
 const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
 
 const URL_PATTERN = /\b(?:https?|blob|wss?):\/\/[^\s"'<>]+/gi;
-const MEDIA_PATH = /\/(?:sessions|plugins\/storage_local\/files)\/[^\s"'<>]+/gi;
+const MEDIA_PATH = /\/(?:media|sessions)\/[^\s"'<>]+/gi;
 const QUERY_FRAGMENT_PATTERN = /[^\s"'<>]*\?[^\s"'<>]+/g;
 const SENSITIVE_PARAM_PATTERN =
   /\b(?:access_token|refresh_token|id_token|token|auth|authorization|sig|signature|api_key|apikey|key|secret|password|session|cookie|jwt|expires|hdnts|x-amz-[a-z0-9-]+)=[^\s&;,"'<>]+/gi;

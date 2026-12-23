@@ -5,9 +5,12 @@ import type {
   EpisodeMetadata,
   PlaybackPreferences,
   RankedStreamOption,
+  ResolvePlaybackResponse,
   WatchTogetherRoom,
 } from "../../api/types.ts";
+import type { RendererMode } from "../../player/capabilities.ts";
 import type { usePlaybackSession } from "../../player/usePlaybackSession.ts";
+import type { ShaderPresetId, WebGpuStats } from "../../player/webgpu/types.ts";
 import { SkipSegment } from "../SkipSegment.tsx";
 import type { ActivePopover } from "./PlayerHudOverlay.tsx";
 import { PlayerSettingsMenu } from "./PlayerSettingsMenu.tsx";
@@ -31,6 +34,14 @@ export interface PlayerOverlaysProps {
   activeSessionId: string;
   videoRef: RefObject<HTMLVideoElement | null>;
   session: ReturnType<typeof usePlaybackSession>;
+  effectivePlayback: ResolvePlaybackResponse | null;
+  engineMode?: RendererMode;
+  webgpuRoute?: string | null;
+  webgpuStats?: WebGpuStats | null;
+  shaderPreset?: ShaderPresetId;
+  shaderLoading?: boolean;
+  hdrDisplaySupported?: boolean;
+  hdrOutput?: boolean;
   mediaReady: boolean;
   buffering: boolean;
   isCaching: boolean;
@@ -50,6 +61,7 @@ export interface PlayerOverlaysProps {
   following: boolean;
   showUpNext: boolean;
   assActive: boolean;
+  pgsActive?: boolean;
   assStyling: boolean;
   subtitleDelay: number;
   autoNext: boolean;
@@ -61,6 +73,8 @@ export interface PlayerOverlaysProps {
   externalModalOpen?: boolean;
   showStats: boolean;
   onChangePlaybackRate: (rate: number) => void;
+  onChangeShaderPreset?: (preset: ShaderPresetId) => void;
+  onToggleHdrOutput?: (enabled: boolean) => void;
   onToggleAutoNext: (enabled: boolean) => void;
   onToggleAutoSkipIntro: (enabled: boolean) => void;
   onToggleAutoSkipOutro: (enabled: boolean) => void;
@@ -71,12 +85,18 @@ export interface PlayerOverlaysProps {
   onDismissUpNext: () => void;
   onOpenVersions: () => void;
   onCloseVersions: () => void;
-  onSelectOption: (option: RankedStreamOption, startFromBeginning: boolean) => void;
+  onSelectOption: (
+    option: RankedStreamOption,
+    startFromBeginning: boolean,
+  ) => void;
   onClosePopover: () => void;
   onOpenWatchTogether: () => void;
   onToggleStats: () => void;
   onCloseStats: () => void;
-  onRoomChange: (room: WatchTogetherRoom | undefined, following: boolean) => void;
+  onRoomChange: (
+    room: WatchTogetherRoom | undefined,
+    following: boolean,
+  ) => void;
   onToast: (text: string) => void;
 }
 
@@ -91,6 +111,14 @@ export function PlayerOverlays({
   activeSessionId,
   videoRef,
   session,
+  effectivePlayback,
+  engineMode = "html5",
+  webgpuRoute,
+  webgpuStats,
+  shaderPreset = "off",
+  shaderLoading = false,
+  hdrDisplaySupported = false,
+  hdrOutput = true,
   mediaReady,
   buffering,
   isCaching,
@@ -110,6 +138,7 @@ export function PlayerOverlays({
   following,
   showUpNext,
   assActive,
+  pgsActive = false,
   assStyling,
   subtitleDelay,
   autoNext,
@@ -121,6 +150,8 @@ export function PlayerOverlays({
   externalModalOpen = false,
   showStats,
   onChangePlaybackRate,
+  onChangeShaderPreset,
+  onToggleHdrOutput,
   onToggleAutoNext,
   onToggleAutoSkipIntro,
   onToggleAutoSkipOutro,
@@ -139,11 +170,12 @@ export function PlayerOverlays({
   onRoomChange,
   onToast,
 }: PlayerOverlaysProps) {
-  const { playback, selectedSubtitleId, setSelectedSubtitleId } = session;
+  const { selectedSubtitleId, setSelectedSubtitleId } = session;
+  const playback = effectivePlayback;
 
   return (
     <>
-      {displayedCue && !assActive && (
+      {displayedCue && !assActive && !pgsActive && (
         <div
           className={`subtitle-cue-banner${hudVisible ? " hud-up" : ""}${timelineHovering || Boolean(activePopover) ? " preview-dim" : ""}`}
           data-testid="active-subtitle-cue"
@@ -153,42 +185,109 @@ export function PlayerOverlays({
         </div>
       )}
 
-      {(!mediaReady || (session.loading && !isCaching) || buffering) && !session.error && !videoError && !restart && (
-        <div className="cinema-center-status" role="status" data-testid="player-loading">
-          <div className="cinema-spinner" aria-hidden="true" />
-          <span className="sr-only">{!mediaReady ? "Loading episodes..." : "Loading stream..."}</span>
-        </div>
-      )}
+      {(!mediaReady || (session.loading && !isCaching) || buffering) &&
+        !session.error &&
+        !videoError &&
+        !restart && (
+          <div
+            className="cinema-center-status"
+            role="status"
+            data-testid="player-loading"
+          >
+            <div className="cinema-spinner" aria-hidden="true" />
+            <span className="sr-only">
+              {!mediaReady ? "Loading episodes..." : "Loading stream..."}
+            </span>
+          </div>
+        )}
 
       {isCaching && (
-        <div className="cinema-cache-pill" role="status" data-testid="cache-progress-pill" onClick={(e) => e.stopPropagation()}>
-          <span className="tabular">Preparing stream… {Math.round(session.cacheProgress?.progressPercent ?? 0)}%</span>
+        <div
+          className="cinema-cache-pill"
+          role="status"
+          data-testid="cache-progress-pill"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <span className="tabular">
+            Preparing stream…{" "}
+            {Math.round(session.cacheProgress?.progressPercent ?? 0)}%
+          </span>
           <div className="cinema-cache-bar" aria-hidden="true">
-            <div className="cinema-cache-bar-fill" style={{ width: `${Math.min(100, Math.max(4, session.cacheProgress?.progressPercent ?? 0))}%` }} />
+            <div
+              className="cinema-cache-bar-fill"
+              style={{
+                width: `${Math.min(100, Math.max(4, session.cacheProgress?.progressPercent ?? 0))}%`,
+              }}
+            />
           </div>
-          <button type="button" className="action-pill action-pill-ghost action-pill-sm" onClick={session.cancelAcquisition}>Cancel</button>
+          <button
+            type="button"
+            className="action-pill action-pill-ghost action-pill-sm"
+            onClick={session.cancelAcquisition}
+          >
+            Cancel
+          </button>
         </div>
       )}
 
       {(session.error || videoError || restart) && (
-        <div className="cinema-recovery-overlay" onClick={(e) => e.stopPropagation()}>
-          {session.error && <div className="banner banner-error" role="alert">{session.error}</div>}
-          {videoError && <div className="banner banner-error" role="alert" data-testid="video-playback-error">{videoError}</div>}
+        <div
+          className="cinema-recovery-overlay"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {session.error && (
+            <div className="banner banner-error" role="alert">
+              {session.error}
+            </div>
+          )}
+          {videoError && (
+            <div
+              className="banner banner-error"
+              role="alert"
+              data-testid="video-playback-error"
+            >
+              {videoError}
+            </div>
+          )}
           <div className="button-row" style={{ justifyContent: "center" }}>
             {restart && (
-              <button type="button" className="action-pill action-pill-primary" data-testid="player-replay" disabled={session.loading} onClick={session.replay}>
+              <button
+                type="button"
+                className="action-pill action-pill-primary"
+                data-testid="player-replay"
+                disabled={session.loading}
+                onClick={session.replay}
+              >
                 {restart}
               </button>
             )}
             {(session.error || videoError) && (
-              <button type="button" className="action-pill action-pill-secondary" onClick={onOpenVersions}>Choose version</button>
+              <button
+                type="button"
+                className="action-pill action-pill-secondary"
+                onClick={onOpenVersions}
+              >
+                Choose version
+              </button>
             )}
           </div>
         </div>
       )}
 
-      {subtitleError && <div className="cinema-inline-toast" role="status">{subtitleError}</div>}
-      {localToast && <div className="cinema-inline-toast" role="status" data-testid="player-toast">{localToast}</div>}
+      {subtitleError && (
+        <div className="cinema-inline-toast" role="status">
+          {subtitleError}
+        </div>
+      )}
+      {localToast && (
+        <div
+          className="cinema-inline-toast"
+          role="status"
+          data-testid="player-toast"
+        >
+          {localToast}
+        </div>
+      )}
 
       {!following && playback?.segments && (
         <SkipSegment
@@ -201,21 +300,28 @@ export function PlayerOverlays({
           currentTime={currentTime}
           hudVisible={hudVisible}
           showKeycap
-          hidden={Boolean(activePopover || versionsOpen || externalModalOpen || showUpNext)}
+          hidden={Boolean(
+            activePopover || versionsOpen || externalModalOpen || showUpNext,
+          )}
         />
       )}
 
-      {showUpNext && !activePopover && !versionsOpen && !externalModalOpen && nextEpisode && onSelectEpisode && (
-        <UpNextCard
-          media={media}
-          nextEpisode={nextEpisode}
-          autoNext={autoNext}
-          playing={playing}
-          hudVisible={hudVisible}
-          onPlayNext={onSelectEpisode}
-          onDismiss={onDismissUpNext}
-        />
-      )}
+      {showUpNext &&
+        !activePopover &&
+        !versionsOpen &&
+        !externalModalOpen &&
+        nextEpisode &&
+        onSelectEpisode && (
+          <UpNextCard
+            media={media}
+            nextEpisode={nextEpisode}
+            autoNext={autoNext}
+            playing={playing}
+            hudVisible={hudVisible}
+            onPlayNext={onSelectEpisode}
+            onDismiss={onDismissUpNext}
+          />
+        )}
 
       {activePopover === "tracks" && (
         <TrackPickerPopover
@@ -238,6 +344,13 @@ export function PlayerOverlays({
         <PlayerSettingsMenu
           playbackRate={playbackRate}
           onChangePlaybackRate={onChangePlaybackRate}
+          webgpuActive={engineMode === "webgpu"}
+          shaderPreset={shaderPreset}
+          shaderLoading={shaderLoading}
+          onChangeShaderPreset={onChangeShaderPreset}
+          hdrDisplaySupported={hdrDisplaySupported}
+          hdrOutput={hdrOutput}
+          onToggleHdrOutput={onToggleHdrOutput}
           autoNext={autoNext}
           onToggleAutoNext={onToggleAutoNext}
           autoSkipIntro={autoSkipIntro}
@@ -272,8 +385,13 @@ export function PlayerOverlays({
       {showStats && (
         <StatsForNerdsPopover
           playback={playback}
+          engineMode={engineMode}
+          webgpuRoute={webgpuRoute}
+          webgpuStats={webgpuStats}
+          shaderPreset={shaderPreset}
           demuxed={session.demuxed}
           assActive={assActive}
+          pgsActive={pgsActive}
           bufferedAheadSeconds={Math.max(0, bufferedEnd - currentTime)}
           currentTime={currentTime}
           duration={duration}

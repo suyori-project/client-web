@@ -70,7 +70,10 @@ export function ConflictDrawer({
               const title = conflict.media?.canonicalId
                 ? (titleLookup?.(conflict.media.canonicalId) ?? "Library title")
                 : "Library title";
-              const tracker = humanizePluginId(conflict.pluginId);
+              const tracker = humanizePluginId(
+                conflict.pluginId,
+                conflict.pluginDisplayName,
+              );
               return (
                 <div key={conflict.conflictId} className="conflict-card">
                   <div>

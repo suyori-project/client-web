@@ -3,6 +3,12 @@ import type JASSUB from "jassub";
 import defaultFont from "jassub/dist/default.woff2?url";
 import type { EmbeddedTrack } from "./matroska/embedded.ts";
 
+export interface ExternalAssClock {
+  getTimeSeconds: () => number;
+  getVideoSize: () => { width: number; height: number };
+  subscribeTime: (cb: (seconds: number) => void) => () => void;
+}
+
 export function supportsStyledSubtitles(): boolean {
   return (
     typeof Worker !== "undefined" &&
@@ -43,6 +49,10 @@ export async function mountAss(
   signal: AbortSignal,
   onFailure: () => void,
   embedded?: EmbeddedTrack,
+  options?: {
+    delaySeconds?: number;
+    externalClock?: ExternalAssClock;
+  },
 ) {
   if (!supportsStyledSubtitles())
     throw new Error("Styled subtitles unavailable.");
@@ -51,6 +61,9 @@ export async function mountAss(
     loadFonts(fontUrls, signal),
   ]);
   signal.throwIfAborted();
+
+  const delaySeconds = options?.delaySeconds ?? 0;
+  const externalClock = options?.externalClock;
 
   const canvas = document.createElement("canvas");
   canvas.dataset.testid = "ass-overlay";
@@ -62,6 +75,7 @@ export async function mountAss(
   const renderer: JASSUB = new Renderer({
     canvas,
     subContent,
+    timeOffset: -delaySeconds,
     fonts: [
       ...(embedded?.fonts ?? []),
       ...fonts,
@@ -71,17 +85,34 @@ export async function mountAss(
   });
   let closed = false;
   let initialized = false;
-  let unsubscribe: (() => void) | undefined;
+  let unsubscribeCues: (() => void) | undefined;
+  let unsubscribeClock: (() => void) | undefined;
+  let resizeObserver: ResizeObserver | undefined;
   const startupTimer = window.setTimeout(fail, 15_000);
+
+  function readSize() {
+    if (externalClock) return externalClock.getVideoSize();
+    return { width: video.videoWidth, height: video.videoHeight };
+  }
+
+  function readTime() {
+    return externalClock ? externalClock.getTimeSeconds() : video.currentTime;
+  }
+
+  function onVideoEvent() {
+    repaint(true);
+  }
 
   function close() {
     if (closed) return;
     closed = true;
-    unsubscribe?.();
+    unsubscribeCues?.();
+    unsubscribeClock?.();
+    resizeObserver?.disconnect();
     window.clearTimeout(startupTimer);
     signal.removeEventListener("abort", close);
-    video.removeEventListener("loadeddata", repaint);
-    video.removeEventListener("seeked", repaint);
+    video.removeEventListener("loadeddata", onVideoEvent);
+    video.removeEventListener("seeked", onVideoEvent);
     renderer._worker.removeEventListener("error", fail);
     canvas.remove();
     void renderer.destroy().catch(() => {});
@@ -95,19 +126,47 @@ export async function mountAss(
     if (!signal.aborted) onFailure();
   }
 
-  function repaint() {
-    if (closed || !video.videoWidth || !video.videoHeight) return;
+  let rendering = false;
+  let pendingForce = false;
+  let pendingTick = false;
+  let lastWidth = 0;
+  let lastHeight = 0;
+
+  function repaint(force = true) {
+    if (closed) return;
+    if (force) pendingForce = true;
+    if (rendering || renderer.busy) {
+      pendingTick = true;
+      return;
+    }
+    const { width, height } = readSize();
+    if (!width || !height) return;
+    const sizeChanged = width !== lastWidth || height !== lastHeight;
+    lastWidth = width;
+    lastHeight = height;
+    const shouldForce = pendingForce || sizeChanged;
+    pendingForce = false;
+    pendingTick = false;
+    rendering = true;
     void renderer
       .manualRender(
         {
-          mediaTime: video.currentTime,
+          mediaTime: Math.max(0, readTime() - delaySeconds),
           expectedDisplayTime: performance.now(),
-          width: video.videoWidth,
-          height: video.videoHeight,
+          width,
+          height,
         },
-        true,
+        shouldForce,
       )
-      .catch(fail);
+      .then(() => {
+        rendering = false;
+        if ((pendingForce || pendingTick) && !closed) repaint(false);
+      })
+      .catch((err) => {
+        rendering = false;
+        fail();
+        void err;
+      });
   }
 
   signal.addEventListener("abort", close, { once: true });
@@ -117,21 +176,29 @@ export async function mountAss(
     if (closed) return;
     initialized = true;
     video.insertAdjacentElement("afterend", canvas);
-    await renderer.setVideo(video);
-    if (closed) return;
-    unsubscribe = embedded?.subscribe(({ data, start, duration }) => {
+    if (externalClock) {
+      unsubscribeClock = externalClock.subscribeTime(() => repaint(false));
+      if (typeof ResizeObserver !== "undefined" && video.parentElement) {
+        resizeObserver = new ResizeObserver(() => repaint(true));
+        resizeObserver.observe(video.parentElement);
+      }
+    } else {
+      await renderer.setVideo(video);
+      if (closed) return;
+      video.addEventListener("loadeddata", onVideoEvent);
+      video.addEventListener("seeked", onVideoEvent);
+    }
+    unsubscribeCues = embedded?.subscribe(({ data, start, duration }) => {
       void renderer.renderer
         .processChunk(data, start, duration)
         .then(() => {
-          const time = video.currentTime * 1000;
-          if (time >= start && time < start + duration) repaint();
+          const time = Math.max(0, readTime() - delaySeconds) * 1000;
+          if (time >= start && time < start + duration) repaint(true);
         })
         .catch(fail);
     });
     window.clearTimeout(startupTimer);
-    video.addEventListener("loadeddata", repaint);
-    video.addEventListener("seeked", repaint);
-    repaint();
+    repaint(true);
   } catch {
     fail();
   }

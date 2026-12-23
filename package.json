@@ -7,11 +7,15 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
+    "check:agnosticism": "node scripts/check-provider-agnosticism.mjs",
     "test": "node --test tests/media-proxy.test.mjs && vitest run",
+    "test:e2e": "node --test tests/webgpu-playback.e2e.mjs",
     "build": "vite build",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@aiostreams/webgpu-player": "0.5.3",
+    "@suyori/sdk": "github:suyori-project/sdk-ts#e075267be1d67b4f51b1d14b2af0f5f4f16e6698",
     "jassub": "^2.5.38",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
@@ -21,6 +25,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "happy-dom": "^21.0.4",
+    "playwright-core": "^1.66.1",
     "typescript": "^5.9.3",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"

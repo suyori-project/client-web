@@ -60,7 +60,10 @@ export function backdropUrl(media: CanonicalMedia): string | undefined {
   if (media.metadata?.backdropUrl) return media.metadata.backdropUrl;
   const artwork = media.metadata?.artwork ?? [];
   const wide = artwork.find(
-    (a) => a.kind === "backdrop" || a.kind === "banner" || a.kind === "fanart",
+    (a) =>
+      a.kind === "backdrop" ||
+      a.kind === "banner" ||
+      a.kind === "background",
   );
   return wide?.url;
 }
@@ -237,24 +240,15 @@ export function humanizeConflictField(field: string): string {
   }
 }
 
-export function humanizePluginId(pluginId?: string): string {
+export function humanizePluginId(
+  pluginId?: string,
+  displayName?: string,
+): string {
+  const explicit = displayName?.trim();
+  if (explicit) return explicit;
   if (!pluginId) return "Tracker";
-  const key = pluginId.trim().toLowerCase();
-  const known: Record<string, string> = {
-    library_anilist: "AniList",
-    anilist: "AniList",
-    library_mal: "MyAnimeList",
-    mal: "MyAnimeList",
-    library_trakt: "Trakt",
-    trakt: "Trakt",
-    library_simkl: "Simkl",
-    simkl: "Simkl",
-    presence_discord: "Discord",
-    discord: "Discord",
-  };
-  if (known[key]) return known[key]!;
   return pluginId
-    .replace(/^(library|presence|auth|source|metadata)_/i, "")
+    .trim()
     .split(/[_-]+/)
     .filter(Boolean)
     .map((part) => part[0]!.toUpperCase() + part.slice(1).toLowerCase())

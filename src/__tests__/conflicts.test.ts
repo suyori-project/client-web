@@ -15,7 +15,8 @@ const conflict: SyncConflict = {
   conflictId: "one",
   media,
   profileId: first.profileId,
-  pluginId: "library_mal",
+  pluginId: "library_custom",
+  pluginDisplayName: "Remote Tracker",
   fieldName: "notes",
   localValue: "Under review",
   remoteValue: "Ready",
@@ -34,7 +35,7 @@ describe("Library sync conflict review", () => {
 
   it.each([
     ["Keep mine", "CONFLICT_POLICY_PREFER_LOCAL"],
-    ["Use MyAnimeList", "CONFLICT_POLICY_PREFER_REMOTE"],
+    ["Use Remote Tracker", "CONFLICT_POLICY_PREFER_REMOTE"],
     ["Merge", "CONFLICT_POLICY_NON_REGRESSIVE_MERGE"],
   ])(
     "applies %s with the selected policy to this profile and conflict only",
@@ -90,10 +91,10 @@ describe("Library sync conflict review", () => {
     expect(ui.calls(sync)).toEqual([
       { profileId: first.profileId, pullRemote: true, pushLocal: true },
     ]);
-    await ui.click(action("Use MyAnimeList"));
+    await ui.click(action("Use Remote Tracker"));
     expect(ui.text()).toContain("Could not resolve");
     expect(ui.text()).not.toContain("unexpected detail");
-    await ui.click(action("Use MyAnimeList"));
+    await ui.click(action("Use Remote Tracker"));
     expect(ui.field("no-conflicts-message")).toBeTruthy();
   });
 
