@@ -612,9 +612,15 @@ async function installPerfObservers(page) {
     try {
       new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) {
+          // Official INP spec counts only discrete user interactions (interactionId > 0).
+          if (!entry.interactionId) continue;
           if (entry.duration > window.__suyoriVitals.inp) {
             window.__suyoriVitals.inp = entry.duration;
-            window.__suyoriVitals.inpDetail = `${entry.name}(${entry.target?.tagName ?? "?"}:${entry.target?.getAttribute?.("data-testid") ?? entry.target?.className ?? ""})`;
+            const cls =
+              typeof entry.target?.className === "string"
+                ? entry.target.className
+                : (entry.target?.className?.baseVal ?? "");
+            window.__suyoriVitals.inpDetail = `${entry.name}(${entry.target?.tagName ?? "?"}:${entry.target?.getAttribute?.("data-testid") ?? cls})`;
           }
         }
       }).observe({ type: "event", buffered: true, durationThreshold: 16 });
