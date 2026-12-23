@@ -25,6 +25,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Enforce provider agnosticism
+        run: npm run check:agnosticism
+
       - name: Test the browser client and development proxy
         run: npm test
 

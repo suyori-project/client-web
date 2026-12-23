@@ -40,8 +40,13 @@ describe("probeBrowserCapabilities", () => {
       maxAudioChannels: 6,
       supportsEmbeddedFonts: true,
       supportsChapters: true,
-      supportsDirectRedirect: true,
+      supportsDirectRedirect: false,
       supportsCustomHeaders: false,
+      supportsWebgpu: false,
+      supportsToneMapping: false,
+      supplementalVideoCodecs: [],
+      supplementalAudioCodecs: [],
+      supportedSubtitleRenderers: ["jassub", "webvtt"],
       maxBitDepth: 8,
     });
     expect(result.capabilities.directContainers).toEqual(

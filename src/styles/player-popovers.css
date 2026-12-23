@@ -128,6 +128,25 @@
   letter-spacing: 0.04em;
 }
 
+.popover-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.popover-select {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--suyori-radius-sm);
+  border: 1px solid var(--suyori-border-subtle);
+  background: var(--suyori-surface-overlay);
+  color: var(--suyori-text-primary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
 .speed-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

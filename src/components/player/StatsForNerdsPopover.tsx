@@ -1,12 +1,20 @@
 import type { ResolvePlaybackResponse } from "../../api/types.ts";
+import type { RendererMode } from "../../player/capabilities.ts";
 import { formatDeliveryModeLabel } from "../../player/sessionHelpers.ts";
 import { sanitizeMediaErrorMessage as safe } from "../../player/videoError.ts";
+import { getShaderPresetLabel } from "../../player/webgpu/loader.ts";
+import type { ShaderPresetId, WebGpuStats } from "../../player/webgpu/types.ts";
 import { XIcon } from "../../ui/Icons.tsx";
 
 export interface StatsForNerdsPopoverProps {
   playback: ResolvePlaybackResponse | null;
+  engineMode?: RendererMode;
+  webgpuRoute?: string | null;
+  webgpuStats?: WebGpuStats | null;
+  shaderPreset?: ShaderPresetId;
   demuxed: boolean;
   assActive: boolean;
+  pgsActive?: boolean;
   bufferedAheadSeconds: number;
   currentTime: number;
   duration: number;
@@ -16,8 +24,13 @@ export interface StatsForNerdsPopoverProps {
 
 export function StatsForNerdsPopover({
   playback,
+  engineMode = "html5",
+  webgpuRoute,
+  webgpuStats,
+  shaderPreset = "off",
   demuxed,
   assActive,
+  pgsActive = false,
   bufferedAheadSeconds,
   currentTime,
   duration,
@@ -27,31 +40,57 @@ export function StatsForNerdsPopover({
   const stream = playback?.primaryStream;
   const trace = playback?.trace;
 
-  const rendererLabel = demuxed
-    ? assActive
-      ? "JASSUB + MSE (Matroska)"
-      : "Matroska · MSE"
-    : assActive
-      ? "JASSUB + HTML5 Video"
-      : "HTML5 Video";
+  const subtitleSuffix = assActive ? " + JASSUB" : pgsActive ? " + PGS" : "";
+  const rendererLabel =
+    engineMode === "webgpu"
+      ? `WebGPU${webgpuRoute ? ` (${webgpuRoute})` : ""}${subtitleSuffix}`
+      : demuxed
+        ? assActive
+          ? "JASSUB + MSE (Matroska)"
+          : "Matroska · MSE"
+        : assActive
+          ? "JASSUB + HTML5 Video"
+          : "HTML5 Video";
 
+  const width = webgpuStats?.video?.Width ?? stream?.width;
+  const height = webgpuStats?.video?.Height ?? stream?.height;
   const resolution =
-    stream?.width && stream?.height
-      ? `${stream.width}×${stream.height}`
-      : stream?.height
-        ? `${stream.height}p`
-        : "Unknown";
+    width && height ? `${width}×${height}` : height ? `${height}p` : "Unknown";
+
+  const videoCodec = (
+    webgpuStats?.video?.Codec ?? stream?.videoCodec
+  )?.toUpperCase();
+  const bitDepth = webgpuStats?.video?.BitDepth;
+  const hdrTag = webgpuStats?.dolbyVisionProfile
+    ? `DV P${webgpuStats.dolbyVisionProfile}`
+    : stream?.hdrProfile && stream.hdrProfile !== "HDR_PROFILE_UNSPECIFIED"
+      ? stream.hdrProfile.replace("HDR_PROFILE_", "")
+      : "";
 
   const videoSpec = [
-    stream?.videoCodec?.toUpperCase(),
+    videoCodec,
+    bitDepth ? `${bitDepth}-bit` : "",
     stream?.container?.toUpperCase(),
     resolution !== "Unknown" ? resolution : "",
-    stream?.hdrProfile && stream.hdrProfile !== "HDR_PROFILE_UNSPECIFIED"
-      ? stream.hdrProfile.replace("HDR_PROFILE_", "")
-      : "",
+    hdrTag,
   ]
     .filter(Boolean)
     .join(" · ");
+
+  const audioCodec = (
+    webgpuStats?.audio?.Codec ?? stream?.audioCodec
+  )?.toUpperCase();
+  const audioSpec = [
+    audioCodec,
+    webgpuStats?.audioOutputLayout ?? "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const bufferDisplay =
+    engineMode === "webgpu" && webgpuStats?.videoAheadMs != null
+      ? `${(webgpuStats.videoAheadMs / 1000).toFixed(1)}s video`
+      : `${bufferedAheadSeconds.toFixed(1)}s ahead`;
 
   return (
     <aside
@@ -81,9 +120,30 @@ export function StatsForNerdsPopover({
         <dt>Video</dt>
         <dd>{videoSpec || "—"}</dd>
         <dt>Audio</dt>
-        <dd>{stream?.audioCodec?.toUpperCase() || "—"}</dd>
+        <dd>{audioSpec || "—"}</dd>
+        {engineMode === "webgpu" && (
+          <>
+            <dt>Shaders</dt>
+            <dd data-testid="stats-shaders">
+              {webgpuStats?.passes?.length
+                ? `${getShaderPresetLabel(shaderPreset)} (${webgpuStats.passes.length})`
+                : getShaderPresetLabel(shaderPreset)}
+            </dd>
+            {webgpuStats && (
+              <>
+                <dt>Tone Map</dt>
+                <dd>{webgpuStats.toneMapped ? "HDR → SDR" : "Direct"}</dd>
+                <dt>Frames</dt>
+                <dd data-testid="stats-frames">
+                  {webgpuStats.framesPresented} presented ·{" "}
+                  {webgpuStats.framesDropped} dropped
+                </dd>
+              </>
+            )}
+          </>
+        )}
         <dt>Buffer</dt>
-        <dd>{bufferedAheadSeconds.toFixed(1)}s ahead</dd>
+        <dd>{bufferDisplay}</dd>
         <dt>Position</dt>
         <dd>
           {currentTime.toFixed(1)}s / {duration.toFixed(1)}s ({playbackRate}×)

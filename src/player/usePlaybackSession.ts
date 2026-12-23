@@ -7,9 +7,16 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import type { SuyoriConnectClient } from "../api/connectClient.ts";
-import type { CacheProgress, PlaybackFailureReason, ResolvePlaybackResponse } from "../api/types.ts";
-import { probeBrowserCapabilities } from "./capabilities.ts";
-import { pickMatchingSubtitleId, preparePlaybackStream } from "./sessionCommit.ts";
+import type {
+  CacheProgress,
+  PlaybackFailureReason,
+  ResolvePlaybackResponse,
+} from "../api/types.ts";
+import { probeBrowserCapabilities, type RendererMode } from "./capabilities.ts";
+import {
+  pickMatchingSubtitleId,
+  preparePlaybackStream,
+} from "./sessionCommit.ts";
 import { isMatroska } from "./sessionHelpers.ts";
 import { sanitizeMediaErrorMessage } from "./videoError.ts";
 
@@ -31,13 +38,20 @@ interface Lease {
   acquisitionSessionId?: string;
   controller: AbortController;
   playback?: ResolvePlaybackResponse;
+  rawPlayback?: ResolvePlaybackResponse;
   demuxed?: boolean;
+  engineMode?: RendererMode;
   failed?: boolean;
 }
 
 interface Controls {
-  select: (id: string, acquireUncached?: boolean, startFromZero?: boolean) => void;
+  select: (
+    id: string,
+    acquireUncached?: boolean,
+    startFromZero?: boolean,
+  ) => void;
   recover: () => boolean;
+  fallbackFromWebGpu: (reason: string, atSeconds: number) => void;
   failover: (reason: PlaybackFailureReason) => Promise<boolean>;
   isCurrent: (sessionId: string) => boolean;
   stop: () => Promise<void>;
@@ -64,16 +78,26 @@ export function usePlaybackSession(
   const [source, setSource] = useState<{
     playback: ResolvePlaybackResponse;
     demuxed: boolean;
+    engineMode: RendererMode;
   } | null>(null);
   const [selectedSubtitleId, setSelectedSubtitleId] = useState("");
-  const [restart, setRestart] = useState<"Replay" | "Resume" | "Retry" | null>(null);
-  const [cacheProgress, setCacheProgress] = useState<CacheProgress | null>(null);
+  const [restart, setRestart] = useState<"Replay" | "Resume" | "Retry" | null>(
+    null,
+  );
+  const [cacheProgress, setCacheProgress] = useState<CacheProgress | null>(
+    null,
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hdrDisplaySupported, setHdrDisplaySupported] = useState(false);
   const controls = useRef<Controls | null>(null);
   const onFailoverRef = useRef(onFailover);
   onFailoverRef.current = onFailover;
-  const resume = useRef<{ time: number; playing: boolean; rate: number } | null>(null);
+  const resume = useRef<{
+    time: number;
+    playing: boolean;
+    rate: number;
+  } | null>(null);
 
   useEffect(() => {
     setError(null);
@@ -91,6 +115,7 @@ export function usePlaybackSession(
     let pending: Lease | undefined;
     let pollTimer: number | undefined;
     let demuxFailed = false;
+    let webgpuFailed = false;
     let failoverCount = 0;
     const excludedOptions = new Set<string>();
 
@@ -178,6 +203,69 @@ export function usePlaybackSession(
       return true;
     }
 
+    /**
+     * Seamless fallback from WebGPU-Player to HTML5/MSE without retry loops.
+     * Preserves playback position and tries local HTML5/MSE playback first;
+     * if the current stream requires server renegotiation (e.g. unsupported
+     * container/codec for HTML5), re-resolves with HTML5-only capabilities.
+     */
+    function fallbackFromWebGpu(_reason: string, atSeconds: number) {
+      const current = active;
+      if (!current || current.engineMode !== "webgpu") return;
+      if (webgpuFailed) return;
+      webgpuFailed = true;
+      resume.current = {
+        time: Math.max(0, atSeconds),
+        playing: true,
+        rate: videoRef.current?.playbackRate ?? 1,
+      };
+      const raw = current.rawPlayback ?? current.playback;
+      const stream = raw?.primaryStream;
+      if (raw && stream && !isMatroska(stream.container)) {
+        // Direct-playable container (MP4/WebM): switch cleanly to native HTML5
+        // on the same session without re-negotiating with Core.
+        current.engineMode = "html5";
+        current.demuxed = false;
+        setSource({ playback: raw, demuxed: false, engineMode: "html5" });
+        return;
+      }
+      // For Matroska or streams requiring HTML5 capability negotiation, try
+      // local MSE Matroska first or re-resolve with HTML5-only capabilities.
+      if (raw && stream && isMatroska(stream.container)) {
+        const video = videoRef.current;
+        void preparePlaybackStream(
+          raw,
+          video,
+          demuxFailed,
+          current.controller.signal,
+          () => {
+            if (active === current) recover();
+          },
+          { webgpuDisabled: true },
+        )
+          .then((prepared) => {
+            if (current.controller.signal.aborted || active !== current) return;
+            current.engineMode = "html5";
+            current.demuxed = prepared.demuxed;
+            current.playback = prepared.playback;
+            flushSync(() => {
+              setSource({
+                playback: prepared.playback,
+                demuxed: prepared.demuxed,
+                engineMode: "html5",
+              });
+            });
+          })
+          .catch(() => {
+            if (!current.controller.signal.aborted && active === current) {
+              void resolve(current.playback?.selectedOptionId);
+            }
+          });
+        return;
+      }
+      void resolve(current.playback?.selectedOptionId);
+    }
+
     async function commitPlayback(
       lease: Lease,
       raw: ResolvePlaybackResponse,
@@ -187,11 +275,22 @@ export function usePlaybackSession(
       const video = videoRef.current;
       let prepared;
       try {
-        prepared = await preparePlaybackStream(raw, video, demuxFailed, signal, () => {
-          if (active === lease) recover();
-        });
+        prepared = await preparePlaybackStream(
+          raw,
+          video,
+          demuxFailed,
+          signal,
+          () => {
+            if (active === lease) recover();
+          },
+          { webgpuDisabled: webgpuFailed },
+        );
       } catch (err) {
-        if (!signal.aborted && isMatroska(raw.primaryStream?.container) && !demuxFailed) {
+        if (
+          !signal.aborted &&
+          isMatroska(raw.primaryStream?.container) &&
+          !demuxFailed
+        ) {
           demuxFailed = true;
           void resolve(preferredOptionId ?? raw.selectedOptionId);
           return false;
@@ -200,7 +299,7 @@ export function usePlaybackSession(
       }
 
       const previous = active;
-      if (previous && video) {
+      if (previous && video && previous.engineMode === "html5") {
         resume.current ??= {
           time: video.currentTime,
           playing: !video.paused && !video.ended,
@@ -208,12 +307,18 @@ export function usePlaybackSession(
         };
       }
       lease.demuxed = prepared.demuxed;
+      lease.engineMode = prepared.engineMode;
       lease.playback = prepared.playback;
+      lease.rawPlayback = raw;
       active = lease;
       setCacheProgress(null);
       const show = () => {
         setRestart(null);
-        setSource(prepared);
+        setSource({
+          playback: prepared.playback,
+          demuxed: prepared.demuxed,
+          engineMode: prepared.engineMode,
+        });
         setSelectedSubtitleId((id) =>
           pickMatchingSubtitleId(id, previous?.playback, prepared.playback),
         );
@@ -226,7 +331,8 @@ export function usePlaybackSession(
 
     async function failover(reason: PlaybackFailureReason): Promise<boolean> {
       const current = active;
-      if (!current?.sessionId || failoverCount >= MAX_AUTO_FAILOVERS) return false;
+      if (!current?.sessionId || failoverCount >= MAX_AUTO_FAILOVERS)
+        return false;
       if (current.playback?.selectedOptionId) {
         excludedOptions.add(current.playback.selectedOptionId);
       }
@@ -272,8 +378,11 @@ export function usePlaybackSession(
       setLoading(true);
       setError(null);
       try {
-        const { capabilities } = await probeBrowserCapabilities();
+        const { capabilities, diagnostics } = await probeBrowserCapabilities(
+          webgpuFailed ? { webgpuSupported: false } : undefined,
+        );
         signal.throwIfAborted();
+        setHdrDisplaySupported(diagnostics.hdrDisplaySupported);
         if (demuxFailed) {
           capabilities.directContainers = capabilities.directContainers.filter(
             (c) => !isMatroska(c),
@@ -303,10 +412,17 @@ export function usePlaybackSession(
             progressState === "CACHE_STATE_CACHING")
         ) {
           setCacheProgress(result.cacheProgress ?? null);
-          const delayMs = Math.max(1000, (result.cacheProgress?.retryAfterSeconds ?? 2) * 1000);
+          const delayMs = Math.max(
+            1000,
+            (result.cacheProgress?.retryAfterSeconds ?? 2) * 1000,
+          );
           pollTimer = window.setTimeout(() => {
             if (!signal.aborted) {
-              void resolve(preferredOptionId, true, result.acquisitionSessionId);
+              void resolve(
+                preferredOptionId,
+                true,
+                result.acquisitionSessionId,
+              );
             }
           }, delayMs);
           return;
@@ -314,14 +430,16 @@ export function usePlaybackSession(
         await commitPlayback(lease, result, preferredOptionId, signal);
       } catch (err) {
         if (!signal.aborted) {
-          const detail = err instanceof Error && sanitizeMediaErrorMessage(err.message);
+          const detail =
+            err instanceof Error && sanitizeMediaErrorMessage(err.message);
           setError(detail || "Unable to resolve playback stream.");
           setCacheProgress(null);
           if (active !== lease) resume.current = null;
           if (active?.failed) finish("Retry");
         }
       } finally {
-        if (active !== lease && !lease.acquisitionSessionId) void release(lease);
+        if (active !== lease && !lease.acquisitionSessionId)
+          void release(lease);
         if (pending === lease && pollTimer === undefined) {
           pending = undefined;
           setLoading(false);
@@ -331,6 +449,7 @@ export function usePlaybackSession(
 
     controls.current = {
       select: (id, acquire = false, startFromZero = false) => {
+        webgpuFailed = false;
         if (startFromZero) {
           const video = videoRef.current;
           resume.current = {
@@ -342,6 +461,7 @@ export function usePlaybackSession(
         void resolve(id, acquire);
       },
       recover,
+      fallbackFromWebGpu,
       failover,
       isCurrent: (sessionId) => active?.sessionId === sessionId,
       stop,
@@ -350,6 +470,7 @@ export function usePlaybackSession(
       replay: () => {
         if (active || pending) return;
         failoverCount = 0;
+        webgpuFailed = false;
         excludedOptions.clear();
         void resolve(lastOption);
       },
@@ -361,7 +482,16 @@ export function usePlaybackSession(
       controls.current = null;
       void releaseAll();
     };
-  }, [client, profileId, canonicalMediaId, canonicalEpisodeId, initialOptionId, initialAcquireUncached, mediaReady, videoRef]);
+  }, [
+    client,
+    profileId,
+    canonicalMediaId,
+    canonicalEpisodeId,
+    initialOptionId,
+    initialAcquireUncached,
+    mediaReady,
+    videoRef,
+  ]);
 
   function resumePlayback(video: HTMLVideoElement) {
     if (!resume.current || !video.duration) return;
@@ -372,8 +502,14 @@ export function usePlaybackSession(
     if (playing) void video.play().catch(() => {});
   }
 
-  const isCurrent = useCallback((id: string) => controls.current?.isCurrent(id) ?? false, []);
-  const stop = useCallback(() => controls.current?.stop() ?? Promise.resolve(), []);
+  const isCurrent = useCallback(
+    (id: string) => controls.current?.isCurrent(id) ?? false,
+    [],
+  );
+  const stop = useCallback(
+    () => controls.current?.stop() ?? Promise.resolve(),
+    [],
+  );
 
   return {
     isCurrent,
@@ -383,15 +519,22 @@ export function usePlaybackSession(
     restart,
     replay: () => controls.current?.replay(),
     playback: source?.playback ?? null,
+    engineMode: source?.engineMode ?? "html5",
+    hdrDisplaySupported,
     selectedSubtitleId,
     setSelectedSubtitleId,
     cacheProgress,
     loading,
     error,
     demuxed: source?.demuxed ?? false,
-    selectVersion: (id: string, acquireUncached = false, startFromZero = false) =>
-      controls.current?.select(id, acquireUncached, startFromZero),
+    selectVersion: (
+      id: string,
+      acquireUncached = false,
+      startFromZero = false,
+    ) => controls.current?.select(id, acquireUncached, startFromZero),
     recoverVideoError: () => controls.current?.recover() ?? false,
+    fallbackFromWebGpu: (reason: string, atSeconds: number) =>
+      controls.current?.fallbackFromWebGpu(reason, atSeconds),
     failoverStream: (reason: PlaybackFailureReason) =>
       controls.current?.failover(reason) ?? Promise.resolve(false),
     resumePlayback,

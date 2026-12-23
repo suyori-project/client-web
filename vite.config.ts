@@ -1,32 +1,104 @@
+import { cpSync, createReadStream, existsSync, statSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
+import { createRequire } from "node:module";
+import path from "node:path";
 import { pipeline } from "node:stream";
 import type { Connect, Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 
-// Vite's built-in proxy logs the full URL on upstream errors. Handle signed
-// media before that proxy so credentials and signed paths stay out of logs.
-function signedMedia(): Plugin {
+const WEBGPU_MOUNT = "/webgpu-player/";
+const MIME_BY_EXT: Record<string, string> = {
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".bin": "application/octet-stream",
+  ".txt": "text/plain; charset=utf-8",
+  ".wgsl": "text/plain; charset=utf-8",
+};
+
+function resolveWebGpuLibrariesDir(): string {
+  const require = createRequire(import.meta.url);
+  const pkgPath = require.resolve("@aiostreams/webgpu-player/package.json");
+  return path.join(path.dirname(pkgPath), "libraries");
+}
+
+// Serve the prebuilt WebGPU-Player engine assets, workers, and lazy WASM
+// decoder packages unmodified from the same origin (zero runtime CDN fetches).
+function webgpuPlayerAssets(): Plugin {
+  const librariesDir = resolveWebGpuLibrariesDir();
+  let outDir = "dist";
+
+  const serveAsset: Connect.NextHandleFunction = (req, res, next) => {
+    const rawUrl = req.url;
+    if (!rawUrl || !rawUrl.startsWith(WEBGPU_MOUNT)) return next();
+    const pathname = rawUrl.split("?", 1)[0]!;
+    const rel = pathname.slice(WEBGPU_MOUNT.length);
+    if (!rel || rel.includes("..") || rel.includes("\0")) {
+      return res.writeHead(400).end();
+    }
+    const target = path.resolve(librariesDir, rel);
+    if (!target.startsWith(librariesDir + path.sep) || !existsSync(target)) {
+      return res.writeHead(404).end();
+    }
+    const stats = statSync(target);
+    if (!stats.isFile()) return res.writeHead(404).end();
+    const ext = path.extname(target).toLowerCase();
+    res.writeHead(200, {
+      "Content-Type": MIME_BY_EXT[ext] ?? "application/octet-stream",
+      "Content-Length": stats.size,
+      "X-Content-Type-Options": "nosniff",
+    });
+    if (req.method === "HEAD") return res.end();
+    pipeline(createReadStream(target), res, () => {});
+  };
+
+  function install({ middlewares }: { middlewares: Connect.Server }) {
+    middlewares.use(serveAsset);
+  }
+
+  return {
+    name: "suyori-webgpu-player-assets",
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir);
+    },
+    configureServer: install,
+    configurePreviewServer: install,
+    writeBundle() {
+      const dest = path.join(outDir, "webgpu-player");
+      cpSync(librariesDir, dest, { recursive: true });
+    },
+  };
+}
+
+// Vite's built-in proxy logs the full URL on upstream errors. Handle same-origin
+// /media/ requests before that proxy so signed tickets stay out of logs, and
+// reject legacy /plugins/ paths with 404.
+function mediaRelayProxy(): Plugin {
   const pending = new WeakMap<Connect.IncomingMessage, string>();
+
   // Vite's timing logger and CORS preflight run before plugin middleware.
-  // Mask signed URLs first, leaving host validation and CORS in place.
+  // Mask signed media paths first, leaving host validation and CORS in place.
   const redact: Connect.NextHandleFunction = (req, res, next) => {
-    const path = req.url;
-    if (path?.startsWith("/plugins/")) {
+    const reqUrl = req.url;
+    if (reqUrl?.startsWith("/plugins/")) {
       req.originalUrl = req.url = "/plugins/";
-      if (path.includes("#")) return res.writeHead(400).end();
-      pending.set(req, path);
+      pending.set(req, "/plugins/");
+    } else if (reqUrl?.startsWith("/media/")) {
+      req.originalUrl = req.url = "/media/";
+      if (reqUrl.includes("#")) return res.writeHead(400).end();
+      pending.set(req, reqUrl);
     }
     next();
   };
+
   const mediaRoute: Connect.NextHandleFunction = (req, res, next) => {
-    const path = pending.get(req);
-    if (!path) return next();
-    const local = path.startsWith("/plugins/storage_local/files/");
-    const nntp =
-      /^\/plugins\/source_nntp\/streams\/[A-Za-z0-9_-]+(?:\?|$)/.test(path);
-    if (!local && !nntp) return res.writeHead(404).end();
+    const rawPath = pending.get(req);
+    if (!rawPath) return next();
+    if (rawPath === "/plugins/") {
+      return res.writeHead(404).end();
+    }
     if (req.method !== "GET" && req.method !== "HEAD") {
       return res.writeHead(403).end();
     }
@@ -38,12 +110,17 @@ function signedMedia(): Plugin {
 
     try {
       const target = new URL(
-        process.env.SUYORI_PLUGIN_RUNNER_TARGET ?? "http://127.0.0.1:50051",
+        process.env.SUYORI_MEDIA_RELAY_TARGET ?? "http://127.0.0.1:8082",
       );
       if (target.username || target.password) return fail();
       const request = target.protocol === "https:" ? httpsRequest : httpRequest;
       const headers: Record<string, string> = {};
-      for (const name of ["range", "if-range"]) {
+      for (const name of [
+        "range",
+        "if-range",
+        "if-none-match",
+        "if-modified-since",
+      ]) {
         const value = req.headers[name];
         if (typeof value === "string") headers[name] = value;
       }
@@ -51,7 +128,7 @@ function signedMedia(): Plugin {
         target,
         {
           method: req.method,
-          path: target.pathname.replace(/\/$/, "") + path,
+          path: target.pathname.replace(/\/$/, "") + rawPath,
           headers,
         },
         (media) => {
@@ -68,12 +145,14 @@ function signedMedia(): Plugin {
       fail();
     }
   };
+
   function install({ middlewares }: { middlewares: Connect.Server }) {
     middlewares.stack.unshift({ route: "", handle: redact });
     middlewares.use(mediaRoute);
   }
+
   return {
-    name: "suyori-signed-media",
+    name: "suyori-media-relay-proxy",
     apply: "serve",
     configureServer: install,
     configurePreviewServer: install,
@@ -81,7 +160,7 @@ function signedMedia(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), signedMedia()],
+  plugins: [react(), webgpuPlayerAssets(), mediaRelayProxy()],
   // Vite resolves JASSUB's relative worker, font and WebAssembly URLs.
   optimizeDeps: { exclude: ["jassub"] },
   worker: { format: "es" },

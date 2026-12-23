@@ -279,10 +279,12 @@ describe("Sign-in gate copy hygiene", () => {
     expect(host.textContent).not.toMatch(/PKCE|OIDC|S256|Public API URL/i);
   });
 
-  it("humanizes plugin IDs and never leaks raw canonicalId as title", () => {
-    expect(humanizePluginId("library_anilist")).toBe("AniList");
-    expect(humanizePluginId("library_mal")).toBe("MyAnimeList");
-    expect(humanizePluginId("presence_discord")).toBe("Discord");
+  it("humanizes plugin IDs using display names and never leaks raw canonicalId as title", () => {
+    expect(humanizePluginId("tracker_alpha", "Tracker Alpha")).toBe(
+      "Tracker Alpha",
+    );
+    expect(humanizePluginId("custom_sync-bridge")).toBe("Custom Sync Bridge");
+    expect(humanizePluginId(undefined)).toBe("Tracker");
     expect(
       primaryTitle({ ref: { canonicalId: "0195f0aa-raw-uuid" } }),
     ).toBe("Untitled");

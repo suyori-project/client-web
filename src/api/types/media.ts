@@ -51,6 +51,7 @@ export interface SyncConflict {
   localValue: string;
   remoteValue: string;
   detectedAt?: string;
+  pluginDisplayName?: string;
 }
 
 export interface GetLibraryEntryRequest {

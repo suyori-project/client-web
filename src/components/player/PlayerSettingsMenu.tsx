@@ -1,5 +1,9 @@
 import { PlusIcon, XIcon } from "../../ui/Icons.tsx";
 import { ActivityIcon, MinusIcon, UsersIcon } from "../../ui/PlayerIcons.tsx";
+import {
+  SHADER_PRESETS,
+  type ShaderPresetId,
+} from "../../player/webgpu/types.ts";
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
@@ -16,6 +20,13 @@ export interface PlayerSettingsMenuProps {
   onToggleAssStyling: (enabled: boolean) => void;
   subtitleDelay: number;
   onChangeSubtitleDelay: (delay: number) => void;
+  webgpuActive?: boolean;
+  shaderPreset?: ShaderPresetId;
+  shaderLoading?: boolean;
+  onChangeShaderPreset?: (preset: ShaderPresetId) => void;
+  hdrDisplaySupported?: boolean;
+  hdrOutput?: boolean;
+  onToggleHdrOutput?: (enabled: boolean) => void;
   showStats: boolean;
   onToggleStats: () => void;
   onOpenWatchTogether: () => void;
@@ -35,6 +46,13 @@ export function PlayerSettingsMenu({
   onToggleAssStyling,
   subtitleDelay,
   onChangeSubtitleDelay,
+  webgpuActive = false,
+  shaderPreset = "off",
+  shaderLoading = false,
+  onChangeShaderPreset,
+  hdrDisplaySupported = false,
+  hdrOutput = true,
+  onToggleHdrOutput,
   showStats,
   onToggleStats,
   onOpenWatchTogether,
@@ -77,6 +95,51 @@ export function PlayerSettingsMenu({
             ))}
           </div>
         </div>
+
+        {webgpuActive && onChangeShaderPreset && (
+          <>
+            <div className="popover-divider" />
+
+            <div className="popover-group">
+              <div className="popover-label-row">
+                <label className="popover-label" htmlFor="player-shader-select">
+                  Picture enhancement
+                </label>
+                {shaderLoading && (
+                  <span className="popover-item-state">Applying…</span>
+                )}
+              </div>
+              <select
+                id="player-shader-select"
+                className="popover-select"
+                data-testid="shader-preset-select"
+                value={shaderPreset}
+                onChange={(e) =>
+                  onChangeShaderPreset(e.currentTarget.value as ShaderPresetId)
+                }
+              >
+                {SHADER_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {hdrDisplaySupported && onToggleHdrOutput && (
+              <label className="popover-toggle-row">
+                <span>HDR output</span>
+                <input
+                  type="checkbox"
+                  className="cinema-switch"
+                  data-testid="hdr-output-toggle"
+                  checked={hdrOutput}
+                  onChange={(e) => onToggleHdrOutput(e.target.checked)}
+                />
+              </label>
+            )}
+          </>
+        )}
 
         <div className="popover-divider" />
 
@@ -143,7 +206,9 @@ export function PlayerSettingsMenu({
               title="Reset delay"
               onClick={() => onChangeSubtitleDelay(0)}
             >
-              {subtitleDelay > 0 ? `+${subtitleDelay.toFixed(1)}s` : `${subtitleDelay.toFixed(1)}s`}
+              {subtitleDelay > 0
+                ? `+${subtitleDelay.toFixed(1)}s`
+                : `${subtitleDelay.toFixed(1)}s`}
             </button>
             <button
               type="button"

@@ -201,9 +201,15 @@ export interface ClientCapabilities {
   maxAudioChannels: number;
   supportsEmbeddedFonts: boolean;
   supportsChapters: boolean;
-  supportsDirectRedirect: boolean;
+  /** @deprecated Clients receive server-mediated /media/ URLs via DELIVERY_MODE_DIRECT_STREAM. */
+  supportsDirectRedirect?: boolean;
   supportsCustomHeaders: boolean;
   maxBitDepth: number;
+  supportsWebgpu?: boolean;
+  supplementalVideoCodecs?: string[];
+  supplementalAudioCodecs?: string[];
+  supportedSubtitleRenderers?: string[];
+  supportsToneMapping?: boolean;
 }
 
 export interface FallbackDecision {
