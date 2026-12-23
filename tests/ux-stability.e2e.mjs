@@ -580,6 +580,7 @@ async function installPerfObservers(page) {
       cls: 0,
       lcp: 0,
       inp: 0,
+      inpDetail: "",
       sawSkeleton: false,
       heroMinHeight: Infinity,
       heroDisappeared: false,
@@ -612,6 +613,7 @@ async function installPerfObservers(page) {
         for (const entry of list.getEntries()) {
           if (entry.duration > window.__suyoriVitals.inp) {
             window.__suyoriVitals.inp = entry.duration;
+            window.__suyoriVitals.inpDetail = `${entry.name}(${entry.target?.tagName ?? "?"}:${entry.target?.getAttribute?.("data-testid") ?? entry.target?.className ?? ""})`;
           }
         }
       }).observe({ type: "event", buffered: true, durationThreshold: 16 });
@@ -846,7 +848,11 @@ test(
       const scrollAfter = await pageA.evaluate(() => window.scrollY);
       const backSawSkeleton = await pageA.evaluate(() => window.__suyoriVitals.sawSkeleton);
       const backCls = await pageA.evaluate(() => window.__suyoriVitals.cls);
-      const inp = await pageA.evaluate(() => window.__suyoriVitals.inp);
+      const inpInfo = await pageA.evaluate(() => ({
+        inp: window.__suyoriVitals.inp,
+        detail: window.__suyoriVitals.inpDetail,
+      }));
+      const inp = inpInfo.inp;
 
       assert.ok(
         backNavMs < 120,
@@ -862,7 +868,10 @@ test(
         `[${vp.name}] Skeleton flashed during cached back-navigation`,
       );
       assert.ok(backCls < 0.01, `[${vp.name}] Back-nav CLS ${backCls.toFixed(4)} >= 0.01`);
-      assert.ok(inp < 100, `[${vp.name}] INP ${Math.round(inp)}ms >= 100ms`);
+      assert.ok(
+        inp < 100,
+        `[${vp.name}] INP ${Math.round(inp)}ms >= 100ms (${inpInfo.detail})`,
+      );
 
       await ctxA.close();
 
