@@ -57,6 +57,7 @@
 .cw-card {
   flex: 0 0 312px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
 }
@@ -136,7 +137,9 @@
   text-align: left;
   cursor: pointer;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
+  width: 100%;
   min-width: 0;
 }
 
@@ -145,9 +148,13 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
+  width: 100%;
+  min-width: 0;
 }
 
 .cw-title {
+  flex: 1;
+  min-width: 0;
   font-size: 14px;
   font-weight: 600;
   color: var(--suyori-text-primary);
@@ -302,10 +309,43 @@
   color: var(--suyori-text-secondary);
 }
 
+.cw-card-skeleton {
+  flex: 0 0 312px;
+  display: grid;
+  gap: 8px;
+}
+
+.cw-still-skeleton {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--suyori-radius-md);
+}
+
+.poster-card-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+
+.shelf-rail .poster-card-skeleton {
+  flex: 0 0 184px;
+  width: 184px;
+}
+
+.poster-frame-skeleton {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--suyori-radius-md);
+}
+
 @media (min-width: 1920px) {
   .home-shelves { padding-left: 48px; padding-right: 48px; }
-  .cw-card { flex: 0 0 344px; }
-  .shelf-rail .poster-card { flex: 0 0 200px; width: 200px; }
+  .cw-card,
+  .cw-card-skeleton { flex: 0 0 344px; }
+  .shelf-rail .poster-card,
+  .shelf-rail .poster-card-skeleton { flex: 0 0 200px; width: 200px; }
   .poster-grid { grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 24px 16px; }
 }
 
@@ -313,8 +353,10 @@
   .home-shelves { padding: 16px 16px 24px; gap: 24px; }
   .shelf-scroll-controls { display: none; }
   .shelf-rail { gap: 12px; }
-  .cw-card { flex: 0 0 296px; }
+  .cw-card,
+  .cw-card-skeleton { flex: 0 0 296px; }
   .cw-play-badge { opacity: 1; left: auto; top: auto; right: 10px; bottom: 12px; transform: none; }
-  .shelf-rail .poster-card { flex: 0 0 112px; width: 112px; }
+  .shelf-rail .poster-card,
+  .shelf-rail .poster-card-skeleton { flex: 0 0 112px; width: 112px; }
   .poster-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; }
 }

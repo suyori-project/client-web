@@ -7,6 +7,7 @@ import type {
   LibraryEntry,
   PlaybackResumeState,
 } from "../api/types.ts";
+import { viewCache } from "../state/viewCache.ts";
 
 function pickInitialEpisode(
   episodes: EpisodeMetadata[],
@@ -54,13 +55,27 @@ export function useMediaDetail(
     const controller = new AbortController();
     request.current = controller;
     const { signal } = controller;
+
+    const cached = !refresh
+      ? viewCache.getMediaDetail(profileId, canonicalMediaId)
+      : undefined;
+
     if (!refresh) {
-      setMedia(summary);
-      setStatus("loading");
-      selectEpisode(undefined);
-      setEpisodes([]);
-      setEpisodeProgress([]);
-      setRelations([]);
+      if (cached) {
+        setMedia(cached.media);
+        setEpisodes(cached.episodes);
+        setEpisodeProgress(cached.episodeProgress);
+        setRelations(cached.relations);
+        selectEpisode(pickInitialEpisode(cached.episodes, cached.media.profileEntry));
+        setStatus("ready");
+      } else {
+        setMedia(summary);
+        setStatus("loading");
+        selectEpisode(undefined);
+        setEpisodes([]);
+        setEpisodeProgress([]);
+        setRelations([]);
+      }
     }
     try {
       const detail = await client.media.getMedia(
@@ -75,14 +90,22 @@ export function useMediaDetail(
         (next.profileEntry && next.profileEntry.profileId !== profileId)
       )
         throw new Error("Unexpected media detail");
-      setMedia(next);
       const list = detail.episodes ?? [];
       const progress = detail.episodeProgress ?? [];
+      const rels = detail.relations ?? [];
+      viewCache.setMediaDetail(profileId, canonicalMediaId, {
+        media: next,
+        episodes: list,
+        episodeProgress: progress,
+        relations: rels,
+        updatedAt: Date.now(),
+      });
+      setMedia(next);
       setEpisodes(list);
       setEpisodeProgress(progress);
-      setRelations(detail.relations ?? []);
+      setRelations(rels);
       const picked = pickInitialEpisode(list, next.profileEntry);
-      if (!refresh) selectEpisode(picked);
+      if (!refresh && !cached) selectEpisode(picked);
       setStatus("ready");
       return {
         media: next,
@@ -91,10 +114,17 @@ export function useMediaDetail(
         episode: picked,
       };
     } catch {
-      // A failed progress refresh leaves known state in place. A new selection
-      // must resolve successfully before playback or library changes.
-      if (!refresh && !signal.aborted) setStatus("failed");
-      return undefined;
+      // A failed background/cached refresh leaves known state in place. A cold
+      // selection must resolve successfully before playback or library changes.
+      if (!refresh && !cached && !signal.aborted) setStatus("failed");
+      return cached
+        ? {
+            media: cached.media,
+            episodes: cached.episodes,
+            episodeProgress: cached.episodeProgress,
+            episode: pickInitialEpisode(cached.episodes, cached.media.profileEntry),
+          }
+        : undefined;
     }
   }
 
@@ -106,8 +136,9 @@ export function useMediaDetail(
   function updateEntry(entry?: LibraryEntry) {
     const id = media?.ref?.canonicalId;
     if (
-      entry &&
-      (entry.profileId !== profileId || entry.media?.canonicalId !== id)
+      !id ||
+      (entry &&
+        (entry.profileId !== profileId || entry.media?.canonicalId !== id))
     )
       return;
     setMedia((current) =>
@@ -115,6 +146,12 @@ export function useMediaDetail(
         ? { ...current, profileEntry: entry }
         : current,
     );
+    if (profileId) {
+      viewCache.patchMediaEntry(profileId, id, (item) => ({
+        ...item,
+        profileEntry: entry,
+      }));
+    }
   }
 
   return {

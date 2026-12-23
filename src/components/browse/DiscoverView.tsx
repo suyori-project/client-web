@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SuyoriConnectClient } from "../../api/connectClient.ts";
 import type { CanonicalMedia, MediaDomain } from "../../api/types.ts";
+import { useDelayedBusy } from "../../hooks/useDelayedBusy.ts";
+import { viewCache } from "../../state/viewCache.ts";
 import { SearchIcon, XIcon } from "../../ui/Icons.tsx";
 import { PosterCard } from "../../ui/PosterCard.tsx";
 
@@ -25,21 +27,42 @@ export function DiscoverView({
   profileId,
   onSelectMedia,
 }: DiscoverViewProps) {
-  const [query, setQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [domain, setDomain] = useState<MediaDomain | "">("");
-  const [genre, setGenre] = useState("");
-  const [year, setYear] = useState("");
+  const savedUi = viewCache.getDiscoverState(profileId);
+  const [query, setQuery] = useState(savedUi?.query ?? "");
+  const [debouncedQuery, setDebouncedQuery] = useState(savedUi?.query ?? "");
+  const [domain, setDomain] = useState<MediaDomain | "">(savedUi?.domain ?? "");
+  const [genre, setGenre] = useState(savedUi?.genre ?? "");
+  const [year, setYear] = useState(savedUi?.year ?? "");
   const [sort, setSort] = useState<"default" | "score" | "year" | "title">(
-    "default",
+    savedUi?.sort ?? "default",
   );
 
-  const [items, setItems] = useState<CanonicalMedia[]>([]);
-  const [nextToken, setNextToken] = useState<string | undefined>();
-  const [loading, setLoading] = useState(true);
+  const initialCache = viewCache.getDiscoverResults(
+    profileId,
+    savedUi?.domain ?? "",
+    (savedUi?.query ?? "").trim(),
+  );
+  const [items, setItems] = useState<CanonicalMedia[]>(
+    () => initialCache?.items ?? [],
+  );
+  const [nextToken, setNextToken] = useState<string | undefined>(
+    () => initialCache?.nextToken,
+  );
+  const [loading, setLoading] = useState(() => initialCache === undefined);
   const [error, setError] = useState<string | null>(null);
   const reqRef = useRef<AbortController | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const showSkeleton = useDelayedBusy(loading && items.length === 0);
+
+  useEffect(() => {
+    viewCache.setDiscoverState(profileId, {
+      query: debouncedQuery,
+      domain,
+      genre,
+      year,
+      sort,
+    });
+  }, [profileId, debouncedQuery, domain, genre, year, sort]);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -55,7 +78,16 @@ export function DiscoverView({
       reqRef.current?.abort();
       const controller = new AbortController();
       reqRef.current = controller;
-      setLoading(true);
+      const cached = !pageToken
+        ? viewCache.getDiscoverResults(profileId, domain, debouncedQuery)
+        : undefined;
+      if (cached) {
+        setItems(cached.items);
+        setNextToken(cached.nextToken);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
       setError(null);
       try {
         const res = await client.media.searchMedia(
@@ -69,10 +101,12 @@ export function DiscoverView({
         );
         if (controller.signal.aborted) return;
         const incoming = (res.items ?? []).filter((m) => m.ref?.canonicalId);
+        const next = res.page?.nextPageToken;
+        const resolvedNext = next && next !== pageToken ? next : undefined;
         setItems((prev) => {
           const base = pageToken ? prev : [];
           const seen = new Set(base.map((m) => m.ref?.canonicalId));
-          return [
+          const merged = [
             ...base,
             ...incoming.filter((m) => {
               const id = m.ref?.canonicalId;
@@ -81,11 +115,18 @@ export function DiscoverView({
               return true;
             }),
           ];
+          if (!pageToken) {
+            viewCache.setDiscoverResults(profileId, domain, debouncedQuery, {
+              items: merged,
+              nextToken: resolvedNext,
+              updatedAt: Date.now(),
+            });
+          }
+          return merged;
         });
-        const next = res.page?.nextPageToken;
-        setNextToken(next && next !== pageToken ? next : undefined);
+        setNextToken(resolvedNext);
       } catch {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && !cached) {
           setError("Couldn't load titles right now.");
         }
       } finally {
@@ -322,15 +363,17 @@ export function DiscoverView({
       )}
 
       {loading && items.length === 0 ? (
-        <div className="poster-grid">
-          {Array.from({ length: 12 }).map((_, i) => (
-            <div
-              key={i}
-              className="skeleton"
-              style={{ aspectRatio: "2 / 3", width: "100%" }}
-            />
-          ))}
-        </div>
+        showSkeleton ? (
+          <div className="poster-grid" aria-hidden="true">
+            {Array.from({ length: 12 }).map((_, i) => (
+              <div key={i} className="poster-card-skeleton">
+                <div className="skeleton poster-frame-skeleton" />
+                <div className="skeleton skeleton-line" />
+                <div className="skeleton skeleton-line-short" />
+              </div>
+            ))}
+          </div>
+        ) : null
       ) : visibleItems.length > 0 ? (
         <>
           <div className="poster-grid">

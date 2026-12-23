@@ -12,7 +12,6 @@
   border: 1px solid var(--suyori-border-default);
   background: var(--suyori-surface-frosted-solid);
   backdrop-filter: blur(var(--suyori-blur-modal));
-  -webkit-backdrop-filter: blur(var(--suyori-blur-modal));
   box-shadow: var(--suyori-shadow-popover);
 }
 

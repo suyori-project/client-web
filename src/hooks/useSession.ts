@@ -8,6 +8,7 @@ import type {
 } from "../api/types.ts";
 import { discardProgress } from "../player/progressQueue.ts";
 import { clearPendingTrackerLinks } from "../api/trackerOAuth.ts";
+import { viewCache } from "../state/viewCache.ts";
 import { useTrackerReturn } from "./useTrackerReturn.ts";
 
 export function useSession(onTrackerLinked?: () => void) {
@@ -218,6 +219,7 @@ export function useSession(onTrackerLinked?: () => void) {
         );
       }
       resetTracker();
+      viewCache.clearProfile(profileId);
       setActiveProfileId((id) => (id === profileId ? "" : id));
       setProfiles((prev) => prev.filter((p) => p.profileId !== profileId));
     },
@@ -227,6 +229,7 @@ export function useSession(onTrackerLinked?: () => void) {
   const signOut = useCallback(async () => {
     resetTracker();
     clearPendingTrackerLinks();
+    viewCache.clearAll();
     try {
       await client.auth.logout();
     } catch {

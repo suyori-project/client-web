@@ -41,6 +41,14 @@
   border: 1px solid var(--suyori-border-subtle);
 }
 
+.detail-conflict-pill {
+  position: absolute;
+  top: 20px;
+  right: 24px;
+  z-index: 12;
+  backdrop-filter: blur(var(--suyori-blur-frosted));
+}
+
 .detail-hero-content {
   position: relative;
   z-index: 11;
@@ -204,6 +212,7 @@
 @media (max-width: 767px) {
   .detail-hero { min-height: 360px; }
   .detail-back-btn { top: 12px; left: 12px; width: 44px; height: 44px; }
+  .detail-conflict-pill { top: 12px; right: 12px; }
   .detail-hero-content { flex-direction: column; align-items: center; text-align: center; padding: 72px 16px 20px; gap: 16px; }
   .detail-poster { flex: 0 0 auto; width: 132px; aspect-ratio: 2 / 3; }
   .detail-title { font-size: 26px; }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   makeIdempotencyKey,
   type SuyoriConnectClient,
@@ -9,13 +9,14 @@ import type {
   EpisodeMetadata,
   LibraryEntry,
 } from "../../api/types.ts";
+import { useDelayedBusy } from "../../hooks/useDelayedBusy.ts";
 import { useSyncConflicts } from "../../hooks/useSyncConflicts.ts";
 import { BadgePill } from "../../ui/ActionPill.tsx";
 import { SmartImage } from "../../ui/ArtworkFallback.tsx";
 import {
   AlertTriangleIcon,
   ArrowLeftIcon,
-  LayersIcon,
+  ChevronDownIcon,
   PlayIcon,
 } from "../../ui/Icons.tsx";
 import {
@@ -43,6 +44,7 @@ export interface TitleDetailsViewProps {
   selectedEpisode?: EpisodeMetadata;
   relations: CanonicalMediaRelation[];
   status: "loading" | "ready" | "failed";
+  alwaysChoose?: boolean;
   onBack: () => void;
   onRetry: () => void;
   onSelectRelation: (media: CanonicalMedia) => void;
@@ -60,6 +62,7 @@ export function TitleDetailsView({
   selectedEpisode,
   relations,
   status,
+  alwaysChoose = false,
   onBack,
   onRetry,
   onSelectRelation,
@@ -69,6 +72,8 @@ export function TitleDetailsView({
   onToast,
 }: TitleDetailsViewProps) {
   const [expandedSynopsis, setExpandedSynopsis] = useState(false);
+  const [synopsisOverflows, setSynopsisOverflows] = useState(false);
+  const synopsisRef = useRef<HTMLParagraphElement | null>(null);
   const [conflictDrawerOpen, setConflictDrawerOpen] = useState(false);
   const canonicalMediaId = media.ref?.canonicalId ?? "";
   const domain = media.ref?.domain ?? media.metadata?.domain;
@@ -77,6 +82,27 @@ export function TitleDetailsView({
   const backdrop = backdropUrl(media) ?? posterUrl(media);
   const poster = posterUrl(media);
   const synopsis = primarySynopsis(media);
+
+  useLayoutEffect(() => {
+    setExpandedSynopsis(false);
+  }, [canonicalMediaId, synopsis]);
+
+  useLayoutEffect(() => {
+    const el = synopsisRef.current;
+    if (!synopsis || !el) {
+      setSynopsisOverflows(false);
+      return;
+    }
+    if (expandedSynopsis) return;
+    const measure = () => {
+      setSynopsisOverflows(el.scrollHeight > el.clientHeight + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [synopsis, expandedSynopsis]);
   const entry = media.profileEntry;
   const score = formatScore(media.metadata?.communityScore);
   const releaseStatus = formatReleaseStatus(media.metadata?.releaseStatus);
@@ -84,6 +110,9 @@ export function TitleDetailsView({
   const total = media.metadata?.totalEpisodes;
 
   const review = useSyncConflicts(client, profileId, canonicalMediaId);
+  const showEpisodeSkeleton = useDelayedBusy(
+    status === "loading" && episodes.length === 0,
+  );
 
   const facts = [
     media.metadata?.releaseYear ? String(media.metadata.releaseYear) : "",
@@ -155,6 +184,7 @@ export function TitleDetailsView({
               domain={domain}
               fallbackSize={48}
               loading="eager"
+              fadeIn={false}
             />
           ) : (
             <div className="hero-backdrop-fallback" />
@@ -172,6 +202,21 @@ export function TitleDetailsView({
           <ArrowLeftIcon size={18} />
         </button>
 
+        {review.conflicts.length > 0 && (
+          <button
+            type="button"
+            className="conflict-pill-btn detail-conflict-pill tabular"
+            data-testid="media-conflict-banner"
+            onClick={() => setConflictDrawerOpen(true)}
+          >
+            <AlertTriangleIcon size={14} />
+            <span>
+              {review.conflicts.length} sync conflict
+              {review.conflicts.length === 1 ? "" : "s"}
+            </span>
+          </button>
+        )}
+
         <div className="detail-hero-content">
           <div className="detail-poster">
             <SmartImage
@@ -179,6 +224,7 @@ export function TitleDetailsView({
               domain={domain}
               fallbackSize={36}
               loading="eager"
+              fadeIn={false}
             />
           </div>
 
@@ -203,11 +249,12 @@ export function TitleDetailsView({
             {synopsis && (
               <>
                 <p
+                  ref={synopsisRef}
                   className={`detail-synopsis${expandedSynopsis ? "" : " clamped"}`}
                 >
                   {synopsis}
                 </p>
-                {synopsis.length > 210 && (
+                {(synopsisOverflows || expandedSynopsis) && (
                   <button
                     type="button"
                     className="detail-more-link"
@@ -220,52 +267,53 @@ export function TitleDetailsView({
             )}
 
             <div className="detail-action-row">
-              <button
-                type="button"
-                className="action-pill action-pill-primary"
-                data-testid="detail-play-button"
-                onClick={() => onPlay(nextEpisode)}
-              >
-                <PlayIcon size={16} />
-                <span>{primaryLabel}</span>
-              </button>
+              {alwaysChoose ? (
+                <button
+                  type="button"
+                  className="action-pill action-pill-primary"
+                  data-testid="detail-play-button"
+                  onClick={() => onPlay(nextEpisode)}
+                >
+                  <PlayIcon size={16} />
+                  <span>{primaryLabel}</span>
+                </button>
+              ) : (
+                <div className="action-pill-split">
+                  <button
+                    type="button"
+                    className="action-pill action-pill-primary action-pill-split-main"
+                    data-testid="detail-play-button"
+                    onClick={() => onPlay(nextEpisode)}
+                  >
+                    <PlayIcon size={16} />
+                    <span>{primaryLabel}</span>
+                  </button>
+                  <span className="action-pill-split-divider" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className="action-pill action-pill-primary action-pill-split-chevron"
+                    data-testid="detail-versions-chevron"
+                    aria-label="Choose version"
+                    title="Choose version"
+                    onClick={() => onOpenVersions(nextEpisode)}
+                  >
+                    <ChevronDownIcon size={16} />
+                  </button>
+                </div>
+              )}
 
-              <button
-                type="button"
-                className="action-pill action-pill-secondary"
-                data-testid="detail-versions-button"
-                onClick={() => onOpenVersions(nextEpisode)}
-              >
-                <LayersIcon size={16} />
-                <span>Versions</span>
-              </button>
-
-              {status === "ready" && canonicalMediaId && (
+              {status !== "failed" && (
                 <InlineLibraryBar
                   client={client}
                   profileId={profileId}
                   canonicalMediaId={canonicalMediaId}
                   totalEpisodes={total}
                   entry={entry}
+                  disabled={status !== "ready" || !canonicalMediaId}
                   onEntryUpdated={onEntryUpdated}
                   onEntryDeleted={() => onEntryUpdated(undefined)}
                   onToast={onToast}
                 />
-              )}
-
-              {review.conflicts.length > 0 && (
-                <button
-                  type="button"
-                  className="conflict-pill-btn tabular"
-                  data-testid="media-conflict-banner"
-                  onClick={() => setConflictDrawerOpen(true)}
-                >
-                  <AlertTriangleIcon size={14} />
-                  <span>
-                    {review.conflicts.length} sync conflict
-                    {review.conflicts.length === 1 ? "" : "s"}
-                  </span>
-                </button>
               )}
             </div>
           </div>
@@ -286,12 +334,29 @@ export function TitleDetailsView({
           </div>
         )}
 
-        {status === "loading" && episodes.length === 0 && (
-          <div className="episode-grid">
-            {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="skeleton" style={{ height: 108 }} />
-            ))}
-          </div>
+        {showEpisodeSkeleton && (
+          <section className="episodes-section" aria-hidden="true">
+            <div className="episodes-header">
+              <div className="skeleton skeleton-heading" />
+            </div>
+            <div className="episode-grid">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="episode-card episode-card-skeleton">
+                  <div className="episode-main-btn">
+                    <div className="episode-still skeleton" />
+                    <div className="episode-info">
+                      <div className="skeleton skeleton-line" />
+                      <div className="skeleton skeleton-line-short" />
+                      <div className="skeleton skeleton-line-synopsis" />
+                    </div>
+                  </div>
+                  <div className="episode-actions" aria-hidden="true">
+                    <div className="ep-action-btn" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
         )}
 
         <EpisodeGrid

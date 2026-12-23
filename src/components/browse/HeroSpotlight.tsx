@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CanonicalMedia } from "../../api/types.ts";
 import { SmartImage } from "../../ui/ArtworkFallback.tsx";
 import {
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   InfoIcon,
@@ -17,39 +18,73 @@ import {
 
 export interface HeroSpotlightProps {
   items: CanonicalMedia[];
+  alwaysChoose?: boolean;
   onPlay: (media: CanonicalMedia) => void;
+  onOpenVersions?: (media: CanonicalMedia) => void;
   onOpenDetails: (media: CanonicalMedia) => void;
 }
 
 export function HeroSpotlight({
   items,
+  alwaysChoose = false,
   onPlay,
+  onOpenVersions,
   onOpenDetails,
 }: HeroSpotlightProps) {
   const featured = items.slice(0, 5);
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
+  const pinnedFirstId = useRef<string | undefined>(undefined);
+  const [prevBackdrop, setPrevBackdrop] = useState<string | undefined>(undefined);
+  const lastBackdropRef = useRef<string | undefined>(undefined);
+
+  // Lock the initial hero slide order by pinning the first rendered item ID so
+  // late-arriving data never swaps Slide 0 out from under the viewer.
+  const ordered = (() => {
+    if (featured.length <= 1) return featured;
+    if (!pinnedFirstId.current && featured[0]?.ref?.canonicalId) {
+      pinnedFirstId.current = featured[0].ref.canonicalId;
+    }
+    const pinnedIdx = featured.findIndex(
+      (item) => item.ref?.canonicalId === pinnedFirstId.current,
+    );
+    if (pinnedIdx <= 0) return featured;
+    const pinned = featured[pinnedIdx]!;
+    return [pinned, ...featured.filter((_, i) => i !== pinnedIdx)];
+  })();
 
   useEffect(() => {
-    setIndex((prev) => (prev >= featured.length ? 0 : prev));
-  }, [featured.length]);
+    setIndex((prev) => (prev >= ordered.length ? 0 : prev));
+  }, [ordered.length]);
 
   useEffect(() => {
-    if (featured.length <= 1 || paused) return;
+    if (ordered.length <= 1 || paused) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
-        setIndex((prev) => (prev + 1) % featured.length);
+        setIndex((prev) => (prev + 1) % ordered.length);
       }
     }, 8000);
     return () => window.clearInterval(timer);
-  }, [featured.length, paused]);
+  }, [ordered.length, paused]);
 
-  const current = featured[index];
+  const current = ordered[index];
+  const domain = current?.ref?.domain ?? current?.metadata?.domain;
+  const title = current ? primaryTitle(current) : "";
+  const backdrop = current ? (backdropUrl(current) ?? posterUrl(current)) : undefined;
+
+  useEffect(() => {
+    if (backdrop && lastBackdropRef.current && lastBackdropRef.current !== backdrop) {
+      const old = lastBackdropRef.current;
+      setPrevBackdrop(old);
+      const timer = window.setTimeout(() => setPrevBackdrop(undefined), 260);
+      lastBackdropRef.current = backdrop;
+      return () => window.clearTimeout(timer);
+    }
+    lastBackdropRef.current = backdrop;
+  }, [backdrop]);
+
   if (!current) return null;
 
-  const domain = current.ref?.domain ?? current.metadata?.domain;
-  const title = primaryTitle(current);
-  const backdrop = backdropUrl(current) ?? posterUrl(current);
   const synopsis = primarySynopsis(current);
   const score = formatScore(current.metadata?.communityScore);
   const total = current.metadata?.totalEpisodes;
@@ -74,6 +109,8 @@ export function HeroSpotlight({
         ? "Resume"
         : "Play";
 
+  const showSplitChevron = !alwaysChoose && Boolean(onOpenVersions);
+
   return (
     <section
       className="hero-spotlight"
@@ -81,13 +118,23 @@ export function HeroSpotlight({
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
+      {prevBackdrop && (
+        <img
+          src={prevBackdrop}
+          alt=""
+          className="hero-backdrop-img hero-backdrop-prev"
+          aria-hidden="true"
+        />
+      )}
       {backdrop ? (
         <SmartImage
+          key={backdrop}
           src={backdrop}
-          className="hero-backdrop-img"
+          className="hero-backdrop-img hero-backdrop-active"
           domain={domain}
           fallbackSize={48}
           loading="eager"
+          fadeIn={false}
         />
       ) : (
         <div className="hero-backdrop-fallback" aria-hidden="true" />
@@ -95,14 +142,14 @@ export function HeroSpotlight({
       <div className="hero-scrim-bottom" aria-hidden="true" />
       <div className="hero-scrim-left" aria-hidden="true" />
 
-      {featured.length > 1 && (
+      {ordered.length > 1 && (
         <>
           <button
             type="button"
             className="icon-btn hero-chevron hero-chevron-left"
             aria-label="Previous featured title"
             onClick={() =>
-              setIndex((prev) => (prev - 1 + featured.length) % featured.length)
+              setIndex((prev) => (prev - 1 + ordered.length) % ordered.length)
             }
           >
             <ChevronLeftIcon size={20} />
@@ -111,7 +158,7 @@ export function HeroSpotlight({
             type="button"
             className="icon-btn hero-chevron hero-chevron-right"
             aria-label="Next featured title"
-            onClick={() => setIndex((prev) => (prev + 1) % featured.length)}
+            onClick={() => setIndex((prev) => (prev + 1) % ordered.length)}
           >
             <ChevronRightIcon size={20} />
           </button>
@@ -128,15 +175,40 @@ export function HeroSpotlight({
           )}
           {synopsis && <p className="hero-synopsis">{synopsis}</p>}
           <div className="hero-actions">
-            <button
-              type="button"
-              data-testid="hero-play-button"
-              className="action-pill action-pill-primary"
-              onClick={() => onPlay(current)}
-            >
-              <PlayIcon size={16} />
-              <span>{playLabel}</span>
-            </button>
+            {showSplitChevron ? (
+              <div className="action-pill-split">
+                <button
+                  type="button"
+                  data-testid="hero-play-button"
+                  className="action-pill action-pill-primary action-pill-split-main"
+                  onClick={() => onPlay(current)}
+                >
+                  <PlayIcon size={16} />
+                  <span>{playLabel}</span>
+                </button>
+                <span className="action-pill-split-divider" aria-hidden="true" />
+                <button
+                  type="button"
+                  data-testid="hero-versions-chevron"
+                  className="action-pill action-pill-primary action-pill-split-chevron"
+                  aria-label="Choose version"
+                  title="Choose version"
+                  onClick={() => onOpenVersions?.(current)}
+                >
+                  <ChevronDownIcon size={16} />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                data-testid="hero-play-button"
+                className="action-pill action-pill-primary"
+                onClick={() => onPlay(current)}
+              >
+                <PlayIcon size={16} />
+                <span>{playLabel}</span>
+              </button>
+            )}
             <button
               type="button"
               data-testid="hero-details-button"
@@ -149,9 +221,9 @@ export function HeroSpotlight({
           </div>
         </div>
 
-        {featured.length > 1 && (
+        {ordered.length > 1 && (
           <div className="hero-dots" role="tablist" aria-label="Featured slides">
-            {featured.map((item, i) => (
+            {ordered.map((item, i) => (
               <button
                 key={item.ref?.canonicalId ?? i}
                 type="button"

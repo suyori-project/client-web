@@ -1,0 +1,300 @@
+import type {
+  AiringScheduleEntry,
+  CanonicalMedia,
+  CanonicalMediaRelation,
+  EpisodeMetadata,
+  MediaDomain,
+  PlaybackResumeState,
+  RenderedShelf,
+} from "../api/types.ts";
+
+export interface CachedLayout {
+  shelves?: RenderedShelf[];
+  items?: CanonicalMedia[];
+  next?: string;
+  updatedAt: number;
+}
+
+export interface CachedMediaDetail {
+  media: CanonicalMedia;
+  episodes: EpisodeMetadata[];
+  episodeProgress: PlaybackResumeState[];
+  relations: CanonicalMediaRelation[];
+  updatedAt: number;
+}
+
+export interface CachedDiscoverResults {
+  items: CanonicalMedia[];
+  nextToken?: string;
+  updatedAt: number;
+}
+
+export interface DiscoverUiState {
+  query: string;
+  domain: MediaDomain | "";
+  genre: string;
+  year: string;
+  sort: "default" | "score" | "year" | "title";
+}
+
+export interface LibraryUiState {
+  activeTab: "watching" | "on_hold" | "plan_to_watch" | "completed" | "dropped";
+  domain: MediaDomain | "";
+  filterText: string;
+  sort: "updated" | "title" | "score" | "progress";
+}
+
+const MAX_ENTRIES = 160;
+
+function pruneMap<K, V>(map: Map<K, V>, limit = MAX_ENTRIES) {
+  while (map.size > limit) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+class ProfileViewCache {
+  private layouts = new Map<string, CachedLayout>();
+  private continueWatching = new Map<string, CanonicalMedia[]>();
+  private mediaDetails = new Map<string, CachedMediaDetail>();
+  private libraries = new Map<string, CanonicalMedia[]>();
+  private libraryStates = new Map<string, LibraryUiState>();
+  private discoverResults = new Map<string, CachedDiscoverResults>();
+  private discoverStates = new Map<string, DiscoverUiState>();
+  private calendars = new Map<string, AiringScheduleEntry[]>();
+  private scrolls = new Map<string, number>();
+
+  private layoutKey(profileId: string, placementId: string) {
+    return `${profileId}:layout:${placementId}`;
+  }
+  private cwKey(profileId: string, domain?: MediaDomain) {
+    return `${profileId}:cw:${domain ?? "all"}`;
+  }
+  private detailKey(profileId: string, mediaId: string) {
+    return `${profileId}:detail:${mediaId}`;
+  }
+  private discoverKey(profileId: string, domain: string, query: string) {
+    return `${profileId}:discover:${domain}:${query}`;
+  }
+  private calendarKey(
+    profileId: string,
+    startIso: string,
+    endIso: string,
+    domain: string,
+  ) {
+    return `${profileId}:cal:${startIso}:${endIso}:${domain}`;
+  }
+  private scrollKey(profileId: string, routeKey: string) {
+    return `${profileId}:scroll:${routeKey}`;
+  }
+
+  getLayout(profileId: string, placementId: string): CachedLayout | undefined {
+    return this.layouts.get(this.layoutKey(profileId, placementId));
+  }
+  setLayout(profileId: string, placementId: string, value: CachedLayout) {
+    const key = this.layoutKey(profileId, placementId);
+    this.layouts.delete(key);
+    this.layouts.set(key, value);
+    pruneMap(this.layouts);
+  }
+
+  getContinueWatching(
+    profileId: string,
+    domain?: MediaDomain,
+  ): CanonicalMedia[] | undefined {
+    return this.continueWatching.get(this.cwKey(profileId, domain));
+  }
+  setContinueWatching(
+    profileId: string,
+    domain: MediaDomain | undefined,
+    items: CanonicalMedia[],
+  ) {
+    const key = this.cwKey(profileId, domain);
+    this.continueWatching.delete(key);
+    this.continueWatching.set(key, items);
+    pruneMap(this.continueWatching);
+  }
+
+  getMediaDetail(
+    profileId: string,
+    mediaId: string,
+  ): CachedMediaDetail | undefined {
+    return this.mediaDetails.get(this.detailKey(profileId, mediaId));
+  }
+  setMediaDetail(
+    profileId: string,
+    mediaId: string,
+    value: CachedMediaDetail,
+  ) {
+    const key = this.detailKey(profileId, mediaId);
+    this.mediaDetails.delete(key);
+    this.mediaDetails.set(key, value);
+    pruneMap(this.mediaDetails);
+  }
+
+  patchMediaEntry(
+    profileId: string,
+    mediaId: string,
+    patchEntry: (media: CanonicalMedia) => CanonicalMedia,
+  ) {
+    const detail = this.getMediaDetail(profileId, mediaId);
+    if (detail) {
+      this.setMediaDetail(profileId, mediaId, {
+        ...detail,
+        media: patchEntry(detail.media),
+        updatedAt: Date.now(),
+      });
+    }
+    const lib = this.libraries.get(profileId);
+    if (lib) {
+      let changed = false;
+      const updated = lib.map((item) => {
+        if (item.ref?.canonicalId !== mediaId) return item;
+        changed = true;
+        return patchEntry(item);
+      });
+      if (changed) this.libraries.set(profileId, updated);
+    }
+    // Patch Continue Watching snapshots for this profile.
+    const prefix = `${profileId}:cw:`;
+    for (const [key, list] of this.continueWatching.entries()) {
+      if (!key.startsWith(prefix)) continue;
+      let changed = false;
+      const next = list
+        .map((item) => {
+          if (item.ref?.canonicalId !== mediaId) return item;
+          changed = true;
+          return patchEntry(item);
+        })
+        .filter((item) => {
+          if (item.ref?.canonicalId !== mediaId) return true;
+          const status = item.profileEntry?.status;
+          return (
+            !status ||
+            status === "WATCH_STATUS_WATCHING" ||
+            status === "WATCH_STATUS_REWATCHING"
+          );
+        });
+      if (changed) this.continueWatching.set(key, next);
+    }
+    // Patch shelf items for this profile.
+    const layoutPrefix = `${profileId}:layout:`;
+    for (const [key, layout] of this.layouts.entries()) {
+      if (!key.startsWith(layoutPrefix)) continue;
+      const shelves = layout.shelves?.map((shelf) => ({
+        ...shelf,
+        items: shelf.items?.map((item) =>
+          item.ref?.canonicalId === mediaId ? patchEntry(item) : item,
+        ),
+      }));
+      const items = layout.items?.map((item) =>
+        item.ref?.canonicalId === mediaId ? patchEntry(item) : item,
+      );
+      this.layouts.set(key, { ...layout, shelves, items });
+    }
+  }
+
+  getLibrary(profileId: string): CanonicalMedia[] | undefined {
+    return this.libraries.get(profileId);
+  }
+  setLibrary(profileId: string, items: CanonicalMedia[]) {
+    this.libraries.set(profileId, items);
+  }
+
+  getLibraryState(profileId: string): LibraryUiState | undefined {
+    return this.libraryStates.get(profileId);
+  }
+  setLibraryState(profileId: string, state: LibraryUiState) {
+    this.libraryStates.set(profileId, state);
+  }
+
+  getDiscoverResults(
+    profileId: string,
+    domain: string,
+    query: string,
+  ): CachedDiscoverResults | undefined {
+    return this.discoverResults.get(this.discoverKey(profileId, domain, query));
+  }
+  setDiscoverResults(
+    profileId: string,
+    domain: string,
+    query: string,
+    value: CachedDiscoverResults,
+  ) {
+    const key = this.discoverKey(profileId, domain, query);
+    this.discoverResults.delete(key);
+    this.discoverResults.set(key, value);
+    pruneMap(this.discoverResults);
+  }
+
+  getDiscoverState(profileId: string): DiscoverUiState | undefined {
+    return this.discoverStates.get(profileId);
+  }
+  setDiscoverState(profileId: string, state: DiscoverUiState) {
+    this.discoverStates.set(profileId, state);
+  }
+
+  getCalendar(
+    profileId: string,
+    startIso: string,
+    endIso: string,
+    domain: string,
+  ): AiringScheduleEntry[] | undefined {
+    return this.calendars.get(
+      this.calendarKey(profileId, startIso, endIso, domain),
+    );
+  }
+  setCalendar(
+    profileId: string,
+    startIso: string,
+    endIso: string,
+    domain: string,
+    entries: AiringScheduleEntry[],
+  ) {
+    const key = this.calendarKey(profileId, startIso, endIso, domain);
+    this.calendars.delete(key);
+    this.calendars.set(key, entries);
+    pruneMap(this.calendars);
+  }
+
+  getScroll(profileId: string, routeKey: string): number {
+    return this.scrolls.get(this.scrollKey(profileId, routeKey)) ?? 0;
+  }
+  setScroll(profileId: string, routeKey: string, y: number) {
+    this.scrolls.set(this.scrollKey(profileId, routeKey), Math.max(0, y));
+  }
+
+  clearProfile(profileId: string) {
+    const prefix = `${profileId}:`;
+    for (const map of [
+      this.layouts,
+      this.continueWatching,
+      this.mediaDetails,
+      this.discoverResults,
+      this.calendars,
+      this.scrolls,
+    ]) {
+      for (const key of [...map.keys()]) {
+        if (key.startsWith(prefix)) map.delete(key);
+      }
+    }
+    this.libraries.delete(profileId);
+    this.libraryStates.delete(profileId);
+    this.discoverStates.delete(profileId);
+  }
+
+  clearAll() {
+    this.layouts.clear();
+    this.continueWatching.clear();
+    this.mediaDetails.clear();
+    this.libraries.clear();
+    this.libraryStates.clear();
+    this.discoverResults.clear();
+    this.discoverStates.clear();
+    this.calendars.clear();
+    this.scrolls.clear();
+  }
+}
+
+export const viewCache = new ProfileViewCache();

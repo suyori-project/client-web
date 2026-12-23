@@ -9,8 +9,7 @@
   justify-content: center;
   padding: 24px;
   background: var(--suyori-scrim-modal-backdrop);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(var(--suyori-blur-frosted));
 }
 
 .modal-surface {
@@ -36,7 +35,6 @@
 .modal-surface-frosted {
   background: var(--suyori-surface-frosted);
   backdrop-filter: blur(var(--suyori-blur-modal));
-  -webkit-backdrop-filter: blur(var(--suyori-blur-modal));
 }
 
 @supports not (backdrop-filter: blur(1px)) {
@@ -293,7 +291,6 @@
   border-radius: var(--suyori-radius-full);
   background: var(--suyori-surface-frosted);
   backdrop-filter: blur(var(--suyori-blur-frosted));
-  -webkit-backdrop-filter: blur(var(--suyori-blur-frosted));
   border: 1px solid var(--suyori-border-default);
   box-shadow: var(--suyori-shadow-popover);
   color: var(--suyori-text-primary);

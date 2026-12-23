@@ -314,7 +314,6 @@
     border-radius: var(--suyori-radius-full);
     background: var(--suyori-surface-frosted);
     backdrop-filter: blur(var(--suyori-blur-frosted));
-    -webkit-backdrop-filter: blur(var(--suyori-blur-frosted));
     border: 1px solid var(--suyori-border-subtle);
     box-shadow: var(--suyori-shadow-popover);
     display: grid;

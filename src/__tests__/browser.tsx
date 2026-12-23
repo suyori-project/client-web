@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, vi } from "vitest";
 import { App } from "../App.tsx";
 import type { Profile, TrackerProvider } from "../api/types.ts";
+import { viewCache } from "../state/viewCache.ts";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -44,6 +45,7 @@ export function browser() {
     window.history.replaceState(null, "", "/");
     localStorage.clear();
     sessionStorage.clear();
+    viewCache.clearAll();
     account.userId = first.userId;
     account.profiles = [first, second];
     account.availableTrackers = [];
@@ -73,6 +75,7 @@ export function browser() {
   afterEach(async () => {
     await act(async () => root.unmount());
     host.remove();
+    viewCache.clearAll();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     sessionStorage.clear();

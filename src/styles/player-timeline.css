@@ -123,7 +123,6 @@
   padding: 4px;
   background: var(--suyori-surface-frosted-solid);
   backdrop-filter: blur(var(--suyori-blur-frosted));
-  -webkit-backdrop-filter: blur(var(--suyori-blur-frosted));
   border: 1px solid var(--suyori-border-default);
   border-radius: var(--suyori-radius-sm);
   box-shadow: var(--suyori-shadow-popover);
@@ -169,7 +168,6 @@
   border: 1px solid var(--suyori-border-strong);
   background: var(--suyori-surface-frosted);
   backdrop-filter: blur(var(--suyori-blur-frosted));
-  -webkit-backdrop-filter: blur(var(--suyori-blur-frosted));
   color: var(--suyori-text-primary);
   font-size: 13px;
   font-weight: 600;
@@ -218,7 +216,6 @@
   border: 1px solid var(--suyori-border-default);
   background: var(--suyori-surface-frosted);
   backdrop-filter: blur(var(--suyori-blur-frosted));
-  -webkit-backdrop-filter: blur(var(--suyori-blur-frosted));
   box-shadow: var(--suyori-shadow-popover);
   transition: bottom var(--suyori-motion-normal) var(--suyori-ease);
 }

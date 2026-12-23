@@ -266,6 +266,14 @@
   overflow: hidden;
 }
 
+.episode-card-skeleton {
+  pointer-events: none;
+}
+
+.episode-card-skeleton .episode-main-btn {
+  cursor: default;
+}
+
 @media (min-width: 1920px) {
   .episode-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 }
@@ -276,5 +284,6 @@
   .episode-main-btn { grid-template-columns: 120px minmax(0, 1fr); gap: 10px; }
   .episode-still { width: 120px; }
   .episode-card-synopsis { display: none; }
+  .episode-card-skeleton .skeleton-line-synopsis { display: none; }
   .ep-action-btn { width: 44px; height: 44px; }
 }

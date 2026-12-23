@@ -21,10 +21,12 @@ export function useAppRoute(defaultDomain?: string) {
   const [route, setRoute] = useState<AppRoute>(initial);
   const [lastNav, setLastNav] = useState<NavDestination>(initial);
 
-  const navigate = (dest: NavDestination) => {
+  const navigate = (dest: NavDestination, restore = false) => {
     setLastNav(dest);
     setRoute(dest);
-    window.scrollTo({ top: 0 });
+    if (!restore) {
+      window.scrollTo({ top: 0 });
+    }
   };
 
   return { route, setRoute, lastNav, setLastNav, navigate };
