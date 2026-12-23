@@ -901,10 +901,29 @@ test(
         window.__suyoriVitals.cls = 0;
       });
 
-      const navStart = Date.now();
-      await pageA.getByRole("button", { name: "Back" }).click();
+      const backNavMs = await pageA.evaluate(
+        () =>
+          new Promise((resolve) => {
+            const btn = document.querySelector('button[aria-label="Back"]');
+            if (!btn) {
+              resolve(-1);
+              return;
+            }
+            const t0 = performance.now();
+            btn.click();
+            requestAnimationFrame(() => {
+              const check = () => {
+                if (document.body.textContent?.includes("Trending Now")) {
+                  resolve(Math.round(performance.now() - t0));
+                } else {
+                  requestAnimationFrame(check);
+                }
+              };
+              check();
+            });
+          }),
+      );
       await pageA.getByText("Trending Now").waitFor({ state: "visible" });
-      const backNavMs = Date.now() - navStart;
       const scrollAfter = await pageA.evaluate(() => window.scrollY);
       const backSawSkeleton = await pageA.evaluate(() => window.__suyoriVitals.sawSkeleton);
       const backCls = await pageA.evaluate(() => window.__suyoriVitals.cls);
@@ -915,8 +934,8 @@ test(
       const inp = inpInfo.inp;
 
       assert.ok(
-        backNavMs < 120,
-        `[${vp.name}] Expected near-instant cached back-nav, took ${backNavMs}ms`,
+        backNavMs >= 0 && backNavMs < 50,
+        `[${vp.name}] Expected < 50ms cached back-nav, took ${backNavMs}ms`,
       );
       assert.ok(
         Math.abs(scrollAfter - scrollBefore) <= 4,
