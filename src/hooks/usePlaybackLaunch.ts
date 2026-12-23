@@ -7,6 +7,7 @@ import type {
 } from "../api/types.ts";
 import type { AppRoute } from "./useAppRoutes.ts";
 import type { useMediaDetail } from "./useMediaDetail.ts";
+import { resolveResumeState } from "../ui/mediaHelpers.ts";
 
 function resumeKey(mediaId?: string, episodeId?: string) {
   return mediaId ? `${mediaId}:${episodeId ?? ""}` : "";
@@ -98,15 +99,25 @@ export function usePlaybackLaunch({
 
   const getResumePosition = useCallback(
     (media?: CanonicalMedia | null, episode?: EpisodeMetadata) => {
-      const key = resumeKey(
-        media?.ref?.canonicalId,
-        episode?.episodeRef?.canonicalEpisodeId,
-      );
+      const mediaId = media?.ref?.canonicalId;
+      const episodeId = episode?.episodeRef?.canonicalEpisodeId;
+      const key = resumeKey(mediaId, episodeId);
       if (!key) return undefined;
       const pos = positions[key];
-      return pos && pos > 10 ? pos : undefined;
+      if (pos && pos > 10) return pos;
+      const detailProgress =
+        mediaId && detail.media?.ref?.canonicalId === mediaId
+          ? detail.episodeProgress
+          : undefined;
+      const remote = resolveResumeState(media, episodeId, detailProgress);
+      if (!remote) return undefined;
+      const completed =
+        remote.durationSeconds > 0 &&
+        remote.positionSeconds >= remote.durationSeconds * 0.95;
+      if (completed || remote.positionSeconds <= 10) return undefined;
+      return Math.floor(remote.positionSeconds);
     },
-    [positions],
+    [positions, detail.media, detail.episodeProgress],
   );
 
   const startPlayback = useCallback(

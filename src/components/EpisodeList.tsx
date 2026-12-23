@@ -10,10 +10,16 @@ export interface EpisodeListProps {
 export function formatEpisodeCode(episode: EpisodeMetadata): string {
   const ref = episode.episodeRef;
   if (!ref) return "Episode";
-  if (ref.seasonNumber !== undefined) {
-    return `S${ref.seasonNumber}E${ref.episodeNumber ?? 0}`;
+  if (ref.seasonNumber !== undefined && ref.episodeNumber !== undefined) {
+    return `S${ref.seasonNumber}E${ref.episodeNumber}`;
   }
-  return `Ep ${ref.episodeNumber ?? 0}`;
+  if (ref.episodeNumber !== undefined) {
+    return `Ep ${ref.episodeNumber}`;
+  }
+  if (ref.seasonNumber !== undefined) {
+    return `S${ref.seasonNumber}`;
+  }
+  return "Episode";
 }
 
 function episodeTitle(episode: EpisodeMetadata): string {
@@ -53,7 +59,7 @@ export function EpisodeList({
               role="listitem"
               data-testid="episode-button"
               data-episode-id={epId}
-              data-episode-number={ep.episodeRef?.episodeNumber ?? 0}
+              data-episode-number={ep.episodeRef?.episodeNumber}
               aria-current={isSelected ? "true" : undefined}
               className={`episode-item ${isSelected ? "active" : ""} ${isWatched ? "watched" : ""}`}
               onClick={() => onSelectEpisode(ep)}

@@ -5,6 +5,7 @@ import type {
   CanonicalMediaRelation,
   EpisodeMetadata,
   LibraryEntry,
+  PlaybackResumeState,
 } from "../api/types.ts";
 
 function pickInitialEpisode(
@@ -35,6 +36,9 @@ export function useMediaDetail(
   const [media, setMedia] = useState<CanonicalMedia | null>(null);
   const [relations, setRelations] = useState<CanonicalMediaRelation[]>([]);
   const [episodes, setEpisodes] = useState<EpisodeMetadata[]>([]);
+  const [episodeProgress, setEpisodeProgress] = useState<PlaybackResumeState[]>(
+    [],
+  );
   const [episode, selectEpisode] = useState<EpisodeMetadata>();
   const [status, setStatus] = useState<"loading" | "ready" | "failed">(
     "loading",
@@ -55,6 +59,7 @@ export function useMediaDetail(
       setStatus("loading");
       selectEpisode(undefined);
       setEpisodes([]);
+      setEpisodeProgress([]);
       setRelations([]);
     }
     try {
@@ -72,12 +77,19 @@ export function useMediaDetail(
         throw new Error("Unexpected media detail");
       setMedia(next);
       const list = detail.episodes ?? [];
+      const progress = detail.episodeProgress ?? [];
       setEpisodes(list);
+      setEpisodeProgress(progress);
       setRelations(detail.relations ?? []);
       const picked = pickInitialEpisode(list, next.profileEntry);
       if (!refresh) selectEpisode(picked);
       setStatus("ready");
-      return { media: next, episodes: list, episode: picked };
+      return {
+        media: next,
+        episodes: list,
+        episodeProgress: progress,
+        episode: picked,
+      };
     } catch {
       // A failed progress refresh leaves known state in place. A new selection
       // must resolve successfully before playback or library changes.
@@ -109,6 +121,7 @@ export function useMediaDetail(
     media,
     relations,
     episodes,
+    episodeProgress,
     episode,
     selectEpisode,
     status,

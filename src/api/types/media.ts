@@ -4,6 +4,7 @@ import type {
   AnimeFormat,
   Artwork,
   CanonicalRef,
+  ClientCapabilities,
   ConflictPolicy,
   EpisodeRef,
   ExternalId,
@@ -17,6 +18,13 @@ import type {
 } from "./common.ts";
 
 // LibraryService
+export interface PlaybackResumeState {
+  canonicalEpisodeId?: string;
+  positionSeconds: number;
+  durationSeconds: number;
+  updatedAt?: string;
+}
+
 export interface LibraryEntry {
   profileId: string;
   media?: CanonicalRef;
@@ -31,6 +39,7 @@ export interface LibraryEntry {
   notes?: string;
   isPrivate?: boolean;
   customLists?: string[];
+  resume?: PlaybackResumeState;
 }
 
 export interface SyncConflict {
@@ -200,6 +209,19 @@ export interface CanonicalMedia {
 export interface GetMediaRequest {
   profileId: string;
   canonicalMediaId: string;
+  fileClient?: ClientCapabilities;
+}
+
+export interface MediaFile {
+  optionId: string;
+  canonicalEpisodeId?: string;
+  container: string;
+  sizeBytes?: string | number;
+  modifiedAt?: string;
+}
+
+export interface MediaFileInventory {
+  files?: MediaFile[];
 }
 
 export interface CanonicalMediaRelation {
@@ -212,6 +234,8 @@ export interface GetMediaResponse {
   relations?: CanonicalMediaRelation[];
   media?: CanonicalMedia;
   episodes?: EpisodeMetadata[];
+  fileInventory?: MediaFileInventory;
+  episodeProgress?: PlaybackResumeState[];
 }
 
 export interface SearchMediaRequest {

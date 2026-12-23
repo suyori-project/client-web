@@ -120,7 +120,7 @@ export function TitleDetailsView({
     });
     const time = formatAirTime(media.metadata.nextAiringAt);
     const epNum = media.metadata.nextAiringEpisode;
-    return `${epNum ? `Episode ${epNum}` : "Next episode"} airs ${day} at ${time}`;
+    return `${epNum !== undefined ? `Episode ${epNum}` : "Next episode"} airs ${day} at ${time}`;
   })();
 
   async function handleToggleWatched(ep: EpisodeMetadata, watched: boolean) {

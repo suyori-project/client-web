@@ -3,6 +3,7 @@ import type {
   EpisodeMetadata,
   LibraryEntry,
   MediaDomain,
+  PlaybackResumeState,
   ReleaseStatus,
   WatchStatus,
 } from "../api/types.ts";
@@ -110,12 +111,18 @@ export function formatReleaseStatus(status?: ReleaseStatus): string {
 export function formatEpisodeCode(episode: EpisodeMetadata): string {
   const ref = episode.episodeRef;
   if (!ref) return "Episode";
-  if (ref.seasonNumber !== undefined) {
+  if (ref.seasonNumber !== undefined && ref.episodeNumber !== undefined) {
     const s = String(ref.seasonNumber).padStart(2, "0");
-    const e = String(ref.episodeNumber ?? 0).padStart(2, "0");
+    const e = String(ref.episodeNumber).padStart(2, "0");
     return `S${s}E${e}`;
   }
-  return `Ep ${ref.episodeNumber ?? 0}`;
+  if (ref.episodeNumber !== undefined) {
+    return `Ep ${ref.episodeNumber}`;
+  }
+  if (ref.seasonNumber !== undefined) {
+    return `S${String(ref.seasonNumber).padStart(2, "0")}`;
+  }
+  return "Episode";
 }
 
 export function formatDurationMinutes(seconds?: number): string {
@@ -284,4 +291,68 @@ export function formatDateRange(start: Date, end: Date): string {
   const s = start.toLocaleDateString([], opts);
   const e = end.toLocaleDateString([], { ...opts, year: "numeric" });
   return `${s} – ${e}`;
+}
+
+function isValidResumeState(
+  state?: PlaybackResumeState,
+): state is PlaybackResumeState {
+  return (
+    state !== undefined &&
+    Number.isFinite(state.positionSeconds) &&
+    state.positionSeconds > 0 &&
+    Number.isFinite(state.durationSeconds) &&
+    state.durationSeconds >= 0
+  );
+}
+
+function parseResumeTimestamp(iso?: string): number {
+  if (!iso) return Number.NEGATIVE_INFINITY;
+  const parsed = Date.parse(iso);
+  return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
+}
+
+export function resolveResumeState(
+  media?: CanonicalMedia | null,
+  episodeId?: string,
+  episodeProgress?: PlaybackResumeState[],
+): PlaybackResumeState | undefined {
+  const target = episodeId?.trim() ? episodeId.trim() : undefined;
+  const matchesTarget = (state: PlaybackResumeState) =>
+    target === undefined
+      ? !state.canonicalEpisodeId
+      : state.canonicalEpisodeId === target;
+
+  let best: PlaybackResumeState | undefined;
+  let bestTs = Number.NEGATIVE_INFINITY;
+
+  for (const state of episodeProgress ?? []) {
+    if (!isValidResumeState(state) || !matchesTarget(state)) continue;
+    const ts = parseResumeTimestamp(state.updatedAt);
+    if (!best || ts >= bestTs) {
+      best = state;
+      bestTs = ts;
+    }
+  }
+
+  const fallback = media?.profileEntry?.resume;
+  if (isValidResumeState(fallback) && matchesTarget(fallback)) {
+    const ts = parseResumeTimestamp(fallback.updatedAt);
+    if (!best || ts > bestTs) {
+      best = fallback;
+    }
+  }
+
+  return best;
+}
+
+export function resumeProgressPercent(
+  resume?: PlaybackResumeState,
+): number | undefined {
+  if (!isValidResumeState(resume) || resume.durationSeconds <= 0) {
+    return undefined;
+  }
+  return Math.min(
+    100,
+    Math.max(0, Math.round((resume.positionSeconds / resume.durationSeconds) * 100)),
+  );
 }

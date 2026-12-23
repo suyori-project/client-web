@@ -158,6 +158,7 @@ export interface EpisodeRef {
   canonicalMediaId: string;
   kind?: EpisodeKind;
   seasonNumber?: number;
+  /** Explicit presence distinguishes Episode 0 (specials/prologues) from unset. */
   episodeNumber?: number;
   absoluteNumber?: number;
   externalIds?: ExternalId[];
