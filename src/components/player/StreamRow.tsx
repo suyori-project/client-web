@@ -59,7 +59,9 @@ export function StreamRow({ option, selected = false, onSelect }: StreamRowProps
   );
 
   const specParts = [
-    option.sourceTier ? option.sourceTier.toUpperCase() : "",
+    option.sourceTier && !(isRemux && option.sourceTier.toLowerCase() === "remux")
+      ? option.sourceTier.toUpperCase()
+      : "",
     option.videoCodec
       ? `${option.videoCodec.toUpperCase()}${option.bitDepth ? ` ${option.bitDepth}-bit` : ""}`
       : "",

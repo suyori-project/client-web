@@ -43,9 +43,10 @@ export function ContinueWatchingCard({
         ? 35
         : 12;
 
+  const remainingEps = total && total > watchedCount ? total - watchedCount : 0;
   const remaining =
-    total && total > watchedCount
-      ? `${total - watchedCount} left`
+    remainingEps > 0
+      ? `${remainingEps} ep${remainingEps === 1 ? "" : "s"} left`
       : formatDurationMinutes(media.metadata?.runtimeSeconds);
 
   const subtitle =

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   makeIdempotencyKey,
   type SuyoriConnectClient,
@@ -72,6 +72,8 @@ export function TitleDetailsView({
   onToast,
 }: TitleDetailsViewProps) {
   const [expandedSynopsis, setExpandedSynopsis] = useState(false);
+  const [synopsisOverflows, setSynopsisOverflows] = useState(false);
+  const synopsisRef = useRef<HTMLParagraphElement | null>(null);
   const [conflictDrawerOpen, setConflictDrawerOpen] = useState(false);
   const canonicalMediaId = media.ref?.canonicalId ?? "";
   const domain = media.ref?.domain ?? media.metadata?.domain;
@@ -80,6 +82,27 @@ export function TitleDetailsView({
   const backdrop = backdropUrl(media) ?? posterUrl(media);
   const poster = posterUrl(media);
   const synopsis = primarySynopsis(media);
+
+  useLayoutEffect(() => {
+    setExpandedSynopsis(false);
+  }, [canonicalMediaId, synopsis]);
+
+  useLayoutEffect(() => {
+    const el = synopsisRef.current;
+    if (!synopsis || !el) {
+      setSynopsisOverflows(false);
+      return;
+    }
+    if (expandedSynopsis) return;
+    const measure = () => {
+      setSynopsisOverflows(el.scrollHeight > el.clientHeight + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [synopsis, expandedSynopsis]);
   const entry = media.profileEntry;
   const score = formatScore(media.metadata?.communityScore);
   const releaseStatus = formatReleaseStatus(media.metadata?.releaseStatus);
@@ -226,11 +249,12 @@ export function TitleDetailsView({
             {synopsis && (
               <>
                 <p
+                  ref={synopsisRef}
                   className={`detail-synopsis${expandedSynopsis ? "" : " clamped"}`}
                 >
                   {synopsis}
                 </p>
-                {synopsis.length > 210 && (
+                {(synopsisOverflows || expandedSynopsis) && (
                   <button
                     type="button"
                     className="detail-more-link"

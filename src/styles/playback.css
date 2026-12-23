@@ -136,7 +136,6 @@
   border: 1px solid var(--suyori-border-default);
   background: var(--suyori-surface-frosted);
   backdrop-filter: blur(var(--suyori-blur-frosted));
-  -webkit-backdrop-filter: blur(var(--suyori-blur-frosted));
   color: var(--suyori-text-primary);
   font-size: 12px;
   font-weight: 500;
@@ -286,7 +285,6 @@
   border: 1px solid var(--suyori-border-default);
   background: var(--suyori-surface-frosted);
   backdrop-filter: blur(var(--suyori-blur-frosted));
-  -webkit-backdrop-filter: blur(var(--suyori-blur-frosted));
   text-align: center;
   font-size: 13px;
   font-weight: 500;
@@ -329,7 +327,6 @@
   border: 1px solid var(--suyori-border-default);
   background: var(--suyori-surface-frosted);
   backdrop-filter: blur(var(--suyori-blur-frosted));
-  -webkit-backdrop-filter: blur(var(--suyori-blur-frosted));
   color: var(--suyori-text-primary);
   font-size: 13px;
   font-weight: 500;

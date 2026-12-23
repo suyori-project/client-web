@@ -19,6 +19,7 @@ const REPO_ROOT = path.resolve(
 );
 const DIST_DIR = path.join(REPO_ROOT, "dist");
 const SCREENSHOT_DIR = process.env.SUYORI_UX_SCREENSHOT_DIR || "";
+const SCREENSHOT_SUFFIX = process.env.SUYORI_UX_SCREENSHOT_SUFFIX || "";
 
 const VIEWPORTS = [
   { name: "mobile", width: 390, height: 844 },
@@ -738,9 +739,29 @@ test(
         `[${vp.name}] Continue Watching title overflowed card bounds: ${JSON.stringify(cwOverflow)}`,
       );
 
+      // Verify Continue Watching remaining label includes explicit episode units
+      const cwRemainingText = await pageA.locator(".cw-remaining").first().textContent();
+      assert.match(
+        cwRemainingText ?? "",
+        /^\d+\s+eps?\s+left$/,
+        `[${vp.name}] Expected explicit episode unit in Continue Watching remaining label, got: ${cwRemainingText}`,
+      );
+
+      // Verify MobileBottomBar preserves real backdrop-filter blur in built dist/
+      if (vp.name === "mobile") {
+        const navBlur = await pageA.evaluate(() => {
+          const el = document.querySelector(".mobile-bottom-bar");
+          return el ? getComputedStyle(el).backdropFilter : "missing";
+        });
+        assert.ok(
+          navBlur && navBlur !== "none" && navBlur !== "missing",
+          `[${vp.name}] Expected active backdrop-filter on .mobile-bottom-bar, got: ${navBlur}`,
+        );
+      }
+
       if (SCREENSHOT_DIR) {
         await pageA.screenshot({
-          path: path.join(SCREENSHOT_DIR, `home-${vp.name}.png`),
+          path: path.join(SCREENSHOT_DIR, `home-${vp.name}${SCREENSHOT_SUFFIX}.png`),
         });
       }
 
@@ -777,11 +798,27 @@ test(
       await pageA.getByRole("menuitem", { name: "Choose version" }).waitFor({ state: "visible" });
       await pageA.keyboard.press("Escape");
 
+      // Verify untruncated synopsis does NOT render a no-op "More" button
+      const synopsisState = await pageA.evaluate(() => {
+        const p = document.querySelector(".detail-synopsis");
+        const more = document.querySelector(".detail-more-link");
+        if (!p) return { overflows: false, hasMore: Boolean(more) };
+        return {
+          overflows: p.scrollHeight > p.clientHeight + 1,
+          hasMore: Boolean(more),
+        };
+      });
+      assert.equal(
+        synopsisState.hasMore,
+        synopsisState.overflows,
+        `[${vp.name}] Synopsis "More" toggle mismatch: overflows=${synopsisState.overflows}, hasMore=${synopsisState.hasMore}`,
+      );
+
       if (SCREENSHOT_DIR) {
         await pageA.evaluate(() => window.scrollTo(0, 0));
         await pageA.waitForTimeout(60);
         await pageA.screenshot({
-          path: path.join(SCREENSHOT_DIR, `detail-always-choose-${vp.name}.png`),
+          path: path.join(SCREENSHOT_DIR, `detail-always-choose-${vp.name}${SCREENSHOT_SUFFIX}.png`),
         });
       }
 
@@ -790,9 +827,32 @@ test(
       await pageA.locator('[data-testid="stream-option-row"]').first().waitFor({ state: "visible" });
       await pageA.waitForTimeout(180);
 
-      // Verify clean frosted header: no clipped backdrop banner, zero button overlap
+      // Verify clean frosted header: no clipped backdrop banner, zero button overlap, real backdrop-filter
       assert.equal(await pageA.locator(".stream-modal-backdrop-art").count(), 0);
       assert.equal(await pageA.locator(".stream-modal-backdrop-fade").count(), 0);
+      const modalBlurs = await pageA.evaluate(() => {
+        const backdrop = document.querySelector(".modal-backdrop");
+        const surface = document.querySelector(".modal-surface-frosted");
+        return {
+          backdrop: backdrop ? getComputedStyle(backdrop).backdropFilter : "missing",
+          surface: surface ? getComputedStyle(surface).backdropFilter : "missing",
+        };
+      });
+      assert.ok(
+        modalBlurs.backdrop && modalBlurs.backdrop !== "none" && modalBlurs.backdrop !== "missing",
+        `[${vp.name}] Expected active backdrop-filter on .modal-backdrop, got: ${modalBlurs.backdrop}`,
+      );
+      assert.ok(
+        modalBlurs.surface && modalBlurs.surface !== "none" && modalBlurs.surface !== "missing",
+        `[${vp.name}] Expected active backdrop-filter on .modal-surface-frosted, got: ${modalBlurs.surface}`,
+      );
+      // Verify REMUX is not duplicated in both badge pill and spec line
+      const firstSpecText = await pageA.locator(".stream-row-specs").first().textContent();
+      assert.doesNotMatch(
+        firstSpecText ?? "",
+        /\bREMUX\b/i,
+        `[${vp.name}] Expected REMUX deduplicated from spec line, got: ${firstSpecText}`,
+      );
 
       const headerBox = await pageA.locator(".stream-modal-header").boundingBox();
       const refreshBox = await pageA.getByRole("button", { name: "Refresh versions" }).boundingBox();
@@ -830,7 +890,7 @@ test(
         });
         await pageA.waitForTimeout(60);
         await pageA.screenshot({
-          path: path.join(SCREENSHOT_DIR, `versions-sheet-${vp.name}.png`),
+          path: path.join(SCREENSHOT_DIR, `versions-sheet-${vp.name}${SCREENSHOT_SUFFIX}.png`),
         });
       }
 
@@ -918,7 +978,7 @@ test(
 
       if (SCREENSHOT_DIR) {
         await pageB.screenshot({
-          path: path.join(SCREENSHOT_DIR, `detail-auto-play-${vp.name}.png`),
+          path: path.join(SCREENSHOT_DIR, `detail-auto-play-${vp.name}${SCREENSHOT_SUFFIX}.png`),
         });
       }
 
