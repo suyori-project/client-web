@@ -917,12 +917,22 @@ test(
         });
       }
 
-      // Close Versions sheet and test < 50ms cached back-navigation with scroll restoration
+      // Close Versions sheet and let its frosted backdrop dismissal finish painting
+      // before timing < 50ms cached back-navigation (matches the idle-frame settle above).
       await pageA.getByRole("button", { name: "Close" }).click();
-      await pageA.evaluate(() => {
-        window.__suyoriVitals.sawSkeleton = false;
-        window.__suyoriVitals.cls = 0;
-      });
+      await pageA.locator('[role="dialog"]').waitFor({ state: "detached" });
+      await pageA.evaluate(
+        () =>
+          new Promise((resolve) => {
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => {
+                window.__suyoriVitals.sawSkeleton = false;
+                window.__suyoriVitals.cls = 0;
+                resolve();
+              }),
+            );
+          }),
+      );
 
       const backNavMs = await pageA.evaluate(
         () =>

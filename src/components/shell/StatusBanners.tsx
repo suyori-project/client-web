@@ -1,4 +1,6 @@
-export function StatusBanners({
+import { memo } from "react";
+
+export const StatusBanners = memo(function StatusBanners({
   progressWarning,
   trackerStatus,
   profileError,
@@ -44,4 +46,4 @@ export function StatusBanners({
       )}
     </div>
   );
-}
+});

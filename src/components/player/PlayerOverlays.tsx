@@ -1,4 +1,3 @@
-import type { RefObject } from "react";
 import type { SuyoriConnectClient } from "../../api/connectClient.ts";
 import type {
   CanonicalMedia,
@@ -9,6 +8,7 @@ import type {
   WatchTogetherRoom,
 } from "../../api/types.ts";
 import type { RendererMode } from "../../player/capabilities.ts";
+import type { PlaybackEngine } from "../../player/engine/types.ts";
 import type { usePlaybackSession } from "../../player/usePlaybackSession.ts";
 import type { ShaderPresetId, WebGpuStats } from "../../player/webgpu/types.ts";
 import { SkipSegment } from "../SkipSegment.tsx";
@@ -32,8 +32,10 @@ export interface PlayerOverlaysProps {
   canonicalMediaId: string;
   canonicalEpisodeId?: string;
   activeSessionId: string;
-  videoRef: RefObject<HTMLVideoElement | null>;
-  session: ReturnType<typeof usePlaybackSession>;
+  engine: PlaybackEngine;
+  session: Omit<ReturnType<typeof usePlaybackSession>, "setSelectedSubtitleId"> & {
+    setSelectedSubtitleId: (trackId: string) => void;
+  };
   effectivePlayback: ResolvePlaybackResponse | null;
   engineMode?: RendererMode;
   webgpuRoute?: string | null;
@@ -109,7 +111,7 @@ export function PlayerOverlays({
   canonicalMediaId,
   canonicalEpisodeId,
   activeSessionId,
-  videoRef,
+  engine,
   session,
   effectivePlayback,
   engineMode = "html5",
@@ -292,7 +294,7 @@ export function PlayerOverlays({
       {!following && playback?.segments && (
         <SkipSegment
           key={activeSessionId}
-          videoRef={videoRef}
+          engine={engine}
           segments={playback.segments}
           preferences={preferences}
           autoSkipIntroOverride={autoSkipIntro}
@@ -375,7 +377,7 @@ export function PlayerOverlays({
           profileId={profileId}
           canonicalMediaId={canonicalMediaId}
           canonicalEpisodeId={canonicalEpisodeId}
-          videoRef={videoRef}
+          engine={engine}
           onRoomChange={onRoomChange}
           onToast={onToast}
           onClose={onClosePopover}

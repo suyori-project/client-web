@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SuyoriConnectClient } from "../../api/connectClient.ts";
 import type { WatchTogetherRoom } from "../../api/types.ts";
+import type { PlaybackEngine } from "../../player/engine/types.ts";
 import { connectLiveRoom } from "../../player/liveRoom.ts";
 import { XIcon } from "../../ui/Icons.tsx";
 import { CopyIcon } from "../../ui/PlayerIcons.tsx";
@@ -11,7 +12,7 @@ export interface WatchTogetherPopoverProps {
   profileId: string;
   canonicalMediaId: string;
   canonicalEpisodeId?: string;
-  videoRef: RefObject<HTMLVideoElement | null>;
+  engine: PlaybackEngine;
   onRoomChange: (room: WatchTogetherRoom | undefined, following: boolean) => void;
   onToast?: (text: string) => void;
   onClose: () => void;
@@ -23,7 +24,7 @@ export function WatchTogetherPopover({
   profileId,
   canonicalMediaId,
   canonicalEpisodeId,
-  videoRef,
+  engine,
   onRoomChange,
   onToast,
   onClose,
@@ -45,13 +46,12 @@ export function WatchTogetherPopover({
 
   const roomId = room?.roomId;
   useEffect(() => {
-    const video = videoRef.current;
-    if (!roomId || !video) return;
+    if (!roomId) return;
     const binding = { roomId, profileId };
     const connection = connectLiveRoom({
       api,
       binding,
-      video,
+      engine,
       onRoom: setRoom,
       onStatus: setStatus,
       onClosed: () => {
@@ -69,7 +69,7 @@ export function WatchTogetherPopover({
         }
       });
     };
-  }, [api, roomId, profileId, videoRef]);
+  }, [api, roomId, profileId, engine]);
 
   useEffect(() => {
     onRoomChange(room, Boolean(room && room.hostProfileId !== profileId));

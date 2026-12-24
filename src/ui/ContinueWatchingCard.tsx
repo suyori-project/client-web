@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { CanonicalMedia } from "../api/types.ts";
 import { SmartImage } from "./ArtworkFallback.tsx";
 import { PlayIcon } from "./Icons.tsx";
@@ -15,7 +16,7 @@ export interface ContinueWatchingCardProps {
   onPlay: (media: CanonicalMedia) => void;
 }
 
-export function ContinueWatchingCard({
+export const ContinueWatchingCard = memo(function ContinueWatchingCard({
   media,
   onOpenDetails,
   onPlay,
@@ -89,4 +90,4 @@ export function ContinueWatchingCard({
       </button>
     </article>
   );
-}
+});

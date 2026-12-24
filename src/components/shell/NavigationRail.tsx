@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { Profile } from "../../api/types.ts";
 import {
   BookmarkIcon,
@@ -67,7 +67,7 @@ const RAIL_ITEMS: ReadonlyArray<{
   },
 ];
 
-export function NavigationRail({
+export const NavigationRail = memo(function NavigationRail({
   active,
   onNavigate,
   onOpenSettings,
@@ -238,4 +238,4 @@ export function NavigationRail({
       </div>
     </aside>
   );
-}
+});

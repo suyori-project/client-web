@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { CanonicalMedia } from "./api/types.ts";
 import { useMediaDetail } from "./hooks/useMediaDetail.ts";
 import { usePlaybackLaunch } from "./hooks/usePlaybackLaunch.ts";
@@ -128,13 +129,17 @@ function Viewer({
   }, [settingsOpen, refreshProfiles]);
 
   const pendingScrollRestore = useRef<number | null>(null);
+  const [restoringFromDetail, setRestoringFromDetail] = useState(false);
   const profileId = activeProfile?.profileId;
 
   const returnFromDetail = useCallback(() => {
     if (profileId) {
       pendingScrollRestore.current = viewCache.getScroll(profileId, lastNav);
     }
-    navigate(lastNav, true);
+    flushSync(() => {
+      setRestoringFromDetail(true);
+      navigate(lastNav, true);
+    });
   }, [lastNav, navigate, profileId]);
 
   useEffect(() => {
@@ -168,15 +173,19 @@ function Viewer({
   }, [settingsOpen, playback.versionsTarget, route, selectedMedia, lastNav, profileId, returnFromDetail, setRoute, setLastNav]);
 
   // Poster / card click ALWAYS opens Title Details (never auto-plays).
-  const openTitleDetails = (media: CanonicalMedia) => {
-    if (profileId && route !== "detail" && route !== "player") {
-      viewCache.setScroll(profileId, route, window.scrollY);
-    }
-    playback.clearSelectedOptionId();
-    setRoute("detail");
-    void detail.load(media);
-    window.scrollTo({ top: 0 });
-  };
+  const openTitleDetails = useCallback(
+    (media: CanonicalMedia) => {
+      if (profileId && route !== "detail" && route !== "player") {
+        viewCache.setScroll(profileId, route, window.scrollY);
+      }
+      setRestoringFromDetail(false);
+      playback.clearSelectedOptionId();
+      setRoute("detail");
+      void detail.load(media);
+      window.scrollTo({ top: 0 });
+    },
+    [profileId, route, playback, setRoute, detail],
+  );
 
   useLayoutEffect(() => {
     if (route === "detail" || route === "player") return;
@@ -186,14 +195,66 @@ function Viewer({
     window.scrollTo({ top: targetY });
   }, [route]);
 
-  async function handleSignOut() {
+  const openPlaybackSettings = useCallback(
+    () => openSettings("playback"),
+    [openSettings],
+  );
+  const openTrackerSettings = useCallback(
+    () => openSettings("trackers"),
+    [openSettings],
+  );
+  const openDiscover = useCallback(() => navigate("discover"), [navigate]);
+  const handleFlushOffline = useCallback(() => {
+    progress.flush();
+    pushToast("Syncing pending updates…");
+  }, [progress.flush, pushToast]);
+  const handleRetryProfiles = useCallback(() => {
+    void refreshProfiles();
+  }, [refreshProfiles]);
+  const handleSignOut = useCallback(async () => {
     if (signingOut) return;
     setSigningOut(true);
     await player.current?.stop();
     await session.signOut();
     closeSettings();
     setRoute("home");
-  }
+  }, [signingOut, session.signOut, closeSettings, setRoute]);
+  const triggerSignOut = useCallback(() => {
+    void handleSignOut();
+  }, [handleSignOut]);
+  const handlePlayMedia = useCallback(
+    (media: CanonicalMedia) => {
+      void playback.startPlayback(media);
+    },
+    [playback.startPlayback],
+  );
+  const handleOpenMediaVersions = useCallback(
+    (media: CanonicalMedia) => {
+      playback.openVersions(media);
+    },
+    [playback.openVersions],
+  );
+  const handleDetailRetry = useCallback(() => {
+    if (selectedMedia) void detail.load(selectedMedia);
+  }, [detail.load, selectedMedia]);
+  const handleDetailPlay = useCallback(
+    (ep?: (typeof episodes)[number]) => {
+      if (selectedMedia) void playback.startPlayback(selectedMedia, ep);
+    },
+    [playback.startPlayback, selectedMedia],
+  );
+  const handleDetailOpenVersions = useCallback(
+    (ep?: (typeof episodes)[number]) => {
+      if (selectedMedia) playback.openVersions(selectedMedia, ep);
+    },
+    [playback.openVersions, selectedMedia],
+  );
+  const handleDetailEntryUpdated = useCallback(
+    (entry?: Parameters<typeof detail.updateEntry>[0]) => {
+      detail.updateEntry(entry);
+    },
+    [detail.updateEntry],
+  );
 
   if (!user) return null;
   const activeRoute: AppRoute =
@@ -211,24 +272,21 @@ function Viewer({
               activeRoute === "detail" ? lastNav : activeRoute
             }
             onNavigate={navigate}
-            onOpenSettings={() => openSettings("playback")}
+            onOpenSettings={openPlaybackSettings}
             profiles={session.profiles}
             activeProfile={activeProfile}
             onSelectProfile={session.setActiveProfileId}
-            onSignOut={() => void handleSignOut()}
+            onSignOut={triggerSignOut}
             conflictCount={conflictCount}
             offlineCount={progress.count}
-            onFlushOffline={() => {
-              progress.flush();
-              pushToast("Syncing pending updates…");
-            }}
+            onFlushOffline={handleFlushOffline}
           />
           <MobileBottomBar
             active={
               activeRoute === "detail" ? lastNav : activeRoute
             }
             onNavigate={navigate}
-            onOpenSettings={() => openSettings("playback")}
+            onOpenSettings={openPlaybackSettings}
             conflictCount={conflictCount}
           />
         </>
@@ -243,7 +301,7 @@ function Viewer({
             trackerStatus={session.trackerStatus}
             profileError={session.profileError}
             hasActiveProfile={Boolean(activeProfile)}
-            onRetryProfiles={() => void session.refreshProfiles()}
+            onRetryProfiles={handleRetryProfiles}
           />
         )}
 
@@ -258,11 +316,12 @@ function Viewer({
               profileId={activeProfile.profileId}
               placement={domainPlacement(activeRoute)}
               alwaysChoose={alwaysChoose}
+              deferRefresh={restoringFromDetail}
               onSelectMedia={openTitleDetails}
-              onPlayMedia={(media) => void playback.startPlayback(media)}
-              onOpenVersions={(media) => playback.openVersions(media)}
-              onOpenSearch={() => navigate("discover")}
-              onOpenSettings={() => openSettings("trackers")}
+              onPlayMedia={handlePlayMedia}
+              onOpenVersions={handleOpenMediaVersions}
+              onOpenSearch={openDiscover}
+              onOpenSettings={openTrackerSettings}
             />
           )}
 
@@ -305,11 +364,11 @@ function Viewer({
             status={detail.status}
             alwaysChoose={alwaysChoose}
             onBack={returnFromDetail}
-            onRetry={() => void detail.load(selectedMedia)}
+            onRetry={handleDetailRetry}
             onSelectRelation={openTitleDetails}
-            onPlay={(ep) => void playback.startPlayback(selectedMedia, ep)}
-            onOpenVersions={(ep) => playback.openVersions(selectedMedia, ep)}
-            onEntryUpdated={(entry) => detail.updateEntry(entry)}
+            onPlay={handleDetailPlay}
+            onOpenVersions={handleDetailOpenVersions}
+            onEntryUpdated={handleDetailEntryUpdated}
             onToast={pushToast}
           />
         )}
@@ -374,7 +433,7 @@ function Viewer({
         />
       )}
 
-      {activeProfile && (
+      {activeProfile && settingsOpen && (
         <SettingsModal
           open={settingsOpen}
           onClose={closeSettings}

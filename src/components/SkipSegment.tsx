@@ -1,5 +1,6 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef } from "react";
 import type { MediaSegment, PlaybackPreferences } from "../api/types.ts";
+import type { PlaybackEngine } from "../player/engine/types.ts";
 
 const LABELS = {
   MEDIA_SEGMENT_KIND_INTRO: "Skip Intro",
@@ -29,16 +30,19 @@ export function findActiveSegment(
 }
 
 export function seekPastSegment(
-  video: HTMLVideoElement,
+  engine: PlaybackEngine,
   target: MediaSegment,
 ): void {
-  video.currentTime = Number.isFinite(video.duration)
-    ? Math.min(target.endSeconds, video.duration)
-    : target.endSeconds;
+  const dur = engine.duration;
+  engine.seek(
+    Number.isFinite(dur) && dur > 0
+      ? Math.min(target.endSeconds, dur)
+      : target.endSeconds,
+  );
 }
 
 interface SkipSegmentProps {
-  videoRef: RefObject<HTMLVideoElement | null>;
+  engine: PlaybackEngine;
   segments: MediaSegment[];
   preferences?: PlaybackPreferences;
   currentTime: number;
@@ -50,7 +54,7 @@ interface SkipSegmentProps {
 }
 
 export function SkipSegment({
-  videoRef,
+  engine,
   segments,
   preferences,
   currentTime,
@@ -67,8 +71,7 @@ export function SkipSegment({
   const autoSkipOutro = autoSkipOutroOverride ?? preferences?.autoSkipOutro;
 
   useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !segment || skipped.current.has(segment)) return;
+    if (!segment || skipped.current.has(segment)) return;
     const automatic =
       (segment.kind === "MEDIA_SEGMENT_KIND_INTRO" && autoSkipIntro) ||
       (segment.kind === "MEDIA_SEGMENT_KIND_OUTRO" && autoSkipOutro);
@@ -76,21 +79,20 @@ export function SkipSegment({
     // A deliberate rewind into this segment should let the viewer watch it.
     function skipOnce() {
       if (
-        !video ||
         !segment ||
-        video.paused ||
-        video.currentTime < (segment.startSeconds ?? 0) ||
-        video.currentTime >= segment.endSeconds ||
+        engine.paused ||
+        engine.currentTime < (segment.startSeconds ?? 0) ||
+        engine.currentTime >= segment.endSeconds ||
         skipped.current.has(segment)
-      )
+      ) {
         return;
+      }
       skipped.current.add(segment);
-      seekPastSegment(video, segment);
+      seekPastSegment(engine, segment);
     }
     skipOnce();
-    video.addEventListener("playing", skipOnce);
-    return () => video.removeEventListener("playing", skipOnce);
-  }, [autoSkipIntro, autoSkipOutro, segment, videoRef]);
+    return engine.on("statechange", skipOnce);
+  }, [autoSkipIntro, autoSkipOutro, segment, engine]);
 
   if (!segment || hidden) return null;
   return (
@@ -100,7 +102,7 @@ export function SkipSegment({
       className={`skip-segment-pill${hudVisible ? " hud-up" : ""}`}
       onClick={(e) => {
         e.stopPropagation();
-        if (videoRef.current) seekPastSegment(videoRef.current, segment);
+        seekPastSegment(engine, segment);
       }}
     >
       <span>{LABELS[segment.kind] ?? "Skip Segment"}</span>

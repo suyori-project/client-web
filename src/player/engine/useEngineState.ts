@@ -1,0 +1,128 @@
+import { useCallback, useEffect, useState } from "react";
+import type { BrowserAudioTrack } from "../../components/player/TrackPickerPopover.tsx";
+import type { WebGpuStats } from "../webgpu/types.ts";
+import type { UnifiedPlaybackEngine } from "./UnifiedPlaybackEngine.ts";
+
+export interface EngineUiState {
+  currentTime: number;
+  duration: number;
+  bufferedEnd: number;
+  playing: boolean;
+  buffering: boolean;
+  volume: number;
+  muted: boolean;
+  playbackRate: number;
+  audioTracks: BrowserAudioTrack[];
+  stats: WebGpuStats | null;
+  route: string | null;
+  resetTiming: () => void;
+  setVolume: (volume: number) => void;
+  toggleMute: () => void;
+  setPlaybackRate: (rate: number) => void;
+}
+
+/**
+ * Subscribes React UI state to a UnifiedPlaybackEngine instance without
+ * exposing any underlying media elements.
+ */
+export function useEngineState(engine: UnifiedPlaybackEngine): EngineUiState {
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [bufferedEnd, setBufferedEnd] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [buffering, setBuffering] = useState(false);
+  const [volume, setVolumeState] = useState(1);
+  const [muted, setMutedState] = useState(false);
+  const [playbackRate, setPlaybackRateState] = useState(1);
+  const [audioTracks, setAudioTracks] = useState<BrowserAudioTrack[]>([]);
+  const [stats, setStats] = useState<WebGpuStats | null>(null);
+  const [route, setRoute] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsubs = [
+      engine.on("timeupdate", ({ currentTime: t, bufferedEnd: b }) => {
+        setCurrentTime(t);
+        setBufferedEnd(b);
+      }),
+      engine.on("durationchange", ({ duration: d }) => {
+        setDuration(d);
+      }),
+      engine.on("statechange", (state) => {
+        setPlaying(state.playing);
+        setBuffering(state.buffering);
+      }),
+      engine.on("ratechange", ({ playbackRate: r }) => {
+        setPlaybackRateState(r);
+      }),
+      engine.on("seeked", ({ currentTime: t }) => {
+        setCurrentTime(t);
+      }),
+      engine.on("ended", () => {
+        setPlaying(false);
+      }),
+      engine.on("trackschange", ({ audioTracks: tracks }) => {
+        setAudioTracks([...tracks]);
+      }),
+      engine.on("statschange", ({ stats: nextStats, route: nextRoute }) => {
+        setStats(nextStats);
+        setRoute(nextRoute);
+      }),
+    ];
+    return () => {
+      for (const unsub of unsubs) unsub();
+    };
+  }, [engine]);
+
+  const resetTiming = useCallback(() => {
+    setDuration(0);
+    setCurrentTime(0);
+    setBufferedEnd(0);
+    setAudioTracks([]);
+    setStats(null);
+    setRoute(null);
+  }, []);
+
+  const setVolume = useCallback(
+    (next: number) => {
+      const clamped = Math.min(1, Math.max(0, next));
+      setVolumeState(clamped);
+      setMutedState(clamped === 0);
+      engine.setVolume(clamped);
+    },
+    [engine],
+  );
+
+  const toggleMute = useCallback(() => {
+    setMutedState((prev) => {
+      const next = !prev;
+      engine.setMuted(next);
+      return next;
+    });
+  }, [engine]);
+
+  const setPlaybackRate = useCallback(
+    (rate: number) => {
+      setPlaybackRateState(rate);
+      engine.setPlaybackRate(rate);
+    },
+    [engine],
+  );
+
+  return {
+    currentTime,
+    duration,
+    bufferedEnd,
+    playing,
+    buffering,
+    volume,
+    muted,
+    playbackRate,
+    audioTracks,
+    stats,
+    route,
+    resetTiming,
+    setVolume,
+    toggleMute,
+    setPlaybackRate,
+  };
+}

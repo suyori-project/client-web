@@ -1,9 +1,11 @@
+import { memo } from "react";
+
 export interface ToastMessage {
   id: number;
   text: string;
 }
 
-export function ToastHost({ toasts }: { toasts: ToastMessage[] }) {
+export const ToastHost = memo(function ToastHost({ toasts }: { toasts: ToastMessage[] }) {
   if (toasts.length === 0) return null;
   return (
     <div className="toast-host" role="status" aria-live="polite">
@@ -14,4 +16,4 @@ export function ToastHost({ toasts }: { toasts: ToastMessage[] }) {
       ))}
     </div>
   );
-}
+});

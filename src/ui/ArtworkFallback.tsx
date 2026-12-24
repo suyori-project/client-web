@@ -1,6 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { MediaDomain } from "../api/types.ts";
 import { FilmIcon, SparklesIcon, TvIcon } from "./Icons.tsx";
+
+const loadedSrcCache = new Set<string>();
+const MAX_LOADED_CACHE = 512;
+
+function rememberLoadedSrc(src: string): void {
+  if (loadedSrcCache.has(src)) return;
+  if (loadedSrcCache.size >= MAX_LOADED_CACHE) {
+    const oldest = loadedSrcCache.values().next().value;
+    if (oldest !== undefined) loadedSrcCache.delete(oldest);
+  }
+  loadedSrcCache.add(src);
+}
 
 export function ArtworkFallback({
   domain,
@@ -22,7 +34,7 @@ export function ArtworkFallback({
   );
 }
 
-export function SmartImage({
+export const SmartImage = memo(function SmartImage({
   src,
   alt = "",
   className,
@@ -40,23 +52,28 @@ export function SmartImage({
   fadeIn?: boolean;
 }) {
   const shouldFade = fadeIn ?? loading !== "eager";
+  const alreadyLoaded = Boolean(src) && loadedSrcCache.has(src!);
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const prevSrcRef = useRef(src);
   const [failed, setFailed] = useState(false);
-  const [loaded, setLoaded] = useState(!shouldFade);
+  const [loaded, setLoaded] = useState(() => !shouldFade || alreadyLoaded);
 
   useEffect(() => {
-    setFailed(false);
-    if (!shouldFade) {
-      setLoaded(true);
+    const srcChanged = prevSrcRef.current !== src;
+    prevSrcRef.current = src;
+    if (srcChanged) setFailed(false);
+    if (!shouldFade || (src && loadedSrcCache.has(src))) {
+      if (!loaded) setLoaded(true);
       return;
     }
     const el = imgRef.current;
     if (el && el.complete && el.naturalWidth > 0) {
+      if (src) rememberLoadedSrc(src);
       setLoaded(true);
-    } else {
+    } else if (srcChanged) {
       setLoaded(false);
     }
-  }, [src, shouldFade]);
+  }, [src, shouldFade, loaded]);
 
   if (!src || failed) {
     return <ArtworkFallback domain={domain} size={fallbackSize} />;
@@ -64,8 +81,8 @@ export function SmartImage({
 
   const imgClass = [
     className,
-    shouldFade ? "smart-img" : "",
-    shouldFade && loaded ? "is-loaded" : "",
+    shouldFade && !alreadyLoaded ? "smart-img" : "",
+    shouldFade && !alreadyLoaded && loaded ? "is-loaded" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -83,9 +100,10 @@ export function SmartImage({
         if (e.currentTarget.naturalWidth === 0) {
           setFailed(true);
         } else {
+          rememberLoadedSrc(src);
           setLoaded(true);
         }
       }}
     />
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { SuyoriConnectClient } from "../../api/connectClient.ts";
 import type { CanonicalMedia, MediaDomain } from "../../api/types.ts";
 import { useDelayedBusy } from "../../hooks/useDelayedBusy.ts";
@@ -15,6 +15,7 @@ export interface HomeViewProps {
   profileId: string;
   placement: Placement;
   alwaysChoose?: boolean;
+  deferRefresh?: boolean;
   onSelectMedia: (media: CanonicalMedia) => void;
   onPlayMedia: (media: CanonicalMedia) => void;
   onOpenVersions?: (media: CanonicalMedia) => void;
@@ -44,7 +45,7 @@ const DOMAIN_PLACEMENTS: Record<
   },
 };
 
-function ShelfRow({
+const ShelfRow = memo(function ShelfRow({
   title,
   degraded,
   items,
@@ -109,20 +110,23 @@ function ShelfRow({
       </div>
     </section>
   );
-}
+});
 
 export function HomeView({
   client,
   profileId,
   placement,
   alwaysChoose = false,
+  deferRefresh = false,
   onSelectMedia,
   onPlayMedia,
   onOpenVersions,
   onOpenSearch,
   onOpenSettings,
 }: HomeViewProps) {
-  const { results, load } = useDiscovery(client, profileId, placement);
+  const { results, load } = useDiscovery(client, profileId, placement, {
+    deferRefresh,
+  });
   const { loading, error, shelves, items } = results;
   const cachedCw = viewCache.getContinueWatching(profileId, placement.domain);
   const [continueItems, setContinueItems] = useState<CanonicalMedia[]>(
@@ -144,45 +148,55 @@ export function HomeView({
     const controller = new AbortController();
     const existing = viewCache.getContinueWatching(profileId, placement.domain);
     if (existing !== undefined) {
-      setContinueItems(existing);
-      setCwSettled(true);
+      setContinueItems((prev) => (prev === existing ? prev : existing));
+      setCwSettled((prev) => (prev ? prev : true));
     } else {
       setCwSettled(false);
     }
-    client.library
-      .listLibraryEntries(
-        {
-          profileId,
-          domain: placement.domain,
-          statuses: ["WATCH_STATUS_WATCHING", "WATCH_STATUS_REWATCHING"],
-          includeMedia: true,
-          page: { pageSize: 16 },
-        },
-        controller.signal,
-      )
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        const projected = (res.media ?? []).filter(
-          (m) =>
-            m.ref?.canonicalId &&
-            (!m.profileEntry?.status ||
-              m.profileEntry.status === "WATCH_STATUS_WATCHING" ||
-              m.profileEntry.status === "WATCH_STATUS_REWATCHING"),
-        );
-        viewCache.setContinueWatching(profileId, placement.domain, projected);
-        setContinueItems(projected);
-        setCwSettled(true);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          if (existing === undefined) {
-            setContinueItems([]);
-          }
+    const fetchCw = () => {
+      client.library
+        .listLibraryEntries(
+          {
+            profileId,
+            domain: placement.domain,
+            statuses: ["WATCH_STATUS_WATCHING", "WATCH_STATUS_REWATCHING"],
+            includeMedia: true,
+            page: { pageSize: 16 },
+          },
+          controller.signal,
+        )
+        .then((res) => {
+          if (controller.signal.aborted) return;
+          const projected = (res.media ?? []).filter(
+            (m) =>
+              m.ref?.canonicalId &&
+              (!m.profileEntry?.status ||
+                m.profileEntry.status === "WATCH_STATUS_WATCHING" ||
+                m.profileEntry.status === "WATCH_STATUS_REWATCHING"),
+          );
+          viewCache.setContinueWatching(profileId, placement.domain, projected);
+          setContinueItems(projected);
           setCwSettled(true);
-        }
-      });
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            if (existing === undefined) {
+              setContinueItems([]);
+            }
+            setCwSettled(true);
+          }
+        });
+    };
+    if (deferRefresh && existing !== undefined) {
+      const timer = window.setTimeout(fetchCw, 120);
+      return () => {
+        window.clearTimeout(timer);
+        controller.abort();
+      };
+    }
+    fetchCw();
     return () => controller.abort();
-  }, [client, profileId, placement.domain]);
+  }, [client, profileId, placement.domain, deferRefresh]);
 
   const heroItems = useMemo(() => {
     const pool = [

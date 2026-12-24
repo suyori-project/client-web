@@ -74,7 +74,9 @@ export function useDiscovery(
   client: SuyoriConnectClient,
   profileId: string,
   placement: Placement,
+  options?: { deferRefresh?: boolean },
 ) {
+  const deferRefresh = options?.deferRefresh ?? false;
   const placementId = placement.id;
   const placementLabel = placement.label;
   const placementDomain = placement.domain;
@@ -109,6 +111,17 @@ export function useDiscovery(
           return { ...prev, loading: true, refreshing: true, error: undefined };
         }
         if (cached) {
+          if (
+            prev.fromCache &&
+            prev.shelves === cached.shelves &&
+            prev.items === cached.items &&
+            prev.next === cached.next &&
+            !prev.loading &&
+            prev.refreshing &&
+            !prev.error
+          ) {
+            return prev;
+          }
           return {
             shelves: cached.shelves,
             items: cached.items,
@@ -204,9 +217,18 @@ export function useDiscovery(
   );
 
   useEffect(() => {
+    const hasWarmCache =
+      deferRefresh && !search && Boolean(viewCache.getLayout(profileId, placementId));
+    if (hasWarmCache) {
+      const timer = window.setTimeout(() => void load(), 120);
+      return () => {
+        window.clearTimeout(timer);
+        request.current?.abort();
+      };
+    }
     void load();
     return () => request.current?.abort();
-  }, [load]);
+  }, [load, deferRefresh, profileId, placementId, search]);
 
   return { results, load, search, setSearch };
 }

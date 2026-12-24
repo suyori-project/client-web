@@ -3,6 +3,7 @@
 // and HDMV PGS) regardless of video/audio codec (HEVC 10-bit, AV1, FLAC, etc.).
 
 import type { ChapterMark, SubtitleTrack } from "../../api/types.ts";
+import { fetchMediaAsset } from "../mediaAssets.ts";
 import { PgsDecoder, type PgsDisplaySet } from "../pgsRenderer.ts";
 import type { WebGpuSubtitleBlock } from "../webgpu/types.ts";
 import {
@@ -261,13 +262,7 @@ export async function readMatroskaExtras(
   try {
     let totalSize = sizeBytes && Number.isFinite(sizeBytes) ? sizeBytes : 0;
     if (totalSize <= 0) {
-      const head = await fetch(new URL(url, document.baseURI), {
-        method: "HEAD",
-        signal,
-        credentials: "same-origin",
-        referrerPolicy: "no-referrer",
-      });
-      if (!head.ok) return null;
+      const head = await fetchMediaAsset(url, signal, undefined, 3, "HEAD");
       totalSize = Number(head.headers.get("content-length")) || 0;
     }
     if (totalSize <= 32) return null;
