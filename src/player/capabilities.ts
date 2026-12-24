@@ -241,12 +241,30 @@ async function probeBitDepth(
   }
 }
 
+let defaultProbeCache: Promise<BrowserCapabilityResult> | null = null;
+
 /**
  * Probe WebGPU-Player readiness, HTML5 containers/codecs, supplemental WASM/WGSL
  * decoders, subtitle renderers, HDR tone mapping, and 10-bit depth before
  * resolving playback.
  */
 export async function probeBrowserCapabilities(
+  overrideEnv?: CapabilityProbeEnv,
+): Promise<BrowserCapabilityResult> {
+  if (!overrideEnv && defaultProbeCache) {
+    return defaultProbeCache;
+  }
+  const run = probeBrowserCapabilitiesUncached(overrideEnv);
+  if (!overrideEnv) {
+    defaultProbeCache = run.catch((err) => {
+      defaultProbeCache = null;
+      throw err;
+    });
+  }
+  return run;
+}
+
+async function probeBrowserCapabilitiesUncached(
   overrideEnv?: CapabilityProbeEnv,
 ): Promise<BrowserCapabilityResult> {
   const env: CapabilityProbeEnv = { ...defaultEnv(), ...overrideEnv };
