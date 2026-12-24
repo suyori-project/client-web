@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { memo, useLayoutEffect, useRef, useState } from "react";
 import {
   makeIdempotencyKey,
   type SuyoriConnectClient,
@@ -54,7 +54,7 @@ export interface TitleDetailsViewProps {
   onToast: (message: string) => void;
 }
 
-export function TitleDetailsView({
+export const TitleDetailsView = memo(function TitleDetailsView({
   client,
   profileId,
   media,
@@ -375,20 +375,22 @@ export function TitleDetailsView({
         />
       </div>
 
-      <ConflictDrawer
-        open={conflictDrawerOpen}
-        onClose={() => setConflictDrawerOpen(false)}
-        conflicts={review.conflicts}
-        busy={review.resolving || review.loading}
-        titleLookup={() => title}
-        onResolve={async (conflict, policy) => {
-          const res = await review.resolve(conflict, policy);
-          if (res) {
-            onEntryUpdated(res.entry);
-            onToast("Conflict resolved");
-          }
-        }}
-      />
+      {conflictDrawerOpen && (
+        <ConflictDrawer
+          open={conflictDrawerOpen}
+          onClose={() => setConflictDrawerOpen(false)}
+          conflicts={review.conflicts}
+          busy={review.resolving || review.loading}
+          titleLookup={() => title}
+          onResolve={async (conflict, policy) => {
+            const res = await review.resolve(conflict, policy);
+            if (res) {
+              onEntryUpdated(res.entry);
+              onToast("Conflict resolved");
+            }
+          }}
+        />
+      )}
     </div>
   );
-}
+});

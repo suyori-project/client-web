@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   BookmarkIcon,
   CalendarIcon,
@@ -14,7 +15,7 @@ export interface MobileBottomBarProps {
   conflictCount: number;
 }
 
-export function MobileBottomBar({
+export const MobileBottomBar = memo(function MobileBottomBar({
   active,
   onNavigate,
   onOpenSettings,
@@ -79,4 +80,4 @@ export function MobileBottomBar({
       </button>
     </nav>
   );
-}
+});
