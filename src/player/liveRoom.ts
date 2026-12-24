@@ -4,13 +4,14 @@ import type {
   SyncWatchTogetherStateRequest,
   WatchTogetherRoom,
 } from "../api/types.ts";
+import type { PlaybackEngine } from "./engine/types.ts";
 
 type RoomApi = SuyoriConnectClient["watchTogether"];
 
-interface LiveRoomOptions {
+export interface LiveRoomOptions {
   api: RoomApi;
   binding: JoinWatchTogetherRoomRequest;
-  video: HTMLVideoElement;
+  engine: PlaybackEngine;
   onRoom: (room: WatchTogetherRoom) => void;
   onStatus: (status: string) => void;
   onClosed: () => void;
@@ -18,7 +19,6 @@ interface LiveRoomOptions {
 
 // Same tolerance as core. Explicit seeks and paused snapshots are exact.
 const DRIFT_SECONDS = 0.75;
-const CHANGES = ["play", "pause", "seeked", "ratechange"] as const;
 
 export function projectedPosition(room: WatchTogetherRoom, serverNow: number) {
   const position = Math.max(0, room.positionSeconds ?? 0);
@@ -30,12 +30,12 @@ export function projectedPosition(room: WatchTogetherRoom, serverNow: number) {
   );
 }
 
-/** The host publishes native player events. Guests apply authoritative
+/** The host publishes unified PlaybackEngine events. Guests apply authoritative
  * snapshots and never echo programmatic changes back to the host. */
 export function connectLiveRoom({
   api,
   binding,
-  video,
+  engine,
   onRoom,
   onStatus,
   onClosed,
@@ -50,6 +50,8 @@ export function connectLiveRoom({
   let sending = false;
   let changed = false;
   let waitingForPlay = false;
+  let prevReady = engine.ready;
+  let prevPlaying = !engine.paused && !engine.ended;
 
   const hosting = () => room?.hostProfileId === binding.profileId;
 
@@ -62,23 +64,25 @@ export function connectLiveRoom({
   }
 
   function publish() {
-    if (!room || !hosting() || !socket || socket.readyState !== WebSocket.OPEN)
+    if (!room || !hosting() || !socket || socket.readyState !== WebSocket.OPEN) {
       return;
+    }
     // Keep the latest player intent while waiting for the next revision.
     if (sending) {
       changed = true;
       return;
     }
-    if (video.playbackRate < 0.25 || video.playbackRate > 4) {
+    const rate = engine.playbackRate;
+    if (rate < 0.25 || rate > 4) {
       onStatus("Choose a playback rate from 0.25× to 4× to sync.");
       return;
     }
     const sync: SyncWatchTogetherStateRequest = {
       ...binding,
       expectedRevision: String(room.revision),
-      playing: !video.paused && !video.ended,
-      positionSeconds: video.currentTime,
-      playbackRate: video.playbackRate,
+      playing: !engine.paused && !engine.ended,
+      positionSeconds: engine.currentTime,
+      playbackRate: rate,
     };
     socket.send(JSON.stringify({ sync }));
     sending = true;
@@ -86,22 +90,25 @@ export function connectLiveRoom({
   }
 
   function follow(force = false) {
-    if (!room || hosting() || !video.readyState) return;
+    if (!room || hosting() || !engine.ready) return;
     const target = projectedPosition(room, Date.now() + skew);
-    const drift = Math.abs(video.currentTime - target);
+    const drift = Math.abs(engine.currentTime - target);
     if (drift > (force || !room.playing ? 0.04 : DRIFT_SECONDS)) {
-      video.currentTime = Number.isFinite(video.duration)
-        ? Math.min(video.duration, target)
-        : target;
+      const dur = engine.duration;
+      engine.seek(
+        Number.isFinite(dur) && dur > 0 ? Math.min(dur, target) : target,
+      );
     }
-    if (video.playbackRate !== (room.playbackRate ?? 1))
-      video.playbackRate = room.playbackRate ?? 1;
+    const nextRate = room.playbackRate ?? 1;
+    if (engine.playbackRate !== nextRate) {
+      engine.setPlaybackRate(nextRate);
+    }
     if (!room.playing) {
-      if (!video.paused) video.pause();
+      if (!engine.paused) engine.pause();
       waitingForPlay = false;
-    } else if (video.paused && !video.ended && (!waitingForPlay || force)) {
+    } else if (engine.paused && !engine.ended && (!waitingForPlay || force)) {
       const snapshot = room;
-      void video.play().catch(() => {
+      void engine.play().catch(() => {
         if (room !== snapshot || signal.aborted) return;
         waitingForPlay = true;
         onStatus("Press Play to follow the host.");
@@ -184,21 +191,32 @@ export function connectLiveRoom({
     else follow(true);
   }
 
-  function followWhenReady() {
-    follow(true);
-  }
+  const unsubState = engine.on("statechange", (state) => {
+    const nowPlaying = !state.paused && !state.ended;
+    const becameReady = state.ready && !prevReady;
+    const playStateChanged = nowPlaying !== prevPlaying;
+    prevReady = state.ready;
+    prevPlaying = nowPlaying;
 
-  function resume() {
-    if (!hosting() && waitingForPlay) {
+    if (becameReady && !hosting()) {
+      follow(true);
+    }
+    if (nowPlaying && !hosting() && waitingForPlay) {
       waitingForPlay = false;
       onStatus("Live · Following host");
       follow(true);
     }
-  }
+    if (playStateChanged && hosting()) {
+      publish();
+    }
+  });
+  const unsubSeeked = engine.on("seeked", () => {
+    if (hosting()) publish();
+  });
+  const unsubRate = engine.on("ratechange", () => {
+    if (hosting()) publish();
+  });
 
-  for (const type of CHANGES) video.addEventListener(type, publish);
-  video.addEventListener("loadedmetadata", followWhenReady);
-  video.addEventListener("play", resume);
   const driftTimer = window.setInterval(() => follow(), 3000);
   const clockTimer = window.setInterval(() => {
     if (room) void sampleClock().catch(() => {});
@@ -212,9 +230,9 @@ export function connectLiveRoom({
     window.clearTimeout(timer);
     window.clearInterval(driftTimer);
     window.clearInterval(clockTimer);
-    for (const type of CHANGES) video.removeEventListener(type, publish);
-    video.removeEventListener("loadedmetadata", followWhenReady);
-    video.removeEventListener("play", resume);
+    unsubState();
+    unsubSeeked();
+    unsubRate();
     socket?.close();
     room = undefined;
   }

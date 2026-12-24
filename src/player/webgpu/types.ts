@@ -122,7 +122,7 @@ export interface WebGpuEmbeddedModule {
   isEmbeddedPlayerSupported(): boolean;
   warmUp(isPlaybackActive: () => boolean): Promise<void>;
   createEmbeddedPlayer(
-    surface: { container: HTMLDivElement; video: HTMLVideoElement },
+    surface: { container: HTMLElement; video: HTMLVideoElement },
     events: WebGpuPlayerEvents,
   ): WebGpuEmbeddedPlayer;
 }

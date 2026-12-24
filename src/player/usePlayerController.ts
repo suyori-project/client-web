@@ -1,0 +1,393 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { SuyoriConnectClient } from "../api/connectClient.ts";
+import type {
+  CanonicalMedia,
+  ChapterMark,
+  EpisodeMetadata,
+  PlaybackPreferences,
+  RankedStreamOption,
+  ReportPlaybackProgressRequest,
+  ResolvePlaybackResponse,
+  SubtitleTrack,
+} from "../api/types.ts";
+import type { PlaybackSnapshot } from "./engine/types.ts";
+import { UnifiedPlaybackEngine } from "./engine/UnifiedPlaybackEngine.ts";
+import { useEngineState } from "./engine/useEngineState.ts";
+import {
+  readSavedHdrOutput,
+  readSavedShaderPreset,
+  writeSavedHdrOutput,
+  writeSavedShaderPreset,
+} from "./playerStorage.ts";
+import { mapMediaErrorToReason } from "./sessionHelpers.ts";
+import { usePlaybackSession } from "./usePlaybackSession.ts";
+import { usePlayerProgress } from "./usePlayerProgress.ts";
+import { useSubtitleTrack } from "./useSubtitleTrack.ts";
+import type { ShaderPresetId } from "./webgpu/types.ts";
+
+export interface UsePlayerControllerOptions {
+  client: SuyoriConnectClient;
+  profileId: string;
+  media: CanonicalMedia;
+  episode?: EpisodeMetadata;
+  initialOptionId?: string;
+  initialAcquireUncached?: boolean;
+  launchId?: number;
+  startFromBeginning?: boolean;
+  resumePositionSeconds?: number;
+  mediaReady: boolean;
+  preferences?: PlaybackPreferences;
+  showStats: boolean;
+  onProgress?: (event: ReportPlaybackProgressRequest) => void;
+  onToast?: (text: string) => void;
+}
+
+/**
+ * Coordinates UnifiedPlaybackEngine, session negotiation, subtitle rendering,
+ * progress reporting, and user playback preferences for PlayerView.
+ */
+export function usePlayerController({
+  client,
+  profileId,
+  media,
+  episode,
+  initialOptionId,
+  initialAcquireUncached = false,
+  launchId = 0,
+  startFromBeginning = false,
+  resumePositionSeconds,
+  mediaReady,
+  preferences,
+  showStats,
+  onProgress,
+  onToast,
+}: UsePlayerControllerOptions) {
+  const lastSubtitleRef = useRef("");
+  const subtitleExplicitlyOffRef = useRef(false);
+  const activeSubtitleTrackRef = useRef<SubtitleTrack | null>(null);
+  const fallbackHandlerRef = useRef<
+    (reason: string, snapshot: PlaybackSnapshot) => void
+  >(() => {});
+  const extrasHandlerRef = useRef<
+    (extras: { subtitles: SubtitleTrack[]; chapters: ChapterMark[] }) => void
+  >(() => {});
+
+  const [shaderLoading, setShaderLoading] = useState(false);
+  const [localToast, setLocalToast] = useState<string | null>(null);
+  const [assStyling, setAssStyling] = useState(true);
+  const [subtitleDelay, setSubtitleDelay] = useState(0);
+  const [autoNext, setAutoNext] = useState(true);
+  const [autoSkipIntro, setAutoSkipIntro] = useState(
+    Boolean(preferences?.autoSkipIntro),
+  );
+  const [autoSkipOutro, setAutoSkipOutro] = useState(
+    Boolean(preferences?.autoSkipOutro),
+  );
+  const [shaderPreset, setShaderPreset] = useState<ShaderPresetId>(
+    readSavedShaderPreset,
+  );
+  const [hdrOutput, setHdrOutput] = useState<boolean>(readSavedHdrOutput);
+  const [upNextDismissed, setUpNextDismissed] = useState(false);
+  const [webgpuExtras, setWebgpuExtras] = useState<{
+    subtitles: SubtitleTrack[];
+    chapters: ChapterMark[];
+  }>({ subtitles: [], chapters: [] });
+  const [videoError, setVideoError] = useState<string | null>(null);
+
+  const engine = useMemo(
+    () =>
+      new UnifiedPlaybackEngine({
+        onWebGpuFallback: (reason, snapshot) =>
+          fallbackHandlerRef.current(reason, snapshot),
+        onWebGpuExtrasLoaded: (extras) => extrasHandlerRef.current(extras),
+        onShaderLoadingChange: setShaderLoading,
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    engine.connect();
+    return () => engine.destroy();
+  }, [engine]);
+
+  const showTransientToast = useCallback(
+    (msg: string) => {
+      if (onToast) onToast(msg);
+      else {
+        setLocalToast(msg);
+        window.setTimeout(
+          () => setLocalToast((p) => (p === msg ? null : p)),
+          3000,
+        );
+      }
+    },
+    [onToast],
+  );
+
+  const canonicalMediaId = media.ref?.canonicalId ?? "";
+  const canonicalEpisodeId = episode?.episodeRef?.canonicalEpisodeId;
+  const session = usePlaybackSession(client, {
+    profileId,
+    canonicalMediaId,
+    canonicalEpisodeId,
+    initialOptionId,
+    initialAcquireUncached,
+    launchId,
+    startFromBeginning,
+    resumePositionSeconds,
+    mediaReady,
+    engine,
+    activeSubtitleTrackRef,
+    onFailover: showTransientToast,
+  });
+
+  const {
+    source,
+    playback,
+    engineMode,
+    selectedSubtitleId,
+    setSelectedSubtitleId,
+    restart,
+  } = session;
+
+  fallbackHandlerRef.current = session.fallbackFromWebGpu;
+  extrasHandlerRef.current = (extras) => {
+    setWebgpuExtras(extras);
+    if (extras.subtitles.length === 0 || subtitleExplicitlyOffRef.current) {
+      return;
+    }
+    setSelectedSubtitleId((prev) => {
+      if (prev) return prev;
+      const preferred = activeSubtitleTrackRef.current;
+      if (preferred) {
+        const match =
+          extras.subtitles.find(
+            (t) =>
+              t.language === preferred.language &&
+              t.format === preferred.format,
+          ) ?? extras.subtitles.find((t) => t.language === preferred.language);
+        if (match) return match.trackId;
+      }
+      return extras.subtitles[0]!.trackId;
+    });
+  };
+
+  const ui = useEngineState(engine);
+  const activeSessionId = playback?.primaryStream?.sessionId ?? "";
+  const streamUrl = playback?.primaryStream?.streamUrl;
+
+  const effectivePlayback = useMemo<ResolvePlaybackResponse | null>(() => {
+    if (!playback) return null;
+    if (
+      webgpuExtras.subtitles.length === 0 &&
+      webgpuExtras.chapters.length === 0
+    ) {
+      return playback;
+    }
+    return {
+      ...playback,
+      subtitles: [...webgpuExtras.subtitles, ...(playback.subtitles ?? [])],
+      chapters: webgpuExtras.chapters.length
+        ? webgpuExtras.chapters
+        : playback.chapters,
+    };
+  }, [playback, webgpuExtras]);
+
+  const selectedTrack = useMemo(
+    () =>
+      (effectivePlayback?.subtitles ?? []).find(
+        (t) => t.trackId === selectedSubtitleId,
+      ),
+    [effectivePlayback, selectedSubtitleId],
+  );
+
+  useEffect(() => {
+    if (selectedTrack) {
+      activeSubtitleTrackRef.current = selectedTrack;
+      lastSubtitleRef.current = selectedTrack.trackId;
+      subtitleExplicitlyOffRef.current = false;
+    }
+  }, [selectedTrack]);
+
+  // Load each committed stream into UnifiedPlaybackEngine with preserved state.
+  useEffect(() => {
+    if (restart !== "Retry") setVideoError(null);
+    ui.resetTiming();
+    setUpNextDismissed(false);
+    setWebgpuExtras({ subtitles: [], chapters: [] });
+    if (!source || restart || !source.playback.primaryStream?.streamUrl) {
+      engine.clear();
+      return;
+    }
+    const stream = source.playback.primaryStream;
+    const sizeBytes = stream.sizeBytes ? Number(stream.sizeBytes) : undefined;
+    engine.load(source.engineMode, {
+      streamUrl: stream.streamUrl,
+      container: stream.container,
+      sizeBytes,
+      startSeconds: source.initialState.time,
+      paused: source.initialState.paused,
+      playbackRate: source.initialState.rate,
+      volume: source.initialState.volume,
+      muted: source.initialState.muted,
+      preferredAudioTrack: source.initialState.audioTrack,
+      shaderPreset,
+      hdrOutput,
+      hdrDisplaySupported: session.hdrDisplaySupported,
+    });
+    // Only re-load when the committed source or restart state changes;
+    // live shader/HDR/volume toggles update the running engine directly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, restart, engine, ui.resetTiming]);
+
+  useEffect(() => {
+    engine.setShaderPreset(shaderPreset);
+  }, [engine, shaderPreset]);
+
+  useEffect(() => {
+    engine.setHdrOutput(hdrOutput);
+  }, [engine, hdrOutput]);
+
+  useEffect(() => {
+    engine.setStatsVisible(showStats);
+  }, [engine, showStats]);
+
+  const { reportProgress } = usePlayerProgress({
+    engine,
+    profileId,
+    canonicalMediaId,
+    canonicalEpisodeId,
+    activeSessionId,
+    isCurrentSession: session.isCurrent,
+    onProgress,
+  });
+
+  useEffect(() => {
+    const unsubEnded = engine.on("ended", () => {
+      if (session.isCurrent(activeSessionId)) {
+        reportProgress(true);
+        session.finish("Replay");
+      }
+    });
+    const unsubError = engine.on("error", (err) => {
+      if (
+        !streamUrl ||
+        !session.isCurrent(activeSessionId) ||
+        session.recoverVideoError()
+      ) {
+        return;
+      }
+      void session
+        .failoverStream(mapMediaErrorToReason(err.mediaError))
+        .then((switched) => {
+          if (!switched) {
+            setVideoError(err.message);
+            session.finish("Retry");
+          }
+        });
+    });
+    return () => {
+      unsubEnded();
+      unsubError();
+    };
+  }, [engine, activeSessionId, streamUrl, session, reportProgress]);
+
+  const subtitles = useSubtitleTrack(
+    client,
+    profileId,
+    selectedTrack,
+    engine,
+    ui.currentTime,
+    effectivePlayback?.fontUrls,
+    { preferPlainText: !assStyling, delaySeconds: subtitleDelay },
+  );
+
+  const handleSelectSubtitle = useCallback(
+    (trackId: string) => {
+      subtitleExplicitlyOffRef.current = trackId === "";
+      if (trackId === "") activeSubtitleTrackRef.current = null;
+      setSelectedSubtitleId(trackId);
+    },
+    [setSelectedSubtitleId],
+  );
+
+  const toggleSubtitlesShortcut = useCallback(() => {
+    if (selectedSubtitleId) {
+      lastSubtitleRef.current = selectedSubtitleId;
+      handleSelectSubtitle("");
+      showTransientToast("Subtitles off");
+    } else {
+      const next =
+        lastSubtitleRef.current ||
+        effectivePlayback?.subtitles?.[0]?.trackId ||
+        "";
+      if (next) {
+        handleSelectSubtitle(next);
+        showTransientToast("Subtitles on");
+      }
+    }
+  }, [
+    selectedSubtitleId,
+    effectivePlayback,
+    handleSelectSubtitle,
+    showTransientToast,
+  ]);
+
+  const selectOption = useCallback(
+    (option: RankedStreamOption, restartZero: boolean) => {
+      const isUncached =
+        option.availability ===
+          "AVAILABILITY_STATE_UNCACHED_DOWNLOAD_REQUIRED" &&
+        option.acquisitionAllowed === true;
+      session.selectVersion(option.optionId, isUncached, restartZero);
+    },
+    [session],
+  );
+
+  const changeShaderPreset = useCallback((preset: ShaderPresetId) => {
+    setShaderPreset(preset);
+    writeSavedShaderPreset(preset);
+  }, []);
+
+  const toggleHdrOutput = useCallback((enabled: boolean) => {
+    setHdrOutput(enabled);
+    writeSavedHdrOutput(enabled);
+  }, []);
+
+  return {
+    engine,
+    ui,
+    session: { ...session, setSelectedSubtitleId: handleSelectSubtitle },
+    effectivePlayback,
+    selectedTrack,
+    subtitles,
+    canonicalMediaId,
+    canonicalEpisodeId,
+    activeSessionId,
+    streamUrl,
+    engineMode,
+    restart,
+    videoError,
+    localToast,
+    shaderPreset,
+    shaderLoading,
+    hdrOutput,
+    assStyling,
+    subtitleDelay,
+    autoNext,
+    autoSkipIntro,
+    autoSkipOutro,
+    upNextDismissed,
+    setAssStyling,
+    setSubtitleDelay,
+    setAutoNext,
+    setAutoSkipIntro,
+    setAutoSkipOutro,
+    setUpNextDismissed,
+    changeShaderPreset,
+    toggleHdrOutput,
+    toggleSubtitlesShortcut,
+    selectOption,
+    showTransientToast,
+  };
+}

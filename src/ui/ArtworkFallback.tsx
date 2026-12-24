@@ -2,6 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import type { MediaDomain } from "../api/types.ts";
 import { FilmIcon, SparklesIcon, TvIcon } from "./Icons.tsx";
 
+const loadedSrcCache = new Set<string>();
+const MAX_LOADED_CACHE = 512;
+
+function rememberLoadedSrc(src: string): void {
+  if (loadedSrcCache.has(src)) return;
+  if (loadedSrcCache.size >= MAX_LOADED_CACHE) {
+    const oldest = loadedSrcCache.values().next().value;
+    if (oldest !== undefined) loadedSrcCache.delete(oldest);
+  }
+  loadedSrcCache.add(src);
+}
+
 export function ArtworkFallback({
   domain,
   size = 24,
@@ -40,18 +52,20 @@ export function SmartImage({
   fadeIn?: boolean;
 }) {
   const shouldFade = fadeIn ?? loading !== "eager";
+  const alreadyLoaded = Boolean(src) && loadedSrcCache.has(src!);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [failed, setFailed] = useState(false);
-  const [loaded, setLoaded] = useState(!shouldFade);
+  const [loaded, setLoaded] = useState(() => !shouldFade || alreadyLoaded);
 
   useEffect(() => {
     setFailed(false);
-    if (!shouldFade) {
+    if (!shouldFade || (src && loadedSrcCache.has(src))) {
       setLoaded(true);
       return;
     }
     const el = imgRef.current;
     if (el && el.complete && el.naturalWidth > 0) {
+      if (src) rememberLoadedSrc(src);
       setLoaded(true);
     } else {
       setLoaded(false);
@@ -64,8 +78,8 @@ export function SmartImage({
 
   const imgClass = [
     className,
-    shouldFade ? "smart-img" : "",
-    shouldFade && loaded ? "is-loaded" : "",
+    shouldFade && !alreadyLoaded ? "smart-img" : "",
+    shouldFade && !alreadyLoaded && loaded ? "is-loaded" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -83,6 +97,7 @@ export function SmartImage({
         if (e.currentTarget.naturalWidth === 0) {
           setFailed(true);
         } else {
+          rememberLoadedSrc(src);
           setLoaded(true);
         }
       }}

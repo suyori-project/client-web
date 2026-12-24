@@ -1,0 +1,53 @@
+import type { SubtitleTrack } from "../../api/types.ts";
+import type { RendererMode } from "../capabilities.ts";
+import type { UnifiedPlaybackEngine } from "./UnifiedPlaybackEngine.ts";
+
+export interface PlayerSurfaceProps {
+  engine: UnifiedPlaybackEngine;
+  engineMode: RendererMode;
+  streamUrl?: string;
+  restart: string | null;
+  subtitleBlobUrl: string | null;
+  selectedTrack?: SubtitleTrack;
+}
+
+/**
+ * Isolated media surface component: the sole place in the React tree that
+ * mounts the <video> element and binds it directly to Html5PlaybackEngine /
+ * WebGpuPlaybackEngine via UnifiedPlaybackEngine.
+ */
+export function PlayerSurface({
+  engine,
+  engineMode,
+  streamUrl,
+  restart,
+  subtitleBlobUrl,
+  selectedTrack,
+}: PlayerSurfaceProps) {
+  const isWebGpuMode = engineMode === "webgpu" && Boolean(streamUrl) && !restart;
+  const html5Src = !isWebGpuMode && !restart ? streamUrl : undefined;
+
+  return (
+    <video
+      ref={engine.bindVideoElement}
+      data-testid="player-video"
+      className="cinema-video"
+      src={html5Src}
+      crossOrigin="anonymous"
+      hidden={Boolean(restart) && !isWebGpuMode}
+      style={isWebGpuMode ? { visibility: "hidden" } : undefined}
+      playsInline
+    >
+      {!isWebGpuMode && subtitleBlobUrl && selectedTrack && (
+        <track
+          key={subtitleBlobUrl}
+          kind="subtitles"
+          default
+          src={subtitleBlobUrl}
+          label={selectedTrack.label || selectedTrack.language}
+          srcLang={selectedTrack.language || "en"}
+        />
+      )}
+    </video>
+  );
+}

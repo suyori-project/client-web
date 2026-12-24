@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SuyoriConnectClient } from "../api/connectClient.ts";
 import type { WatchTogetherRoom } from "../api/types.ts";
+import { Html5PlaybackEngine } from "../player/engine/Html5PlaybackEngine.ts";
 import { connectLiveRoom, projectedPosition } from "../player/liveRoom.ts";
 
 const anchor = "2026-01-01T00:00:00.000Z";
@@ -44,10 +45,12 @@ function setup(profileId: string) {
   const onClosed = vi.fn();
   vi.spyOn(api, "connect").mockReturnValue(socket as unknown as WebSocket);
   vi.spyOn(api, "getServerTime").mockResolvedValue({ serverTime: anchor });
+  const engine = new Html5PlaybackEngine();
+  engine.bindVideoElement(video);
   const live = connectLiveRoom({
     api,
     binding: { profileId, roomId: "room" },
-    video,
+    engine,
     onRoom,
     onStatus,
     onClosed,

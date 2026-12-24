@@ -1,18 +1,15 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { SuyoriConnectClient } from "../api/connectClient.ts";
 import type {
   CacheProgress,
   PlaybackFailureReason,
   ResolvePlaybackResponse,
+  SubtitleTrack,
 } from "../api/types.ts";
 import { probeBrowserCapabilities, type RendererMode } from "./capabilities.ts";
+import type { PlaybackSnapshot } from "./engine/types.ts";
+import type { UnifiedPlaybackEngine } from "./engine/UnifiedPlaybackEngine.ts";
 import {
   pickMatchingSubtitleId,
   preparePlaybackStream,
@@ -22,14 +19,26 @@ import { sanitizeMediaErrorMessage } from "./videoError.ts";
 
 const MAX_AUTO_FAILOVERS = 3;
 
+export interface CommittedPlaybackSource {
+  playback: ResolvePlaybackResponse;
+  demuxed: boolean;
+  engineMode: RendererMode;
+  loadId: number;
+  initialState: PlaybackSnapshot;
+}
+
 interface PlaybackTarget {
   profileId: string;
   canonicalMediaId: string;
   canonicalEpisodeId?: string;
   initialOptionId?: string;
   initialAcquireUncached?: boolean;
+  launchId?: number;
+  startFromBeginning?: boolean;
+  resumePositionSeconds?: number;
   mediaReady: boolean;
-  videoRef: RefObject<HTMLVideoElement | null>;
+  engine: UnifiedPlaybackEngine;
+  activeSubtitleTrackRef: { current: SubtitleTrack | null };
   onFailover?: (message: string) => void;
 }
 
@@ -51,7 +60,7 @@ interface Controls {
     startFromZero?: boolean,
   ) => void;
   recover: () => boolean;
-  fallbackFromWebGpu: (reason: string, atSeconds: number) => void;
+  fallbackFromWebGpu: (reason: string, snapshot: PlaybackSnapshot) => void;
   failover: (reason: PlaybackFailureReason) => Promise<boolean>;
   isCurrent: (sessionId: string) => boolean;
   stop: () => Promise<void>;
@@ -70,16 +79,16 @@ export function usePlaybackSession(
     canonicalEpisodeId,
     initialOptionId,
     initialAcquireUncached = false,
+    launchId = 0,
+    startFromBeginning = false,
+    resumePositionSeconds,
     mediaReady,
-    videoRef,
+    engine,
+    activeSubtitleTrackRef,
     onFailover,
   }: PlaybackTarget,
 ) {
-  const [source, setSource] = useState<{
-    playback: ResolvePlaybackResponse;
-    demuxed: boolean;
-    engineMode: RendererMode;
-  } | null>(null);
+  const [source, setSource] = useState<CommittedPlaybackSource | null>(null);
   const [selectedSubtitleId, setSelectedSubtitleId] = useState("");
   const [restart, setRestart] = useState<"Replay" | "Resume" | "Retry" | null>(
     null,
@@ -93,11 +102,12 @@ export function usePlaybackSession(
   const controls = useRef<Controls | null>(null);
   const onFailoverRef = useRef(onFailover);
   onFailoverRef.current = onFailover;
-  const resume = useRef<{
-    time: number;
-    playing: boolean;
-    rate: number;
-  } | null>(null);
+
+  const latestStartZeroRef = useRef(startFromBeginning);
+  latestStartZeroRef.current = startFromBeginning;
+  const latestResumeRef = useRef(resumePositionSeconds);
+  latestResumeRef.current = resumePositionSeconds;
+  const loadSeqRef = useRef(0);
 
   useEffect(() => {
     setError(null);
@@ -105,7 +115,6 @@ export function usePlaybackSession(
     setSource(null);
     setSelectedSubtitleId("");
     setCacheProgress(null);
-    resume.current = null;
     if (!mediaReady || !profileId || !canonicalMediaId) {
       setLoading(false);
       return;
@@ -119,11 +128,38 @@ export function usePlaybackSession(
     let failoverCount = 0;
     const excludedOptions = new Set<string>();
 
+    const initialStartSeconds = latestStartZeroRef.current
+      ? 0
+      : latestResumeRef.current && latestResumeRef.current > 10
+        ? latestResumeRef.current
+        : 0;
+    let pendingResume: PlaybackSnapshot | null = {
+      time: initialStartSeconds,
+      paused: false,
+      rate: engine.playbackRate || 1,
+      volume: engine.volume,
+      muted: engine.muted,
+    };
+
     const clearPoll = () => {
       if (pollTimer !== undefined) {
         window.clearTimeout(pollTimer);
         pollTimer = undefined;
       }
+    };
+
+    const buildDefaultStart = (): PlaybackSnapshot => ({
+      time: 0,
+      paused: false,
+      rate: engine.playbackRate || 1,
+      volume: engine.volume,
+      muted: engine.muted,
+    });
+
+    const consumeResume = (): PlaybackSnapshot => {
+      const snap = pendingResume ?? buildDefaultStart();
+      pendingResume = null;
+      return snap;
     };
 
     async function release(lease?: Lease) {
@@ -149,7 +185,7 @@ export function usePlaybackSession(
 
     function stop() {
       const stopping = releaseAll();
-      videoRef.current?.pause();
+      engine.pause();
       setSource(null);
       setLoading(false);
       setRestart(null);
@@ -168,12 +204,9 @@ export function usePlaybackSession(
     let lastOption: string | undefined;
     function finish(action: "Replay" | "Retry") {
       if (!active) return;
+      const snap = engine.captureSnapshot();
       lastOption = active.playback?.selectedOptionId;
-      resume.current = {
-        time: 0,
-        playing: true,
-        rate: videoRef.current?.playbackRate ?? 1,
-      };
+      pendingResume = { ...snap, time: 0, paused: false };
       void release(active);
       active = undefined;
       setSource(null);
@@ -182,13 +215,9 @@ export function usePlaybackSession(
 
     function suspend() {
       if (!active && !pending) return;
-      const video = videoRef.current;
+      const snap = engine.captureSnapshot();
       lastOption = active?.playback?.selectedOptionId;
-      resume.current = {
-        time: video?.currentTime ?? 0,
-        playing: true,
-        rate: video?.playbackRate ?? 1,
-      };
+      pendingResume = { ...snap, paused: false };
       void stop();
       setRestart("Resume");
     }
@@ -198,6 +227,7 @@ export function usePlaybackSession(
       if (demuxFailed) return Boolean(pending);
       demuxFailed = true;
       active.failed = true;
+      pendingResume ??= engine.captureSnapshot();
       if (!pending) void resolve(active.playback?.selectedOptionId);
       void release(active);
       return true;
@@ -205,37 +235,36 @@ export function usePlaybackSession(
 
     /**
      * Seamless fallback from WebGPU-Player to HTML5/MSE without retry loops.
-     * Preserves playback position and tries local HTML5/MSE playback first;
-     * if the current stream requires server renegotiation (e.g. unsupported
-     * container/codec for HTML5), re-resolves with HTML5-only capabilities.
+     * Preserves exact playback position, paused state, rate, and audio/subtitle tracks.
      */
-    function fallbackFromWebGpu(_reason: string, atSeconds: number) {
+    function fallbackFromWebGpu(_reason: string, snapshot: PlaybackSnapshot) {
       const current = active;
       if (!current || current.engineMode !== "webgpu") return;
       if (webgpuFailed) return;
       webgpuFailed = true;
-      resume.current = {
-        time: Math.max(0, atSeconds),
-        playing: true,
-        rate: videoRef.current?.playbackRate ?? 1,
+      pendingResume = {
+        ...snapshot,
+        time: Math.max(0, snapshot.time),
       };
       const raw = current.rawPlayback ?? current.playback;
       const stream = raw?.primaryStream;
       if (raw && stream && !isMatroska(stream.container)) {
-        // Direct-playable container (MP4/WebM): switch cleanly to native HTML5
-        // on the same session without re-negotiating with Core.
+        const initialState = consumeResume();
         current.engineMode = "html5";
         current.demuxed = false;
-        setSource({ playback: raw, demuxed: false, engineMode: "html5" });
+        setSource({
+          playback: raw,
+          demuxed: false,
+          engineMode: "html5",
+          loadId: ++loadSeqRef.current,
+          initialState,
+        });
         return;
       }
-      // For Matroska or streams requiring HTML5 capability negotiation, try
-      // local MSE Matroska first or re-resolve with HTML5-only capabilities.
       if (raw && stream && isMatroska(stream.container)) {
-        const video = videoRef.current;
         void preparePlaybackStream(
           raw,
-          video,
+          (s, sig, onErr) => engine.prepareMseMatroska(s, sig, onErr),
           demuxFailed,
           current.controller.signal,
           () => {
@@ -245,6 +274,7 @@ export function usePlaybackSession(
         )
           .then((prepared) => {
             if (current.controller.signal.aborted || active !== current) return;
+            const initialState = consumeResume();
             current.engineMode = "html5";
             current.demuxed = prepared.demuxed;
             current.playback = prepared.playback;
@@ -253,6 +283,8 @@ export function usePlaybackSession(
                 playback: prepared.playback,
                 demuxed: prepared.demuxed,
                 engineMode: "html5",
+                loadId: ++loadSeqRef.current,
+                initialState,
               });
             });
           })
@@ -272,12 +304,11 @@ export function usePlaybackSession(
       preferredOptionId: string | undefined,
       signal: AbortSignal,
     ): Promise<boolean> {
-      const video = videoRef.current;
       let prepared;
       try {
         prepared = await preparePlaybackStream(
           raw,
-          video,
+          (s, sig, onErr) => engine.prepareMseMatroska(s, sig, onErr),
           demuxFailed,
           signal,
           () => {
@@ -299,28 +330,36 @@ export function usePlaybackSession(
       }
 
       const previous = active;
-      if (previous && video && previous.engineMode === "html5") {
-        resume.current ??= {
-          time: video.currentTime,
-          playing: !video.paused && !video.ended,
-          rate: video.playbackRate,
-        };
+      if (previous && !pendingResume) {
+        pendingResume = engine.captureSnapshot();
       }
+      const initialState = consumeResume();
+      const previousSubTrack = activeSubtitleTrackRef.current;
+
       lease.demuxed = prepared.demuxed;
       lease.engineMode = prepared.engineMode;
       lease.playback = prepared.playback;
       lease.rawPlayback = raw;
       active = lease;
       setCacheProgress(null);
+
+      const loadId = ++loadSeqRef.current;
       const show = () => {
         setRestart(null);
         setSource({
           playback: prepared.playback,
           demuxed: prepared.demuxed,
           engineMode: prepared.engineMode,
+          loadId,
+          initialState,
         });
         setSelectedSubtitleId((id) =>
-          pickMatchingSubtitleId(id, previous?.playback, prepared.playback),
+          pickMatchingSubtitleId(
+            id,
+            previous?.playback,
+            prepared.playback,
+            previousSubTrack,
+          ),
         );
       };
       if (lease.demuxed) flushSync(show);
@@ -336,6 +375,7 @@ export function usePlaybackSession(
       if (current.playback?.selectedOptionId) {
         excludedOptions.add(current.playback.selectedOptionId);
       }
+      pendingResume = engine.captureSnapshot();
       failoverCount += 1;
       const lease: Lease = { controller: new AbortController() };
       pending = lease;
@@ -434,7 +474,7 @@ export function usePlaybackSession(
             err instanceof Error && sanitizeMediaErrorMessage(err.message);
           setError(detail || "Unable to resolve playback stream.");
           setCacheProgress(null);
-          if (active !== lease) resume.current = null;
+          if (active !== lease) pendingResume = null;
           if (active?.failed) finish("Retry");
         }
       } finally {
@@ -450,14 +490,8 @@ export function usePlaybackSession(
     controls.current = {
       select: (id, acquire = false, startFromZero = false) => {
         webgpuFailed = false;
-        if (startFromZero) {
-          const video = videoRef.current;
-          resume.current = {
-            time: 0,
-            playing: Boolean(video && !video.paused && !video.ended),
-            rate: video?.playbackRate ?? 1,
-          };
-        }
+        const snap = engine.captureSnapshot();
+        pendingResume = startFromZero ? { ...snap, time: 0 } : snap;
         void resolve(id, acquire);
       },
       recover,
@@ -489,18 +523,11 @@ export function usePlaybackSession(
     canonicalEpisodeId,
     initialOptionId,
     initialAcquireUncached,
+    launchId,
     mediaReady,
-    videoRef,
+    engine,
+    activeSubtitleTrackRef,
   ]);
-
-  function resumePlayback(video: HTMLVideoElement) {
-    if (!resume.current || !video.duration) return;
-    const { time, playing, rate } = resume.current;
-    resume.current = null;
-    video.currentTime = Math.min(time, video.duration);
-    video.playbackRate = rate;
-    if (playing) void video.play().catch(() => {});
-  }
 
   const isCurrent = useCallback(
     (id: string) => controls.current?.isCurrent(id) ?? false,
@@ -510,14 +537,24 @@ export function usePlaybackSession(
     () => controls.current?.stop() ?? Promise.resolve(),
     [],
   );
+  const finish = useCallback(
+    (action: "Replay" | "Retry") => controls.current?.finish(action),
+    [],
+  );
+  const fallbackFromWebGpu = useCallback(
+    (reason: string, snapshot: PlaybackSnapshot) =>
+      controls.current?.fallbackFromWebGpu(reason, snapshot),
+    [],
+  );
 
   return {
     isCurrent,
     stop,
     cancelAcquisition: () => controls.current?.cancelAcquisition(),
-    finish: (action: "Replay" | "Retry") => controls.current?.finish(action),
+    finish,
     restart,
     replay: () => controls.current?.replay(),
+    source,
     playback: source?.playback ?? null,
     engineMode: source?.engineMode ?? "html5",
     hdrDisplaySupported,
@@ -533,10 +570,8 @@ export function usePlaybackSession(
       startFromZero = false,
     ) => controls.current?.select(id, acquireUncached, startFromZero),
     recoverVideoError: () => controls.current?.recover() ?? false,
-    fallbackFromWebGpu: (reason: string, atSeconds: number) =>
-      controls.current?.fallbackFromWebGpu(reason, atSeconds),
+    fallbackFromWebGpu,
     failoverStream: (reason: PlaybackFailureReason) =>
       controls.current?.failover(reason) ?? Promise.resolve(false),
-    resumePlayback,
   };
 }

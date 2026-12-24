@@ -1,10 +1,11 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect } from "react";
 import type { ResolvePlaybackResponse } from "../api/types.ts";
 import {
   findActiveSegment,
   seekPastSegment,
 } from "../components/SkipSegment.tsx";
 import type { ActivePopover } from "../components/player/PlayerHudOverlay.tsx";
+import type { PlaybackEngine } from "../player/engine/types.ts";
 
 const NON_TEXT_INPUT_TYPES = new Set([
   "range",
@@ -27,7 +28,7 @@ const RANGE_NATIVE_KEYS = new Set([
 ]);
 
 export interface UsePlayerHotkeysOptions {
-  videoRef: RefObject<HTMLVideoElement | null>;
+  engine: PlaybackEngine;
   playback: ResolvePlaybackResponse | null;
   currentTime: number;
   following: boolean;
@@ -51,7 +52,7 @@ export interface UsePlayerHotkeysOptions {
 }
 
 export function usePlayerHotkeys({
-  videoRef,
+  engine,
   playback,
   currentTime,
   following,
@@ -180,9 +181,9 @@ export function usePlayerHotkeys({
         onToggleSubtitles();
       } else if (lower === "s") {
         const seg = findActiveSegment(playback?.segments, currentTime);
-        if (seg && videoRef.current && !following) {
+        if (seg && !following) {
           event.preventDefault();
-          seekPastSegment(videoRef.current, seg);
+          seekPastSegment(engine, seg);
           onRevealHud();
         }
       } else if (lower === "v") {
@@ -197,7 +198,7 @@ export function usePlayerHotkeys({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     modalOpen,
-    videoRef,
+    engine,
     playback,
     currentTime,
     following,

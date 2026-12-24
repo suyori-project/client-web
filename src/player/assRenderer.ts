@@ -9,6 +9,15 @@ export interface ExternalAssClock {
   subscribeTime: (cb: (seconds: number) => void) => () => void;
 }
 
+export interface AssRenderTarget {
+  mountOverlayCanvas: (canvas: HTMLCanvasElement) => () => void;
+  getTimeSeconds: () => number;
+  getVideoSize: () => { width: number; height: number };
+  subscribeTime: (cb: () => void) => () => void;
+  subscribeSeeked: (cb: () => void) => () => void;
+  getNativeVideoElement?: () => HTMLVideoElement | null;
+}
+
 export function supportsStyledSubtitles(): boolean {
   return (
     typeof Worker !== "undefined" &&
@@ -40,10 +49,16 @@ async function loadFonts(urls: string[], signal: AbortSignal) {
   return fonts;
 }
 
+function isVideoElement(
+  target: HTMLVideoElement | AssRenderTarget,
+): target is HTMLVideoElement {
+  return typeof HTMLVideoElement !== "undefined" && target instanceof HTMLVideoElement;
+}
+
 /** A transferred canvas can be used only once. Each selection owns one
  * worker and one overlay, even if it is cancelled during initialization. */
 export async function mountAss(
-  video: HTMLVideoElement,
+  target: HTMLVideoElement | AssRenderTarget,
   subContent: string,
   fontUrls: string[],
   signal: AbortSignal,
@@ -64,6 +79,10 @@ export async function mountAss(
 
   const delaySeconds = options?.delaySeconds ?? 0;
   const externalClock = options?.externalClock;
+  const nativeVideo = isVideoElement(target)
+    ? target
+    : (target.getNativeVideoElement?.() ?? null);
+  const useExternalClock = Boolean(externalClock) || !nativeVideo;
 
   const canvas = document.createElement("canvas");
   canvas.dataset.testid = "ass-overlay";
@@ -85,18 +104,23 @@ export async function mountAss(
   });
   let closed = false;
   let initialized = false;
+  let unmountCanvas: (() => void) | undefined;
   let unsubscribeCues: (() => void) | undefined;
   let unsubscribeClock: (() => void) | undefined;
+  let unsubscribeSeek: (() => void) | undefined;
   let resizeObserver: ResizeObserver | undefined;
   const startupTimer = window.setTimeout(fail, 15_000);
 
   function readSize() {
     if (externalClock) return externalClock.getVideoSize();
-    return { width: video.videoWidth, height: video.videoHeight };
+    if (!isVideoElement(target)) return target.getVideoSize();
+    return { width: target.videoWidth, height: target.videoHeight };
   }
 
   function readTime() {
-    return externalClock ? externalClock.getTimeSeconds() : video.currentTime;
+    if (externalClock) return externalClock.getTimeSeconds();
+    if (!isVideoElement(target)) return target.getTimeSeconds();
+    return target.currentTime;
   }
 
   function onVideoEvent() {
@@ -108,13 +132,15 @@ export async function mountAss(
     closed = true;
     unsubscribeCues?.();
     unsubscribeClock?.();
+    unsubscribeSeek?.();
     resizeObserver?.disconnect();
     window.clearTimeout(startupTimer);
     signal.removeEventListener("abort", close);
-    video.removeEventListener("loadeddata", onVideoEvent);
-    video.removeEventListener("seeked", onVideoEvent);
+    nativeVideo?.removeEventListener("loadeddata", onVideoEvent);
+    nativeVideo?.removeEventListener("seeked", onVideoEvent);
     renderer._worker.removeEventListener("error", fail);
-    canvas.remove();
+    if (unmountCanvas) unmountCanvas();
+    else canvas.remove();
     void renderer.destroy().catch(() => {});
     // destroy() awaits ready, which never resolves if a worker script fails.
     if (!initialized) renderer._worker.terminate();
@@ -175,18 +201,31 @@ export async function mountAss(
     await renderer.ready;
     if (closed) return;
     initialized = true;
-    video.insertAdjacentElement("afterend", canvas);
-    if (externalClock) {
-      unsubscribeClock = externalClock.subscribeTime(() => repaint(false));
-      if (typeof ResizeObserver !== "undefined" && video.parentElement) {
-        resizeObserver = new ResizeObserver(() => repaint(true));
-        resizeObserver.observe(video.parentElement);
-      }
+    if (isVideoElement(target)) {
+      target.insertAdjacentElement("afterend", canvas);
+      unmountCanvas = () => canvas.remove();
     } else {
-      await renderer.setVideo(video);
+      unmountCanvas = target.mountOverlayCanvas(canvas);
+    }
+
+    if (useExternalClock) {
+      unsubscribeClock = externalClock
+        ? externalClock.subscribeTime(() => repaint(false))
+        : !isVideoElement(target)
+          ? target.subscribeTime(() => repaint(false))
+          : undefined;
+      unsubscribeSeek = !isVideoElement(target)
+        ? target.subscribeSeeked(() => repaint(true))
+        : undefined;
+      if (typeof ResizeObserver !== "undefined" && canvas.parentElement) {
+        resizeObserver = new ResizeObserver(() => repaint(true));
+        resizeObserver.observe(canvas.parentElement);
+      }
+    } else if (nativeVideo) {
+      await renderer.setVideo(nativeVideo);
       if (closed) return;
-      video.addEventListener("loadeddata", onVideoEvent);
-      video.addEventListener("seeked", onVideoEvent);
+      nativeVideo.addEventListener("loadeddata", onVideoEvent);
+      nativeVideo.addEventListener("seeked", onVideoEvent);
     }
     unsubscribeCues = embedded?.subscribe(({ data, start, duration }) => {
       void renderer.renderer

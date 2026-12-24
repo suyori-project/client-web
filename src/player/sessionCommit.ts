@@ -1,6 +1,10 @@
-import type { ResolvePlaybackResponse } from "../api/types.ts";
+import type {
+  ChapterMark,
+  MediaStreamDescriptor,
+  ResolvePlaybackResponse,
+  SubtitleTrack,
+} from "../api/types.ts";
 import { probeBrowserCapabilities, type RendererMode } from "./capabilities.ts";
-import { prepareMatroska } from "./matroska/pipeline.ts";
 import { isMatroska } from "./sessionHelpers.ts";
 
 export interface PreparedStream {
@@ -10,9 +14,19 @@ export interface PreparedStream {
   rawStreamUrl: string;
 }
 
+export type PrepareMseMatroskaFn = (
+  stream: MediaStreamDescriptor,
+  signal: AbortSignal,
+  onFailure: () => void,
+) => Promise<{
+  url: string;
+  chapters: ChapterMark[];
+  subtitles: SubtitleTrack[];
+}>;
+
 export async function preparePlaybackStream(
   result: ResolvePlaybackResponse,
-  video: HTMLVideoElement | null,
+  prepareMseMatroska: PrepareMseMatroskaFn | null,
   demuxFailed: boolean,
   signal: AbortSignal,
   onDemuxError: () => void,
@@ -49,7 +63,11 @@ export async function preparePlaybackStream(
     };
   }
 
-  if (!video || demuxFailed || !capabilities.directContainers.includes("mkv")) {
+  if (
+    !prepareMseMatroska ||
+    demuxFailed ||
+    !capabilities.directContainers.includes("mkv")
+  ) {
     throw new Error("No compatible stream is available.");
   }
   if (
@@ -58,7 +76,7 @@ export async function preparePlaybackStream(
   ) {
     throw new Error("Unsupported video codec.");
   }
-  const local = await prepareMatroska(stream, video, signal, onDemuxError);
+  const local = await prepareMseMatroska(stream, signal, onDemuxError);
   signal.throwIfAborted();
   return {
     demuxed: true,
@@ -77,13 +95,22 @@ export function pickMatchingSubtitleId(
   previousId: string,
   previous: ResolvePlaybackResponse | undefined,
   next: ResolvePlaybackResponse,
+  previousTrack?: SubtitleTrack | null,
 ): string {
   if (previous && !previousId) return "";
-  const old = previous?.subtitles?.find((t) => t.trackId === previousId);
-  const matching =
-    old &&
-    next.subtitles?.find(
+  const old =
+    previousTrack ??
+    previous?.subtitles?.find((t) => t.trackId === previousId);
+  const nextSubs = next.subtitles ?? [];
+  if (old) {
+    const exact = nextSubs.find(
       (t) => t.language === old.language && t.format === old.format,
     );
-  return matching?.trackId ?? next.subtitles?.[0]?.trackId ?? "";
+    if (exact) return exact.trackId;
+    if (old.language) {
+      const byLang = nextSubs.find((t) => t.language === old.language);
+      if (byLang) return byLang.trackId;
+    }
+  }
+  return nextSubs[0]?.trackId ?? "";
 }

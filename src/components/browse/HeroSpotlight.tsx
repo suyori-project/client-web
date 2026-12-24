@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { CanonicalMedia } from "../../api/types.ts";
 import { SmartImage } from "../../ui/ArtworkFallback.tsx";
 import {
@@ -24,7 +24,7 @@ export interface HeroSpotlightProps {
   onOpenDetails: (media: CanonicalMedia) => void;
 }
 
-export function HeroSpotlight({
+export const HeroSpotlight = memo(function HeroSpotlight({
   items,
   alwaysChoose = false,
   onPlay,
@@ -239,4 +239,4 @@ export function HeroSpotlight({
       </div>
     </section>
   );
-}
+});

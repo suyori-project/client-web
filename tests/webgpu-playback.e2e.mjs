@@ -404,17 +404,69 @@ async function startHarnessServer({ hevcMkvPath, fallbackMp4Path }) {
           relations: [],
         });
       }
+      if (pathname.endsWith("/ListPlaybackOptions")) {
+        const useMp4 = state.streamKind === "fallback-mp4";
+        return sendJson({
+          options: useMp4
+            ? [
+                {
+                  optionId: "opt-mp4",
+                  releaseTitle: "Fallback H.264 Primary",
+                  height: 360,
+                  videoCodec: "h264",
+                  audioCodec: "aac",
+                  availability: "AVAILABILITY_STATE_INSTANT_CACHED",
+                  predictedMode: "DELIVERY_MODE_DIRECT_STREAM",
+                },
+                {
+                  optionId: "opt-mp4-alt",
+                  releaseTitle: "Fallback H.264 Alternate",
+                  height: 360,
+                  videoCodec: "h264",
+                  audioCodec: "aac",
+                  availability: "AVAILABILITY_STATE_INSTANT_CACHED",
+                  predictedMode: "DELIVERY_MODE_DIRECT_STREAM",
+                },
+              ]
+            : [
+                {
+                  optionId: "opt-hevc10",
+                  releaseTitle: "HEVC 10-bit FLAC Primary",
+                  height: 360,
+                  videoCodec: "hevc",
+                  audioCodec: "flac",
+                  availability: "AVAILABILITY_STATE_INSTANT_CACHED",
+                  predictedMode: "DELIVERY_MODE_DIRECT_STREAM",
+                },
+                {
+                  optionId: "opt-hevc10-alt",
+                  releaseTitle: "HEVC 10-bit FLAC Alternate",
+                  height: 360,
+                  videoCodec: "hevc",
+                  audioCodec: "flac",
+                  availability: "AVAILABILITY_STATE_INSTANT_CACHED",
+                  predictedMode: "DELIVERY_MODE_DIRECT_STREAM",
+                },
+              ],
+        });
+      }
       if (pathname.endsWith("/ResolvePlayback")) {
         state.resolveRequests.push(body);
         const useMp4 =
           state.streamKind === "fallback-mp4" || !body.client?.supportsWebgpu;
+        const selectedOptionId =
+          body.preferredOptionId || (useMp4 ? "opt-mp4" : "opt-hevc10");
+        const seq = state.resolveRequests.length;
         const streamUrl = useMp4
-          ? "/media/streams/fallback-mp4-ticket-01?exp=9999999999&sig=test"
-          : "/media/streams/hevc10-flac-ticket-01?exp=9999999999&sig=test";
+          ? `/media/streams/fallback-mp4-ticket-${seq}?exp=9999999999&sig=test`
+          : `/media/streams/hevc10-flac-ticket-${seq}?exp=9999999999&sig=test`;
         return sendJson({
-          selectedOptionId: useMp4 ? "opt-mp4" : "opt-hevc10",
+          selectedOptionId,
+          segments: [
+            { kind: "MEDIA_SEGMENT_KIND_INTRO", startSeconds: 0, endSeconds: 3 },
+          ],
           primaryStream: {
-            sessionId: useMp4 ? "sess-mp4-1" : "sess-hevc10-1",
+            sessionId: `${useMp4 ? "sess-mp4" : "sess-hevc10"}-${seq}`,
             deliveryMode: "DELIVERY_MODE_DIRECT_STREAM",
             streamUrl,
             container: useMp4 ? "mp4" : "mkv",
@@ -426,13 +478,13 @@ async function startHarnessServer({ hevcMkvPath, fallbackMp4Path }) {
             supportsByteRange: true,
           },
           trace: {
-            traceId: "trace-e2e-1",
+            traceId: `trace-e2e-${seq}`,
             selectedMode: "DELIVERY_MODE_DIRECT_STREAM",
             selectedSourcePluginId: "source_generic",
             decisions: [
               {
                 step: "negotiate",
-                candidateId: useMp4 ? "opt-mp4" : "opt-hevc10",
+                candidateId: selectedOptionId,
                 outcome: "selected",
                 reason: useMp4
                   ? "Direct HTML5 stream via /media/"
@@ -656,16 +708,68 @@ test(
     assert.equal(await playerEl.getAttribute("data-engine"), "webgpu");
     await page.getByLabel("Close tracks").click();
 
-    // Verify seeking works under simulated slow-network latency (120ms range delay).
-    harness.state.delayMs = 120;
+    // Verify Skip Intro via 'S' hotkey works during active WebGPU playback (with <video> hidden).
+    await page.mouse.move(640, 360);
     const timeline = page.getByRole("slider", { name: /Seek/i });
     const box = await timeline.boundingBox();
     assert.ok(box, "Timeline slider must be visible for seek verification");
+    // Seek into the [0, 3] intro segment first.
+    await page.mouse.click(box.x + box.width * 0.15, box.y + box.height / 2);
+    await page.waitForTimeout(400);
+    await page.keyboard.press("s");
+    await page.waitForTimeout(500);
+    const afterSkipReadout = await page.getByTestId("player-time").textContent();
+    assert.match(
+      afterSkipReadout ?? "",
+      /00:0[3-6]/,
+      `Expected 'S' hotkey to skip intro past 00:03 in WebGPU mode, got: ${afterSkipReadout}`,
+    );
+
+    // Verify seeking works under simulated slow-network latency (120ms range delay).
+    harness.state.delayMs = 120;
     await page.mouse.click(box.x + box.width * 0.55, box.y + box.height / 2);
     await page.waitForTimeout(800);
     const timeReadout = await page.getByTestId("player-time").textContent();
     assert.match(timeReadout ?? "", /00:0[2-5]/, `Expected seek to advance playback time, got: ${timeReadout}`);
     harness.state.delayMs = 0;
+
+    // Verify switching versions while paused at a non-zero position preserves position, paused state, and rate on WebGPU!
+    await page.mouse.move(640, 360);
+    await page.getByTestId("player-settings-button").click();
+    await page.getByRole("button", { name: "1.25×" }).click();
+    await page.getByLabel("Close settings").click();
+    // Seek to ~2.5s and pause before opening Versions.
+    await page.mouse.click(box.x + box.width * 0.42, box.y + box.height / 2);
+    await page.waitForTimeout(400);
+    await page.getByTestId("player-play-toggle").click();
+    await page.waitForTimeout(300);
+    assert.equal(
+      await page.getByTestId("player-play-toggle").getAttribute("aria-label"),
+      "Play",
+      "Expected player to be paused before switching WebGPU versions",
+    );
+    await page.getByTestId("player-versions-button").click();
+    await page.getByTestId("stream-option-row").nth(1).click();
+    await page.waitForFunction(
+      () => {
+        const el = document.querySelector('[data-testid="cinema-player"]');
+        return el?.getAttribute("data-engine") === "webgpu" && Boolean(el?.getAttribute("data-webgpu-route"));
+      },
+      null,
+      { timeout: 20_000 },
+    );
+    await page.waitForTimeout(600);
+    assert.equal(
+      await page.getByTestId("player-play-toggle").getAttribute("aria-label"),
+      "Play",
+      "Expected WebGPU version switch while paused to stay paused",
+    );
+    const pausedSwitchTime = await page.getByTestId("player-time").textContent();
+    assert.match(
+      pausedSwitchTime ?? "",
+      /00:0[2-4]/,
+      `Expected WebGPU paused version switch to preserve non-zero position, got: ${pausedSwitchTime}`,
+    );
 
     // Verify 100% same-origin /media/ streaming and ZERO worker-ffmpeg transforms!
     assert.equal(
@@ -724,6 +828,46 @@ test(
       1,
       "Expected exactly one ResolvePlayback call in HTML5 fallback mode (zero retry loops).",
     );
+
+    // Verify paused version switch at non-zero position preserves position, paused state, and rate on HTML5!
+    await fallbackPage.evaluate(() => {
+      const video = document.querySelector('[data-testid="player-video"]');
+      if (video instanceof HTMLVideoElement) {
+        video.playbackRate = 1.5;
+        video.currentTime = 2.6;
+        video.pause();
+      }
+    });
+    await fallbackPage.waitForTimeout(200);
+    await fallbackPage.mouse.move(640, 360);
+    await fallbackPage.getByTestId("player-versions-button").click();
+    await fallbackPage.getByTestId("stream-option-row").nth(1).click();
+    await fallbackPage.waitForFunction(
+      () => {
+        const video = document.querySelector('[data-testid="player-video"]');
+        return (
+          video instanceof HTMLVideoElement &&
+          video.src.includes("fallback-mp4-ticket-") &&
+          video.readyState >= 1
+        );
+      },
+      null,
+      { timeout: 15_000 },
+    );
+    await fallbackPage.waitForTimeout(300);
+    const html5AfterSwitch = await fallbackPage.evaluate(() => {
+      const video = document.querySelector('[data-testid="player-video"]');
+      return video instanceof HTMLVideoElement
+        ? { paused: video.paused, time: video.currentTime, rate: video.playbackRate }
+        : null;
+    });
+    assert.ok(html5AfterSwitch, "Expected HTML5 video element after version switch");
+    assert.equal(html5AfterSwitch.paused, true, "Expected HTML5 version switch while paused to stay paused");
+    assert.ok(
+      html5AfterSwitch.time >= 2.0 && html5AfterSwitch.time <= 3.5,
+      `Expected HTML5 version switch to preserve position (~2.6s), got ${html5AfterSwitch.time}`,
+    );
+    assert.equal(html5AfterSwitch.rate, 1.5, "Expected HTML5 version switch to preserve playback rate");
     await fallbackCtx.close();
   },
 );

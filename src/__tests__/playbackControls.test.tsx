@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SuyoriConnectClient } from "../api/connectClient.ts";
 import { InlineLibraryBar } from "../components/detail/InlineLibraryBar.tsx";
 import { SkipSegment } from "../components/SkipSegment.tsx";
+import { Html5PlaybackEngine } from "../player/engine/Html5PlaybackEngine.ts";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -96,6 +97,8 @@ describe("profile playback and library controls", () => {
 
   it("skips only enabled segments during play and allows a deliberate rewind", async () => {
     const video = document.createElement("video");
+    const engine = new Html5PlaybackEngine();
+    engine.bindVideoElement(video);
     const segments = [
       {
         kind: "MEDIA_SEGMENT_KIND_INTRO" as const,
@@ -121,7 +124,7 @@ describe("profile playback and library controls", () => {
         root.render(
           <SkipSegment
             currentTime={seconds}
-            videoRef={{ current: video }}
+            engine={engine}
             segments={segments}
             preferences={preferences}
           />,

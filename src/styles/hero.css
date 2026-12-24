@@ -18,6 +18,7 @@
   overflow: hidden;
   background: var(--suyori-canvas-subtle);
   border-radius: 0;
+  contain: layout style paint;
 }
 
 .hero-backdrop-img {

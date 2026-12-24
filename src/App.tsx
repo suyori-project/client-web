@@ -128,12 +128,14 @@ function Viewer({
   }, [settingsOpen, refreshProfiles]);
 
   const pendingScrollRestore = useRef<number | null>(null);
+  const [restoringFromDetail, setRestoringFromDetail] = useState(false);
   const profileId = activeProfile?.profileId;
 
   const returnFromDetail = useCallback(() => {
     if (profileId) {
       pendingScrollRestore.current = viewCache.getScroll(profileId, lastNav);
     }
+    setRestoringFromDetail(true);
     navigate(lastNav, true);
   }, [lastNav, navigate, profileId]);
 
@@ -168,15 +170,19 @@ function Viewer({
   }, [settingsOpen, playback.versionsTarget, route, selectedMedia, lastNav, profileId, returnFromDetail, setRoute, setLastNav]);
 
   // Poster / card click ALWAYS opens Title Details (never auto-plays).
-  const openTitleDetails = (media: CanonicalMedia) => {
-    if (profileId && route !== "detail" && route !== "player") {
-      viewCache.setScroll(profileId, route, window.scrollY);
-    }
-    playback.clearSelectedOptionId();
-    setRoute("detail");
-    void detail.load(media);
-    window.scrollTo({ top: 0 });
-  };
+  const openTitleDetails = useCallback(
+    (media: CanonicalMedia) => {
+      if (profileId && route !== "detail" && route !== "player") {
+        viewCache.setScroll(profileId, route, window.scrollY);
+      }
+      setRestoringFromDetail(false);
+      playback.clearSelectedOptionId();
+      setRoute("detail");
+      void detail.load(media);
+      window.scrollTo({ top: 0 });
+    },
+    [profileId, route, playback, setRoute, detail],
+  );
 
   useLayoutEffect(() => {
     if (route === "detail" || route === "player") return;
@@ -258,6 +264,7 @@ function Viewer({
               profileId={activeProfile.profileId}
               placement={domainPlacement(activeRoute)}
               alwaysChoose={alwaysChoose}
+              deferRefresh={restoringFromDetail}
               onSelectMedia={openTitleDetails}
               onPlayMedia={(media) => void playback.startPlayback(media)}
               onOpenVersions={(media) => playback.openVersions(media)}

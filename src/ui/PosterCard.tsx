@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { CanonicalMedia } from "../api/types.ts";
 import { StatusDot } from "./ActionPill.tsx";
 import { SmartImage } from "./ArtworkFallback.tsx";
@@ -15,7 +16,7 @@ export interface PosterCardProps {
   showProgressScore?: boolean;
 }
 
-export function PosterCard({
+export const PosterCard = memo(function PosterCard({
   media,
   onSelect,
   showProgressScore = false,
@@ -99,4 +100,4 @@ export function PosterCard({
       </div>
     </button>
   );
-}
+});
