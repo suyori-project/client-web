@@ -200,7 +200,10 @@ export function PlayerOverlays({
     Boolean(needsUserGesture) &&
     !spinnerVisible &&
     !isCaching &&
-    !hasBlockingState;
+    !hasBlockingState &&
+    !activePopover &&
+    !versionsOpen &&
+    !externalModalOpen;
 
   return (
     <>

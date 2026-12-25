@@ -351,7 +351,7 @@ export function PlayerView({
         hudVisible={hudVisible}
         timelineHovering={timelineHovering}
         playing={ui.playing}
-        currentTime={ui.currentTime}
+        currentTime={ctrl.displayedTime}
         duration={ui.duration}
         bufferedEnd={ui.bufferedEnd}
         playbackRate={ui.playbackRate}

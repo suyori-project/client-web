@@ -69,6 +69,9 @@ export class Html5PlaybackEngine
   private _framesPresented = 0;
 
   get currentTime(): number {
+    if (this.hasUnappliedResumeStart(this.video)) {
+      return this.pendingStart!.startSeconds;
+    }
     const el = this.video;
     return el && Number.isFinite(el.currentTime) ? el.currentTime : this._currentTime;
   }
@@ -140,8 +143,15 @@ export class Html5PlaybackEngine
     this.detachListeners = attachHtml5VideoListeners(el, {
       isActive: () => this.active,
       onTimeUpdate: (currentTime, bufferedEnd) => {
-        this._currentTime = currentTime;
         this._bufferedEnd = bufferedEnd;
+        if (this.hasUnappliedResumeStart(el) && currentTime === 0) {
+          this.emit("timeupdate", {
+            currentTime: this.pendingStart!.startSeconds,
+            bufferedEnd,
+          });
+          return;
+        }
+        this._currentTime = currentTime;
         if (this._hasPresented) this._framesPresented += 1;
         this.emit("timeupdate", { currentTime, bufferedEnd });
       },
@@ -210,7 +220,6 @@ export class Html5PlaybackEngine
         if (
           !this._ready &&
           this.pendingStart &&
-          !this.pendingStart.paused &&
           !this.lastStreamUrl.startsWith("blob:") &&
           el.readyState === 0 &&
           el.networkState <= HTML5_NETWORK_IDLE
@@ -299,10 +308,30 @@ export class Html5PlaybackEngine
   }
 
   async play(): Promise<void> {
-    if (!this.video) return;
+    const el = this.video;
+    if (!el) return;
     this.clearStartupIdleTimer();
-    this._needsUserGesture = false;
-    await this.video.play();
+    const seq = this.loadSeq;
+    const hadNeedsGesture = this._needsUserGesture;
+    if (this.pendingStart) this.pendingStart.paused = false;
+    if (hadNeedsGesture) {
+      this._needsUserGesture = false;
+      this.emitState();
+    }
+    try {
+      await el.play();
+    } catch (err) {
+      if (this.video === el && this.active && seq === this.loadSeq && el.paused) {
+        const isStuckPreMetadataAbort =
+          el.readyState === 0 && el.networkState <= HTML5_NETWORK_IDLE;
+        if (!isAbortPlayError(err) || isStuckPreMetadataAbort) {
+          this._needsUserGesture = true;
+          this._buffering = false;
+          this.emitState();
+        }
+      }
+      throw err;
+    }
   }
 
   pause(): void {
@@ -318,6 +347,7 @@ export class Html5PlaybackEngine
       const seq = this.loadSeq;
       const shouldBuffer =
         this._needsUserGesture || !this._ready || el.readyState < 3;
+      if (this.pendingStart) this.pendingStart.paused = false;
       this._needsUserGesture = false;
       if (shouldBuffer) this._buffering = true;
       this.emitState();
@@ -378,9 +408,22 @@ export class Html5PlaybackEngine
 
   captureSnapshot(): PlaybackSnapshot {
     const el = this.video;
+    const preMetadataPending = !this._ready ? this.pendingStart : null;
+    const time = this.hasUnappliedResumeStart(el)
+      ? this.pendingStart!.startSeconds
+      : el && Number.isFinite(el.currentTime)
+        ? el.currentTime
+        : this._currentTime;
+    const paused = preMetadataPending
+      ? preMetadataPending.paused
+      : this._needsUserGesture
+        ? false
+        : el
+          ? el.paused || el.ended
+          : !this._playing;
     return {
-      time: el && Number.isFinite(el.currentTime) ? el.currentTime : this._currentTime,
-      paused: el ? el.paused || el.ended : !this._playing,
+      time,
+      paused,
       rate:
         el && Number.isFinite(el.playbackRate) && el.playbackRate > 0
           ? el.playbackRate
@@ -415,6 +458,14 @@ export class Html5PlaybackEngine
     this._needsUserGesture = false;
     this.clearListeners();
     this.video = null;
+  }
+
+  private hasUnappliedResumeStart(el: HTMLVideoElement | null): boolean {
+    if (this._ready || !this.pendingStart || this.pendingStart.startSeconds <= 0) {
+      return false;
+    }
+    const elTime = el && Number.isFinite(el.currentTime) ? el.currentTime : 0;
+    return elTime === 0;
   }
 
   private clearStartupIdleTimer(): void {
@@ -458,7 +509,6 @@ export class Html5PlaybackEngine
       !this._ready &&
       !this._needsUserGesture &&
       this.pendingStart &&
-      !this.pendingStart.paused &&
       Boolean(attrSrc) &&
       !isBlob
     ) {
@@ -470,8 +520,7 @@ export class Html5PlaybackEngine
           this.video !== el ||
           seq !== this.loadSeq ||
           this._ready ||
-          !this.pendingStart ||
-          this.pendingStart.paused
+          !this.pendingStart
         ) {
           return;
         }
@@ -508,7 +557,11 @@ export class Html5PlaybackEngine
       void playResult.catch((err) => {
         if (this.video !== el || !this.active || seq !== this.loadSeq) return;
         if (el.paused) {
-          if (!isAbortPlayError(err)) this._needsUserGesture = true;
+          const isStuckPreMetadataAbort =
+            el.readyState === 0 && el.networkState <= HTML5_NETWORK_IDLE;
+          if (!isAbortPlayError(err) || isStuckPreMetadataAbort) {
+            this._needsUserGesture = true;
+          }
           this._buffering = false;
           this.emitState();
         }

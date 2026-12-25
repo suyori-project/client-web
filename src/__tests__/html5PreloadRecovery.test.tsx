@@ -491,7 +491,7 @@ describe("Mobile HTML5 preload, suspend & autoplay recovery (M16)", () => {
     ).toBe("Pause");
   });
 
-  it("restores tap-to-play if gesture play() rejects with NotAllowedError, but ignores AbortError", async () => {
+  it("restores tap-to-play on NotAllowedError or same-loadSeq AbortError at readyState=0, ignores post-metadata AbortError, and syncs state in play()", async () => {
     const engine = new Html5PlaybackEngine();
     const video = document.createElement("video");
     video.setAttribute("src", "/media/streams/retry-gesture.mp4");
@@ -505,14 +505,16 @@ describe("Mobile HTML5 preload, suspend & autoplay recovery (M16)", () => {
     const playSpy = vi
       .spyOn(video, "play")
       .mockRejectedValueOnce(new DOMException("Blocked", "NotAllowedError"))
-      .mockRejectedValueOnce(new DOMException("Interrupted", "AbortError"));
+      .mockRejectedValueOnce(new DOMException("Interrupted at idle", "AbortError"))
+      .mockRejectedValueOnce(new DOMException("Blocked in play()", "NotAllowedError"))
+      .mockRejectedValueOnce(new DOMException("Interrupted after load", "AbortError"));
     engine.bindVideoElement(video);
     engine.prepareLoad(makeLoadRequest({ streamUrl: "/media/streams/retry-gesture.mp4" }));
 
     video.dispatchEvent(new Event("suspend"));
     expect(engine.needsUserGesture).toBe(true);
 
-    // First tap rejects with NotAllowedError -> restores needsUserGesture = true, buffering = false.
+    // 1. NotAllowedError -> restores needsUserGesture = true, buffering = false.
     engine.togglePlay();
     expect(engine.needsUserGesture).toBe(false);
     expect(engine.buffering).toBe(true);
@@ -521,14 +523,202 @@ describe("Mobile HTML5 preload, suspend & autoplay recovery (M16)", () => {
     expect(engine.needsUserGesture).toBe(true);
     expect(engine.buffering).toBe(false);
 
-    // Second tap rejects with AbortError -> clears buffering without forcing needsUserGesture back on.
+    // 2. Same-loadSeq AbortError while still stuck at readyState=0 && NETWORK_IDLE ->
+    //    restores needsUserGesture = true (never leaves engineOpening spinning forever).
     engine.togglePlay();
     await Promise.resolve();
     expect(playSpy).toHaveBeenCalledTimes(2);
+    expect(engine.needsUserGesture).toBe(true);
+    expect(engine.buffering).toBe(false);
+
+    // 3. Direct engine.play() emits statechange when clearing needsUserGesture and restores & rethrows on rejection.
+    const stateEvents: boolean[] = [];
+    engine.on("statechange", (s) => stateEvents.push(s.needsUserGesture));
+    await expect(engine.play()).rejects.toThrow("Blocked in play()");
+    expect(playSpy).toHaveBeenCalledTimes(3);
+    expect(stateEvents).toEqual([false, true]);
+    expect(engine.needsUserGesture).toBe(true);
+    expect(engine.buffering).toBe(false);
+
+    // 4. Post-metadata AbortError (readyState >= 1) -> clears buffering without forcing needsUserGesture back on.
+    setVideoMediaProps(video, { readyState: 3, duration: 1440, paused: true });
+    engine.togglePlay();
+    await Promise.resolve();
+    expect(playSpy).toHaveBeenCalledTimes(4);
     expect(engine.needsUserGesture).toBe(false);
     expect(engine.buffering).toBe(false);
 
     engine.destroy();
+  });
+
+  it("preserves pre-metadata currentTime=809 across progress events, captureSnapshot(), version switch, and paused-preload suspend", async () => {
+    vi.useFakeTimers();
+    const resolveSpy = vi
+      .spyOn(client.playback, "resolvePlayback")
+      .mockResolvedValueOnce(makePlayback("switch-v1"))
+      .mockResolvedValueOnce(makePlayback("switch-v2"));
+    vi.spyOn(client.playback, "listPlaybackOptions").mockResolvedValue({
+      options: [
+        {
+          optionId: "opt-switch-v1",
+          releaseTitle: "Release V1 1080p",
+          availability: "AVAILABILITY_STATE_INSTANT_CACHED",
+          videoCodec: "h264",
+          audioCodec: "aac",
+          height: 1080,
+        },
+        {
+          optionId: "opt-switch-v2",
+          releaseTitle: "Release V2 720p",
+          availability: "AVAILABILITY_STATE_INSTANT_CACHED",
+          videoCodec: "h264",
+          audioCodec: "aac",
+          height: 720,
+        },
+      ],
+    });
+
+    await act(async () => {
+      root.render(
+        <PlayerView
+          client={client}
+          profileId="p1"
+          media={media}
+          episode={episode}
+          resumePositionSeconds={809}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const video = host.querySelector<HTMLVideoElement>('[data-testid="player-video"]')!;
+    setVideoMediaProps(video, {
+      readyState: 0,
+      networkState: 1,
+      duration: Number.NaN,
+      paused: true,
+    });
+    video.currentTime = 0;
+
+    // Pre-metadata progress event must NOT overwrite 13:29 (809s) back to 00:00!
+    await act(async () => {
+      video.dispatchEvent(new Event("progress"));
+    });
+    expect(host.querySelector('[data-testid="player-time"]')?.textContent).toBe(
+      "13:29 / --:--",
+    );
+
+    // Preload withheld -> enters Tap-to-Play cleanly.
+    await act(async () => {
+      video.dispatchEvent(new Event("suspend"));
+    });
+    expect(host.querySelector('[data-testid="player-tap-to-play"]')).not.toBeNull();
+
+    // Opening Settings / Tracks / Versions hides tap-to-play; closing restores it.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-settings-button"]')!.click();
+    });
+    expect(host.querySelector('[data-testid="player-tap-to-play"]')).toBeNull();
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-settings-button"]')!.click();
+    });
+    expect(host.querySelector('[data-testid="player-tap-to-play"]')).not.toBeNull();
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-tracks-button"]')!.click();
+    });
+    expect(host.querySelector('[data-testid="player-tap-to-play"]')).toBeNull();
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-tracks-button"]')!.click();
+    });
+    expect(host.querySelector('[data-testid="player-tap-to-play"]')).not.toBeNull();
+
+    // Opening Versions modal hides tap-to-play and preserves "Resume from 13:29" even after pre-metadata progress!
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-versions-button"]')!.click();
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[data-testid="player-tap-to-play"]')).toBeNull();
+    expect(host.textContent).toContain("13:29");
+
+    // Pick V2 -> snapshot preserves time=809 & paused=false (play intent), NOT reset to 0 or paused=true!
+    await act(async () => {
+      host.querySelectorAll<HTMLButtonElement>('[data-testid="stream-option-row"]')[1]!.click();
+      await Promise.resolve();
+    });
+    expect(resolveSpy).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[data-testid="player-time"]')?.textContent).toBe(
+      "13:29 / --:--",
+    );
+
+    // Even if V2 also suspends at readyState=0, tap-to-play renders and 1 tap loads & resumes at 809s.
+    const playSpy = vi.spyOn(video, "play").mockImplementation(async () => {
+      setVideoMediaProps(video, { paused: false });
+      video.dispatchEvent(new Event("play"));
+    });
+    await act(async () => {
+      video.dispatchEvent(new Event("suspend"));
+    });
+    expect(host.querySelector('[data-testid="player-tap-to-play"]')).not.toBeNull();
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-tap-to-play"]')!.click();
+    });
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    setVideoMediaProps(video, { readyState: 1, duration: 1440 });
+    await act(async () => {
+      video.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(video.currentTime).toBe(809);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // Unit-level verification of captureSnapshot() and paused-preload suspend recovery on Html5PlaybackEngine:
+    const eng = new Html5PlaybackEngine();
+    const v = document.createElement("video");
+    v.setAttribute("src", "/media/streams/paused-suspend.mp4");
+    setVideoMediaProps(v, { readyState: 0, networkState: 1, paused: true, duration: Number.NaN });
+    v.currentTime = 0;
+    vi.spyOn(v, "load").mockImplementation(() => {});
+    const vPlaySpy = vi.spyOn(v, "play").mockImplementation(async () => {
+      setVideoMediaProps(v, { paused: false });
+      v.dispatchEvent(new Event("play"));
+    });
+    const vPauseSpy = vi.spyOn(v, "pause").mockImplementation(() => {});
+    eng.bindVideoElement(v);
+
+    // Autoplay load -> pre-metadata progress + suspend -> snapshot keeps time=809 & paused=false.
+    eng.prepareLoad(makeLoadRequest({ streamUrl: "/media/streams/paused-suspend.mp4", startSeconds: 809, paused: false }));
+    v.dispatchEvent(new Event("progress"));
+    expect(eng.currentTime).toBe(809);
+    v.dispatchEvent(new Event("suspend"));
+    expect(eng.needsUserGesture).toBe(true);
+    expect(eng.captureSnapshot()).toMatchObject({ time: 809, paused: false });
+
+    // Paused load -> suspend at readyState=0 -> ALSO sets needsUserGesture=true (no deadlock!),
+    // and tapping togglePlay() clears pendingStart.paused so loadedmetadata plays instead of re-pausing!
+    eng.prepareLoad(makeLoadRequest({ streamUrl: "/media/streams/paused-suspend.mp4", startSeconds: 600, paused: true }));
+    expect(eng.currentTime).toBe(600);
+    expect(eng.captureSnapshot()).toMatchObject({ time: 600, paused: true });
+    v.dispatchEvent(new Event("suspend"));
+    expect(eng.needsUserGesture).toBe(true);
+    expect(eng.buffering).toBe(false);
+
+    eng.togglePlay();
+    expect(vPlaySpy).toHaveBeenCalledTimes(1);
+    setVideoMediaProps(v, { readyState: 1, duration: 1440 });
+    v.dispatchEvent(new Event("loadedmetadata"));
+    expect(v.currentTime).toBe(600);
+    expect(vPauseSpy).not.toHaveBeenCalled();
+
+    // Paused load silent cellular refusal (2.5s timer) also enters needsUserGesture=true.
+    setVideoMediaProps(v, { readyState: 0, networkState: 1, paused: true, duration: Number.NaN });
+    eng.prepareLoad(makeLoadRequest({ streamUrl: "/media/streams/paused-idle.mp4", startSeconds: 300, paused: true }));
+    vi.advanceTimersByTime(2_600);
+    expect(eng.needsUserGesture).toBe(true);
+    expect(eng.buffering).toBe(false);
+
+    eng.destroy();
   });
 
   it("hides tap-to-play when a blocking playback error occurs and applies preload=\"auto\" on late bindVideoElement", async () => {
