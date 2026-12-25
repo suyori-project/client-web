@@ -2,6 +2,7 @@ export { Html5PlaybackEngine } from "./Html5PlaybackEngine.ts";
 export { PlayerSurface, type PlayerSurfaceProps } from "./PlayerSurface.tsx";
 export {
   activeAudioTrackPreference,
+  EMPTY_RECOVERY_DIAGNOSTICS,
   matchAudioTrack,
   type AudioTrackPreference,
   type EngineLoadRequest,
@@ -10,7 +11,9 @@ export {
   type PlaybackEngineEventMap,
   type PlaybackEngineEventName,
   type PlaybackEngineState,
+  type PlaybackRecoveryDiagnostics,
   type PlaybackSnapshot,
+  type PresentationProgress,
 } from "./types.ts";
 export {
   UnifiedPlaybackEngine,

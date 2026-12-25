@@ -1,6 +1,32 @@
 import type { BrowserAudioTrack } from "../../components/player/TrackPickerPopover.tsx";
 import { computeBufferedEnd } from "../sessionHelpers.ts";
 import { formatVideoPlaybackError } from "../videoError.ts";
+import type { PresentationProgress } from "./types.ts";
+
+export function readHtml5Presentation(
+  video: HTMLVideoElement | null,
+  hasPresentedFlag: boolean,
+  syntheticFrames: number,
+  currentTime: number,
+): PresentationProgress {
+  const quality = (
+    video as
+      | (HTMLVideoElement & {
+          getVideoPlaybackQuality?: () => { totalVideoFrames?: number };
+        })
+      | null
+  )?.getVideoPlaybackQuality?.();
+  const nativeFrames =
+    typeof quality?.totalVideoFrames === "number" ? quality.totalVideoFrames : 0;
+  const framesPresented = Math.max(syntheticFrames, nativeFrames);
+  const hasPresented = hasPresentedFlag || nativeFrames > 0;
+  return {
+    hasPresented,
+    framesPresented,
+    presentedTimeSeconds: hasPresented ? currentTime : null,
+    requiresFrameAdvance: false,
+  };
+}
 
 export type AudioTrackListLike = {
   length: number;

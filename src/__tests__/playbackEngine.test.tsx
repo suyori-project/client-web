@@ -554,6 +554,15 @@ describe("Unified PlaybackEngine: state preservation, WebGPU parity & stall watc
       playing: false,
     });
     engine.seek(42);
+    // Presentation-aware seeking: seeked must not fire synchronously before a post-seek frame presents.
+    expect(engine.buffering).toBe(true);
+    expect(socket.send).toHaveBeenCalledTimes(1);
+
+    // Once WebGPU presents a real post-seek frame near 42s, seeked emits and Watch Together publishes.
+    inst.stats.framesPresented += 1;
+    inst.stats.presentedMs = 42_000;
+    inst.events.onTime(42_000);
+    expect(engine.buffering).toBe(false);
     expect(JSON.parse(socket.send.mock.calls.at(-1)![0]).sync).toMatchObject({
       positionSeconds: 42,
       expectedRevision: "2",
@@ -625,13 +634,27 @@ describe("Unified PlaybackEngine: state preservation, WebGPU parity & stall watc
     inst.events.onTime(15_000);
 
     await vi.advanceTimersByTimeAsync(2_000);
+    expect(fake.instances).toHaveLength(1);
     expect(onFallback).not.toHaveBeenCalled();
 
+    // First stall threshold triggers ONE clean WebGPU reopen preserving state (no fallback yet).
     await vi.advanceTimersByTimeAsync(1_500);
+    expect(fake.instances).toHaveLength(2);
+    expect(fake.instances[1]!.openRequests[0]).toMatchObject({
+      startMs: 12_000,
+      paused: false,
+      rate: 1.25,
+      volume: 0.8,
+    });
+    expect(onFallback).not.toHaveBeenCalled();
+
+    // Second stall threshold with zero newly presented frames triggers state-preserving fallback.
+    await vi.advanceTimersByTimeAsync(3_500);
+    expect(fake.instances).toHaveLength(2);
     expect(onFallback).toHaveBeenCalledWith(
-      "webgpu-presentation-stalled",
+      "webgpu-presentation-stalled-after-reopen",
       expect.objectContaining({
-        time: 15,
+        time: 12,
         paused: false,
         rate: 1.25,
         volume: 0.8,

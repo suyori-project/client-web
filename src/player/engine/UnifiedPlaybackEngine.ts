@@ -9,7 +9,9 @@ import type {
   PlaybackEngine,
   PlaybackEngineEventMap,
   PlaybackEngineEventName,
+  PlaybackRecoveryDiagnostics,
   PlaybackSnapshot,
+  PresentationProgress,
 } from "./types.ts";
 import { WebGpuPlaybackEngine } from "./WebGpuPlaybackEngine.ts";
 
@@ -34,6 +36,7 @@ const FORWARDED_EVENTS: readonly PlaybackEngineEventName[] = [
   "ended",
   "trackschange",
   "statschange",
+  "presentation",
   "error",
 ];
 
@@ -53,13 +56,16 @@ export class UnifiedPlaybackEngine
   private stageEl: HTMLElement | null = null;
   private videoEl: HTMLVideoElement | null = null;
   private pendingWebGpuLoad: EngineLoadRequest | null = null;
+  private fallbackDiagnostics: PlaybackRecoveryDiagnostics | null = null;
 
   constructor(callbacks: UnifiedEngineCallbacks) {
     super();
     this.html5 = new Html5PlaybackEngine();
     this.webgpu = new WebGpuPlaybackEngine({
-      onFallback: (reason, snapshot) =>
-        callbacks.onWebGpuFallback(reason, snapshot),
+      onFallback: (reason, snapshot) => {
+        this.fallbackDiagnostics = this.webgpu.diagnostics;
+        callbacks.onWebGpuFallback(reason, snapshot);
+      },
       onExtrasLoaded: (extras) => callbacks.onWebGpuExtrasLoaded?.(extras),
       onShaderLoadingChange: (loading) =>
         callbacks.onShaderLoadingChange?.(loading),
@@ -162,6 +168,17 @@ export class UnifiedPlaybackEngine
     return this.active.route;
   }
 
+  get presentation(): PresentationProgress {
+    return this.active.presentation;
+  }
+
+  get diagnostics(): PlaybackRecoveryDiagnostics {
+    if (this._mode === "webgpu") return this.webgpu.diagnostics;
+    return this.fallbackDiagnostics
+      ? { ...this.fallbackDiagnostics }
+      : this.html5.diagnostics;
+  }
+
   get videoSize(): { width: number; height: number } {
     return this.active.videoSize;
   }
@@ -183,6 +200,7 @@ export class UnifiedPlaybackEngine
     this.pendingWebGpuLoad = null;
     this._mode = mode;
     if (mode === "webgpu") {
+      this.fallbackDiagnostics = null;
       this.html5.setActive(false);
       if (this.stageEl && this.videoEl) {
         this.webgpu.load(request);
@@ -193,11 +211,17 @@ export class UnifiedPlaybackEngine
       this.webgpu.clear();
       this.html5.setActive(true);
       this.html5.prepareLoad(request);
+      this.emit("statschange", {
+        stats: null,
+        route: null,
+        diagnostics: this.diagnostics,
+      });
     }
   }
 
   clear(): void {
     this.pendingWebGpuLoad = null;
+    this.fallbackDiagnostics = null;
     this.webgpu.clear();
     this.html5.clear();
   }

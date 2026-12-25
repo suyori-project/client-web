@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import type { BrowserAudioTrack } from "../../components/player/TrackPickerPopover.tsx";
 import type { WebGpuStats } from "../webgpu/types.ts";
+import {
+  EMPTY_RECOVERY_DIAGNOSTICS,
+  type PlaybackRecoveryDiagnostics,
+} from "./types.ts";
 import type { UnifiedPlaybackEngine } from "./UnifiedPlaybackEngine.ts";
 
 export interface EngineUiState {
@@ -15,6 +19,7 @@ export interface EngineUiState {
   audioTracks: BrowserAudioTrack[];
   stats: WebGpuStats | null;
   route: string | null;
+  diagnostics: PlaybackRecoveryDiagnostics;
   resetTiming: () => void;
   setVolume: (volume: number) => void;
   toggleMute: () => void;
@@ -37,6 +42,9 @@ export function useEngineState(engine: UnifiedPlaybackEngine): EngineUiState {
   const [audioTracks, setAudioTracks] = useState<BrowserAudioTrack[]>([]);
   const [stats, setStats] = useState<WebGpuStats | null>(null);
   const [route, setRoute] = useState<string | null>(null);
+  const [diagnostics, setDiagnostics] = useState<PlaybackRecoveryDiagnostics>({
+    ...EMPTY_RECOVERY_DIAGNOSTICS,
+  });
 
   useEffect(() => {
     const unsubs = [
@@ -63,10 +71,14 @@ export function useEngineState(engine: UnifiedPlaybackEngine): EngineUiState {
       engine.on("trackschange", ({ audioTracks: tracks }) => {
         setAudioTracks([...tracks]);
       }),
-      engine.on("statschange", ({ stats: nextStats, route: nextRoute }) => {
-        setStats(nextStats);
-        setRoute(nextRoute);
-      }),
+      engine.on(
+        "statschange",
+        ({ stats: nextStats, route: nextRoute, diagnostics: nextDiag }) => {
+          setStats(nextStats);
+          setRoute(nextRoute);
+          setDiagnostics(nextDiag);
+        },
+      ),
     ];
     return () => {
       for (const unsub of unsubs) unsub();
@@ -80,7 +92,8 @@ export function useEngineState(engine: UnifiedPlaybackEngine): EngineUiState {
     setAudioTracks([]);
     setStats(null);
     setRoute(null);
-  }, []);
+    setDiagnostics(engine.diagnostics);
+  }, [engine]);
 
   const setVolume = useCallback(
     (next: number) => {
@@ -120,6 +133,7 @@ export function useEngineState(engine: UnifiedPlaybackEngine): EngineUiState {
     audioTracks,
     stats,
     route,
+    diagnostics,
     resetTiming,
     setVolume,
     toggleMute,

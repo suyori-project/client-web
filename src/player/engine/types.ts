@@ -10,6 +10,39 @@ export interface PlaybackEngineState {
   buffering: boolean;
 }
 
+export interface PresentationProgress {
+  /** Whether at least one real video frame has been presented in the current load. */
+  hasPresented: boolean;
+  /** Session-monotonic count of presented video frames (never decreases across clean reopens). */
+  framesPresented: number;
+  /** Last confirmed presented media timestamp in seconds, or null if none confirmed. */
+  presentedTimeSeconds: number | null;
+  /** Whether periodic progress heartbeats must confirm new video frame advancement. */
+  requiresFrameAdvance: boolean;
+}
+
+export interface PlaybackRecoveryDiagnostics {
+  /** Number of bounded WebGPU session reopens attempted for the current stream. */
+  reopenAttempts: number;
+  /** Reason for the last recovery reopen attempt, if any. */
+  lastRecoveryReason: string | null;
+  /** Outcome of the latest recovery sequence. */
+  recoveryStatus: "reopening" | "recovered" | "fallback" | null;
+  /** Reason WebGPU fell back to MSE/HTML5, if fallback occurred. */
+  fallbackReason: string | null;
+  /** Last known WebGPU route string (preserved across fallback for Stats for Nerds). */
+  lastWebGpuRoute: string | null;
+}
+
+export const EMPTY_RECOVERY_DIAGNOSTICS: Readonly<PlaybackRecoveryDiagnostics> =
+  Object.freeze({
+    reopenAttempts: 0,
+    lastRecoveryReason: null,
+    recoveryStatus: null,
+    fallbackReason: null,
+    lastWebGpuRoute: null,
+  });
+
 export interface AudioTrackPreference {
   id?: string;
   language?: string;
@@ -55,7 +88,12 @@ export interface PlaybackEngineEventMap {
   seeked: { currentTime: number; paused: boolean; ended: boolean };
   ended: undefined;
   trackschange: { audioTracks: readonly BrowserAudioTrack[] };
-  statschange: { stats: WebGpuStats | null; route: string | null };
+  statschange: {
+    stats: WebGpuStats | null;
+    route: string | null;
+    diagnostics: PlaybackRecoveryDiagnostics;
+  };
+  presentation: PresentationProgress;
   error: PlaybackEngineError;
 }
 
@@ -82,6 +120,8 @@ export interface PlaybackEngine {
   readonly audioTracks: readonly BrowserAudioTrack[];
   readonly stats: WebGpuStats | null;
   readonly route: string | null;
+  readonly presentation: PresentationProgress;
+  readonly diagnostics: PlaybackRecoveryDiagnostics;
   readonly videoSize: { width: number; height: number };
 
   play(): Promise<void>;

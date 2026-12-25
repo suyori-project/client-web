@@ -16,8 +16,12 @@ interface UsePlayerProgressOptions {
 }
 
 /**
- * Reports playback progress on play/pause/seek/end transitions and on a 10s
- * playing heartbeat, driven strictly by PlaybackEngine events.
+ * Reports playback progress on user-initiated play/pause transitions, confirmed
+ * post-seek presentations, playback end, and a 10s heartbeat.
+ *
+ * Buffering oscillations (`waiting` <-> `playing`) never trigger progress RPCs,
+ * and every report is gated on confirmed video frame presentation so Suyori
+ * never persists phantom resume positions for unseen video.
  */
 export function usePlayerProgress({
   engine,
@@ -28,8 +32,10 @@ export function usePlayerProgress({
   isCurrentSession,
   onProgress,
 }: UsePlayerProgressOptions) {
+  const lastReportedFramesRef = useRef(-1);
+
   const report = useCallback(
-    (paused: boolean) => {
+    (paused: boolean, options?: { requireFrameAdvance?: boolean }): boolean => {
       if (
         !activeSessionId ||
         !isCurrentSession(activeSessionId) ||
@@ -37,21 +43,41 @@ export function usePlayerProgress({
         !profileId ||
         !engine.ready
       ) {
-        return;
+        return false;
       }
       const dur = engine.duration;
-      if (!Number.isFinite(dur) || dur <= 0) return;
+      if (!Number.isFinite(dur) || dur <= 0) return false;
+
+      const presentation = engine.presentation;
+      if (
+        !presentation.hasPresented ||
+        presentation.presentedTimeSeconds === null ||
+        !Number.isFinite(presentation.presentedTimeSeconds)
+      ) {
+        return false;
+      }
+
+      if (
+        options?.requireFrameAdvance &&
+        presentation.requiresFrameAdvance &&
+        presentation.framesPresented <= lastReportedFramesRef.current
+      ) {
+        return false;
+      }
+
+      lastReportedFramesRef.current = presentation.framesPresented;
       onProgress?.({
         profileId,
         canonicalMediaId,
         canonicalEpisodeId,
-        positionSeconds: engine.currentTime,
+        positionSeconds: presentation.presentedTimeSeconds,
         durationSeconds: dur,
         paused,
         playbackSessionId: activeSessionId,
         idempotencyKey: makeIdempotencyKey("progress"),
         recordedAt: new Date().toISOString(),
       });
+      return true;
     },
     [
       activeSessionId,
@@ -68,32 +94,64 @@ export function usePlayerProgress({
   reportRef.current = report;
 
   useEffect(() => {
+    lastReportedFramesRef.current = -1;
     if (!activeSessionId) return;
-    let prevPlaying = engine.playing;
     let prevPaused = engine.paused;
+    let hasReportedStart = false;
 
     const unsubState = engine.on("statechange", (state) => {
-      if (state.playing && !prevPlaying && !state.paused && !state.ended) {
-        reportRef.current(false);
-      } else if (state.paused && !prevPaused && !state.ended) {
+      // Distinguish user-initiated play/pause transitions (`paused` toggling)
+      // from buffering bounces (`waiting` <-> `playing` while `paused === false`).
+      if (state.paused && !prevPaused && !state.ended) {
         reportRef.current(true);
+      } else if (
+        !state.paused &&
+        !state.ended &&
+        state.playing &&
+        !state.buffering &&
+        (prevPaused || !hasReportedStart)
+      ) {
+        if (reportRef.current(false)) {
+          hasReportedStart = true;
+        }
       }
-      prevPlaying = state.playing;
       prevPaused = state.paused;
     });
 
+    const unsubPresentation = engine.on("presentation", (presentation) => {
+      if (
+        !hasReportedStart &&
+        presentation.hasPresented &&
+        !engine.paused &&
+        !engine.ended &&
+        !engine.buffering
+      ) {
+        if (reportRef.current(false)) {
+          hasReportedStart = true;
+          prevPaused = false;
+        }
+      }
+    });
+
     const unsubSeeked = engine.on("seeked", ({ paused, ended }) => {
-      if (!ended) reportRef.current(paused);
+      if (!ended) {
+        if (reportRef.current(paused) && !paused) {
+          hasReportedStart = true;
+        }
+      }
     });
 
     const timer = window.setInterval(() => {
-      if (!engine.paused && !engine.ended) {
-        reportRef.current(false);
+      if (!engine.paused && !engine.ended && !engine.buffering) {
+        if (reportRef.current(false, { requireFrameAdvance: true })) {
+          hasReportedStart = true;
+        }
       }
     }, PROGRESS_HEARTBEAT_MS);
 
     return () => {
       unsubState();
+      unsubPresentation();
       unsubSeeked();
       window.clearInterval(timer);
     };

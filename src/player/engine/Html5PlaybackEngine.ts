@@ -6,17 +6,21 @@ import { TypedEmitter } from "./emitter.ts";
 import {
   attachHtml5VideoListeners,
   readHtml5AudioTracks,
+  readHtml5Presentation,
   selectHtml5AudioTrack,
   subscribeHtml5TextCues,
 } from "./html5Bindings.ts";
 import {
   activeAudioTrackPreference,
+  EMPTY_RECOVERY_DIAGNOSTICS,
   matchAudioTrack,
   type AudioTrackPreference,
   type EngineLoadRequest,
   type PlaybackEngine,
   type PlaybackEngineEventMap,
+  type PlaybackRecoveryDiagnostics,
   type PlaybackSnapshot,
+  type PresentationProgress,
 } from "./types.ts";
 
 interface PendingStart {
@@ -50,73 +54,43 @@ export class Html5PlaybackEngine
   private _duration = 0;
   private _currentTime = 0;
   private _bufferedEnd = 0;
+  private _hasPresented = false;
+  private _framesPresented = 0;
 
   get currentTime(): number {
     const el = this.video;
     return el && Number.isFinite(el.currentTime) ? el.currentTime : this._currentTime;
   }
-
   get duration(): number {
     const el = this.video;
     return el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : this._duration;
   }
-
-  get bufferedEnd(): number {
-    return this.video ? computeBufferedEnd(this.video) : this._bufferedEnd;
-  }
-
-  get playing(): boolean {
-    return this.video ? this._playing && !this.video.paused && !this.video.ended : this._playing;
-  }
-
-  get paused(): boolean {
-    return this.video ? this.video.paused : !this._playing;
-  }
-
-  get ended(): boolean {
-    return this.video ? this.video.ended : false;
-  }
-
-  get ready(): boolean {
-    return this.video ? this._ready || this.video.readyState > 0 : this._ready;
-  }
-
-  get buffering(): boolean {
-    return this._buffering;
-  }
-
+  get bufferedEnd(): number { return this.video ? computeBufferedEnd(this.video) : this._bufferedEnd; }
+  get playing(): boolean { return this.video ? this._playing && !this.video.paused && !this.video.ended : this._playing; }
+  get paused(): boolean { return this.video ? this.video.paused : !this._playing; }
+  get ended(): boolean { return this.video ? this.video.ended : false; }
+  get ready(): boolean { return this.video ? this._ready || this.video.readyState > 0 : this._ready; }
+  get buffering(): boolean { return this._buffering; }
   get playbackRate(): number {
     const el = this.video;
-    return el && Number.isFinite(el.playbackRate) && el.playbackRate > 0
-      ? el.playbackRate
-      : this._playbackRate;
+    return el && Number.isFinite(el.playbackRate) && el.playbackRate > 0 ? el.playbackRate : this._playbackRate;
   }
-
-  get volume(): number {
-    return this.video ? this.video.volume : this._volume;
+  get volume(): number { return this.video ? this.video.volume : this._volume; }
+  get muted(): boolean { return this.video ? this.video.muted : this._muted; }
+  get audioTracks(): readonly BrowserAudioTrack[] { return this._audioTracks; }
+  get stats() { return null; }
+  get route() { return null; }
+  get presentation(): PresentationProgress {
+    return readHtml5Presentation(
+      this.video,
+      this._hasPresented,
+      this._framesPresented,
+      this.currentTime,
+    );
   }
-
-  get muted(): boolean {
-    return this.video ? this.video.muted : this._muted;
-  }
-
-  get audioTracks(): readonly BrowserAudioTrack[] {
-    return this._audioTracks;
-  }
-
-  get stats() {
-    return null;
-  }
-
-  get route() {
-    return null;
-  }
-
+  get diagnostics(): PlaybackRecoveryDiagnostics { return { ...EMPTY_RECOVERY_DIAGNOSTICS }; }
   get videoSize(): { width: number; height: number } {
-    return {
-      width: this.video?.videoWidth || 0,
-      height: this.video?.videoHeight || 0,
-    };
+    return { width: this.video?.videoWidth || 0, height: this.video?.videoHeight || 0 };
   }
 
   setActive(active: boolean): void {
@@ -143,6 +117,7 @@ export class Html5PlaybackEngine
       onTimeUpdate: (currentTime, bufferedEnd) => {
         this._currentTime = currentTime;
         this._bufferedEnd = bufferedEnd;
+        if (this._hasPresented) this._framesPresented += 1;
         this.emit("timeupdate", { currentTime, bufferedEnd });
       },
       onLoadedMetadata: (videoEl, dur) => {
@@ -165,6 +140,7 @@ export class Html5PlaybackEngine
       onCanPlay: () => {
         this._ready = true;
         this._buffering = false;
+        if (el.readyState >= 2) this._hasPresented = true;
         this.emitState();
       },
       onPlay: (playing) => {
@@ -175,7 +151,10 @@ export class Html5PlaybackEngine
         this._ready = true;
         this._playing = true;
         this._buffering = false;
+        this._hasPresented = true;
+        this._framesPresented += 1;
         this.emitState();
+        this.emit("presentation", this.presentation);
       },
       onPause: () => {
         this._playing = false;
@@ -191,6 +170,9 @@ export class Html5PlaybackEngine
       },
       onSeeked: (currentTime, paused, ended) => {
         this._currentTime = currentTime;
+        this._hasPresented = true;
+        this._framesPresented += 1;
+        this.emit("presentation", this.presentation);
         this.emit("timeupdate", { currentTime, bufferedEnd: this.bufferedEnd });
         this.emit("seeked", { currentTime, paused, ended });
       },
@@ -216,6 +198,8 @@ export class Html5PlaybackEngine
     this._currentTime = request.startSeconds;
     this._bufferedEnd = 0;
     this._audioTracks = [];
+    this._hasPresented = false;
+    this._framesPresented = 0;
     this.pendingStart = {
       startSeconds: Math.max(0, request.startSeconds),
       paused: request.paused,
@@ -238,6 +222,8 @@ export class Html5PlaybackEngine
     this._currentTime = 0;
     this._bufferedEnd = 0;
     this._audioTracks = [];
+    this._hasPresented = false;
+    this._framesPresented = 0;
     this.video?.pause();
     this.emitState();
   }
