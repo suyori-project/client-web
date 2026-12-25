@@ -1342,6 +1342,392 @@ describe("M14 WebGPU playback reliability: presentation-aware seeking, stall wat
     eng2.destroy();
   });
 
+  it("restores HUD time on paused version switch and paused load without persisting phantom progress before presentation", async () => {
+    vi.useFakeTimers();
+    const progressCalls: ReportPlaybackProgressRequest[] = [];
+    let presentDuringOpenMs: number | null = null;
+    const instances: Array<{
+      events: WebGpuPlayerEvents;
+      openRequests: WebGpuOpenRequest[];
+      stats: WebGpuStats;
+      presentFrame: (ms: number) => void;
+    }> = [];
+
+    const pausedSwitchMod: WebGpuEmbeddedModule = {
+      isEmbeddedPlayerSupported: () => true,
+      warmUp: async () => {},
+      createEmbeddedPlayer: (_surface, events) => {
+        const audioTracks = [
+          { ordinal: 0, codec: "aac", channels: 2, language: "jpn", title: "Japanese", isDefault: true },
+        ];
+        const rec = {
+          events,
+          openRequests: [] as WebGpuOpenRequest[],
+          stats: {
+            route: "webcodecs frame-pool, audio decoded-pcm",
+            video: null,
+            audio: null,
+            dolbyVisionProfile: null,
+            toneMapped: false,
+            audioOutputLayout: "stereo",
+            audioObjects: null,
+            audioUnderflows: 0,
+            framesPresented: 0,
+            framesDropped: 0,
+            passes: [],
+            framesLate: 0,
+            videoAheadMs: 1_850,
+            audioAheadMs: 1_000,
+            clockMs: 0,
+            presentedMs: null as number | null,
+          } satisfies WebGpuStats,
+          presentFrame(ms: number) {
+            rec.stats = {
+              ...rec.stats,
+              framesPresented: rec.stats.framesPresented + 1,
+              presentedMs: ms,
+              clockMs: ms,
+            };
+            events.onTime(ms);
+          },
+        };
+        const player: WebGpuEmbeddedPlayer = {
+          open: async (req) => {
+            rec.openRequests.push(req);
+            rec.stats.clockMs = req.startMs;
+            // Mirror real EmbeddedPlayer: initial onTime(startMs) fires BEFORE open() resolves
+            // (dropped while !_ready), and no further onTime fires while paused.
+            if (presentDuringOpenMs !== null) {
+              rec.stats.framesPresented += 1;
+              rec.stats.presentedMs = presentDuringOpenMs;
+              rec.stats.clockMs = presentDuringOpenMs;
+              events.onTime(presentDuringOpenMs);
+            } else {
+              events.onTime(req.startMs);
+            }
+            return {
+              eligible: true,
+              audio: audioTracks,
+              audioOrdinal: 0,
+              width: 1920,
+              height: 1080,
+              durationMs: 1_440_000,
+              route: rec.stats.route,
+            };
+          },
+          play: () => events.onState("playing"),
+          pause: () => events.onState("paused"),
+          seek: (ms) => { rec.stats.clockMs = ms; },
+          setVolume: () => {},
+          setMuted: () => {},
+          setRate: () => {},
+          setPasses: async () => ({ activePasses: [] }),
+          setHDROutput: async () => {},
+          pictureStream: () => null,
+          setPictureInPicture: () => {},
+          setAudio: async (ordinal) => ({
+            eligible: true,
+            audio: audioTracks,
+            audioOrdinal: ordinal,
+            width: 1920,
+            height: 1080,
+            durationMs: 1_440_000,
+            route: rec.stats.route,
+          }),
+          presentedMs: () => rec.stats.presentedMs,
+          stats: () => ({ ...rec.stats }),
+          destroy: () => {},
+        };
+        instances.push(rec);
+        return player;
+      },
+    };
+
+    vi.spyOn(webgpuLoader, "loadWebGpuEngine").mockResolvedValue(pausedSwitchMod);
+    const realProbed = await capabilities.probeBrowserCapabilities({ webgpuSupported: true });
+    vi.spyOn(capabilities, "probeBrowserCapabilities").mockResolvedValue(structuredClone(realProbed));
+    vi.spyOn(client.playback, "listPlaybackOptions").mockResolvedValue({
+      options: [
+        { optionId: "opt-v1", releaseTitle: "Release v1", availability: "AVAILABILITY_STATE_INSTANT_CACHED" },
+        { optionId: "opt-v2", releaseTitle: "Release v2", availability: "AVAILABILITY_STATE_INSTANT_CACHED" },
+      ],
+    });
+    vi.spyOn(client.playback, "resolvePlayback")
+      .mockResolvedValueOnce(makePlayback("v1"))
+      .mockResolvedValueOnce(makePlayback("v2"));
+
+    await act(async () => {
+      root.render(
+        <PlayerView
+          client={client}
+          profileId="p1"
+          media={media}
+          episode={episode}
+          onProgress={(ev) => progressCalls.push(ev)}
+        />,
+      );
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // Advance v1 to 54s, then pause.
+    const inst1 = instances[0]!;
+    await act(async () => {
+      inst1.presentFrame(54_000);
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-play-toggle"]')!.click();
+    });
+    expect(host.querySelector('[data-testid="player-time"]')?.textContent).toContain("0:54");
+    const callsBeforeSwitch = progressCalls.length;
+
+    // Switch to Release v2 while paused at 54s: usePlayerController calls ui.resetTiming()
+    // (resetting React currentTime to 0) then engine.load("webgpu", { startSeconds: 54, paused: true }).
+    // Release v2 opens WITHOUT presenting Frame #1 yet and emits no post-open onTime while paused.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-versions-button"]')!.click();
+    });
+    const rows = host.querySelectorAll<HTMLButtonElement>('[data-testid="stream-option-row"]');
+    await act(async () => {
+      rows[1]!.click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(instances).toHaveLength(2);
+    expect(instances[1]!.openRequests[0]).toMatchObject({ startMs: 54_000, paused: true });
+    // HUD time & timeline are restored to 00:54 (NOT stuck at 00:00!).
+    expect(host.querySelector('[data-testid="player-time"]')?.textContent).toBe("00:54 / 24:00");
+    const timeline = host.querySelector<HTMLInputElement>('[data-testid="player-timeline"]')!;
+    expect(Number(timeline.value)).toBeCloseTo(54, 1);
+
+    // Zero phantom progress persisted for v2 while no video frame has been presented!
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(progressCalls.slice(callsBeforeSwitch)).toHaveLength(0);
+
+    // Even if user plays v2 without any frame presented, zero phantom progress is persisted.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-play-toggle"]')!.click();
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(progressCalls.slice(callsBeforeSwitch)).toHaveLength(0);
+
+    // Direct WebGpuPlaybackEngine paused load where Frame #1 presents during open() at 54.25s:
+    // emits timeupdate for startSeconds on load() and syncs exact presentedMs + bufferedEnd on ready.
+    presentDuringOpenMs = 54_250;
+    const stage = document.createElement("div");
+    const video = document.createElement("video");
+    stage.appendChild(video);
+    const timeUpdates: Array<{ currentTime: number; bufferedEnd: number }> = [];
+    const directEngine = new WebGpuPlaybackEngine({
+      onFallback: vi.fn(),
+      loadEngineModule: async () => pausedSwitchMod,
+    });
+    directEngine.on("timeupdate", (ev) => timeUpdates.push(ev));
+    directEngine.bindSurface(stage, video);
+    directEngine.load({
+      streamUrl: "https://media.example.org/paused-switch.mp4",
+      container: "mp4",
+      startSeconds: 54,
+      paused: true,
+      playbackRate: 1,
+      volume: 1,
+      muted: false,
+      shaderPreset: "off",
+      hdrOutput: false,
+      hdrDisplaySupported: false,
+    });
+    expect(timeUpdates).toEqual([{ currentTime: 54, bufferedEnd: 0 }]);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(directEngine.ready).toBe(true);
+    expect(directEngine.paused).toBe(true);
+    expect(directEngine.currentTime).toBeCloseTo(54.25, 2);
+    expect(directEngine.bufferedEnd).toBeCloseTo(56.1, 2);
+    expect(directEngine.presentation.hasPresented).toBe(true);
+    expect(timeUpdates.at(-1)).toEqual({ currentTime: 54.25, bufferedEnd: 56.1 });
+    directEngine.destroy();
+  });
+
+  it("keeps timeupdate and bufferedEnd synced across paused post-seek reopen and paused audio track switch", async () => {
+    vi.useFakeTimers();
+    let reopenFrameMs: number | null = null;
+    let audioSwitchFrameMs: number | null = null;
+    const instances: Array<{
+      events: WebGpuPlayerEvents;
+      stats: WebGpuStats;
+      presentFrame: (ms: number) => void;
+    }> = [];
+
+    const mod: WebGpuEmbeddedModule = {
+      isEmbeddedPlayerSupported: () => true,
+      warmUp: async () => {},
+      createEmbeddedPlayer: (_surface, events) => {
+        const audioTracks = [
+          { ordinal: 0, codec: "aac", channels: 2, language: "jpn", title: "Japanese", isDefault: true },
+          { ordinal: 1, codec: "aac", channels: 2, language: "eng", title: "English", isDefault: false },
+        ];
+        const rec = {
+          events,
+          stats: {
+            route: "webcodecs frame-pool, audio decoded-pcm",
+            video: null,
+            audio: null,
+            dolbyVisionProfile: null,
+            toneMapped: false,
+            audioOutputLayout: "stereo",
+            audioObjects: null,
+            audioUnderflows: 0,
+            framesPresented: 0,
+            framesDropped: 0,
+            passes: [],
+            framesLate: 0,
+            videoAheadMs: 1_500,
+            audioAheadMs: 1_000,
+            clockMs: 0,
+            presentedMs: null as number | null,
+          } satisfies WebGpuStats,
+          presentFrame(ms: number) {
+            rec.stats = {
+              ...rec.stats,
+              framesPresented: rec.stats.framesPresented + 1,
+              presentedMs: ms,
+              clockMs: ms,
+            };
+            events.onTime(ms);
+          },
+        };
+        const player: WebGpuEmbeddedPlayer = {
+          open: async (req) => {
+            rec.stats.clockMs = req.startMs;
+            if (reopenFrameMs !== null) {
+              rec.stats.framesPresented += 1;
+              rec.stats.presentedMs = reopenFrameMs;
+              rec.stats.clockMs = reopenFrameMs;
+              events.onTime(reopenFrameMs);
+            }
+            return {
+              eligible: true,
+              audio: audioTracks,
+              audioOrdinal: 0,
+              width: 1920,
+              height: 1080,
+              durationMs: 1_440_000,
+              route: rec.stats.route,
+            };
+          },
+          play: () => events.onState("playing"),
+          pause: () => events.onState("paused"),
+          seek: (ms) => { rec.stats.clockMs = ms; },
+          setVolume: () => {},
+          setMuted: () => {},
+          setRate: () => {},
+          setPasses: async () => ({ activePasses: [] }),
+          setHDROutput: async () => {},
+          pictureStream: () => null,
+          setPictureInPicture: () => {},
+          setAudio: async (ordinal) => {
+            rec.stats.framesPresented = 0;
+            rec.stats.presentedMs = null;
+            if (audioSwitchFrameMs !== null) {
+              rec.stats.framesPresented = 1;
+              rec.stats.presentedMs = audioSwitchFrameMs;
+              rec.stats.clockMs = audioSwitchFrameMs;
+              // Dropped while switchingAudio === true; no subsequent onTime fires while paused.
+              events.onTime(audioSwitchFrameMs);
+            }
+            return {
+              eligible: true,
+              audio: audioTracks,
+              audioOrdinal: ordinal,
+              width: 1920,
+              height: 1080,
+              durationMs: 1_440_000,
+              route: rec.stats.route,
+            };
+          },
+          presentedMs: () => rec.stats.presentedMs,
+          stats: () => ({ ...rec.stats }),
+          destroy: () => {},
+        };
+        instances.push(rec);
+        return player;
+      },
+    };
+
+    const stage = document.createElement("div");
+    const video = document.createElement("video");
+    stage.appendChild(video);
+    const timeUpdates: Array<{ currentTime: number; bufferedEnd: number }> = [];
+    const engine = new WebGpuPlaybackEngine({
+      onFallback: vi.fn(),
+      loadEngineModule: async () => mod,
+      stallWatchdogMs: 5_000,
+    });
+    engine.on("timeupdate", (ev) => timeUpdates.push(ev));
+    engine.bindSurface(stage, video);
+    engine.load({
+      streamUrl: "https://media.example.org/paused-reopen-audio.mp4",
+      container: "mp4",
+      startSeconds: 0,
+      paused: false,
+      playbackRate: 1,
+      volume: 1,
+      muted: false,
+      shaderPreset: "off",
+      hdrOutput: false,
+      hdrDisplaySupported: false,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    // 1. Paused post-seek reopen: seek to 240s, stall -> reopen while paused, Frame #1 lands at 240.15s.
+    instances[0]!.presentFrame(30_000);
+    engine.seek(240);
+    engine.pause();
+    reopenFrameMs = 240_150;
+    await vi.advanceTimersByTimeAsync(5_500);
+
+    expect(instances).toHaveLength(2);
+    expect(engine.paused).toBe(true);
+    expect(engine.buffering).toBe(false);
+    expect(engine.currentTime).toBeCloseTo(240.15, 2);
+    expect(engine.bufferedEnd).toBeCloseTo(241.65, 2);
+    expect(timeUpdates.at(-1)).toEqual({ currentTime: 240.15, bufferedEnd: 241.65 });
+
+    // 2. Paused audio track switch: setAudio presents Frame #1 at 240.4s during switch (onTime dropped).
+    // Syncs _currentTime & _bufferedEnd via timeupdate without requiring any post-switch onTime.
+    timeUpdates.length = 0;
+    audioSwitchFrameMs = 240_400;
+    engine.selectAudioTrack("1");
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(engine.paused).toBe(true);
+    expect(engine.currentTime).toBeCloseTo(240.4, 2);
+    expect(engine.bufferedEnd).toBeCloseTo(241.9, 2);
+    expect(timeUpdates.at(-1)).toEqual({ currentTime: 240.4, bufferedEnd: 241.9 });
+
+    // 3. Paused audio track switch where Frame #1 arrives asynchronously on a later poll tick (no onTime):
+    timeUpdates.length = 0;
+    audioSwitchFrameMs = null;
+    engine.selectAudioTrack("0");
+    await vi.advanceTimersByTimeAsync(0);
+    // Preserves 240.4s (never resets to 0) while awaiting Frame #1.
+    expect(engine.currentTime).toBeCloseTo(240.4, 2);
+    expect(timeUpdates.at(-1)).toEqual({ currentTime: 240.4, bufferedEnd: 241.9 });
+
+    // Frame #1 arrives asynchronously at 240.6s without firing onTime -> poll tick syncs timeupdate.
+    instances[1]!.stats.framesPresented = 1;
+    instances[1]!.stats.presentedMs = 240_600;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(engine.currentTime).toBeCloseTo(240.6, 2);
+    expect(timeUpdates.at(-1)).toEqual({ currentTime: 240.6, bufferedEnd: 242.1 });
+    engine.destroy();
+  });
+
   it("parses active WebGPU decoder backend strings cleanly for diagnostics", () => {
     expect(parseWebGpuDecoderBackend("webcodecs frame-pool, audio decoded-pcm")).toBe("webcodecs");
     expect(parseWebGpuDecoderBackend("gpu frame-pool gpu-package, audio decoded-pcm")).toBe(
