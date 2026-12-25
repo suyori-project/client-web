@@ -27,6 +27,7 @@ import { ToastHost } from "./ui/Toast.tsx";
 import { useToasts } from "./hooks/useToasts.ts";
 import { StatusBanners } from "./components/shell/StatusBanners.tsx";
 import { useAppRoute, type AppRoute } from "./hooks/useAppRoutes.ts";
+import { probeBrowserCapabilities } from "./player/capabilities.ts";
 import { viewCache } from "./state/viewCache.ts";
 
 export function App() {
@@ -120,6 +121,29 @@ function Viewer({
     setRoute,
     onEnqueueProgress: progress.enqueue,
   });
+
+  useEffect(() => {
+    const w = window as Window & {
+      requestIdleCallback?: (
+        cb: () => void,
+        opts?: { timeout?: number },
+      ) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === "function") {
+      const id = w.requestIdleCallback(
+        () => {
+          void probeBrowserCapabilities().catch(() => {});
+        },
+        { timeout: 1_500 },
+      );
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => {
+      void probeBrowserCapabilities().catch(() => {});
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (!settingsOpen) return;
