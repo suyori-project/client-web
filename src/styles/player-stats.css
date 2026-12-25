@@ -112,3 +112,13 @@
     width: auto;
   }
 }
+
+@media (max-height: 500px) {
+  .stats-popover {
+    top: calc(56px + env(safe-area-inset-top, 0px));
+    bottom: auto;
+    max-height: calc(
+      100dvh - 168px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
+    );
+  }
+}

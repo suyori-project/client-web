@@ -42,6 +42,8 @@ const episode: EpisodeMetadata = {
     episodeNumber: 1,
   },
   titles: [{ language: "en", value: "Hot Pot" }],
+  runtimeSeconds: 1426,
+  stillUrl: "/fixtures/ep1-still.jpg",
 };
 
 function makePlayback(id = "wg1"): ResolvePlaybackResponse {
@@ -181,10 +183,17 @@ describe("WebGPU mobile unlock, PiP, in-place ASS delay, keepalive unload & back
       expect(host.querySelector('[data-testid="player-tap-to-play"]')).not.toBeNull(),
     );
 
-    // Stayed on WebGPU (did NOT permanently fall back to HTML5!).
+    // Stayed on WebGPU (did NOT permanently fall back to HTML5!), displays
+    // metadata fallback duration (23:46) and subtle still behind Tap-to-Play.
     expect(
       host.querySelector('[data-testid="cinema-player"]')?.getAttribute("data-engine"),
     ).toBe("webgpu");
+    expect(host.querySelector('[data-testid="player-time"]')?.textContent).toBe(
+      "00:29 / 23:46",
+    );
+    expect(
+      host.querySelector('[data-testid="player-gesture-backdrop"]'),
+    ).not.toBeNull();
     expect(onFallback).not.toHaveBeenCalled();
 
     // Tapping Tap-to-Play reopens WebGPU inside the user gesture and plays!

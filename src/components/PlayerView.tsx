@@ -273,6 +273,12 @@ export function PlayerView({
     (inOutro || (!activeSegment && ui.duration >= 60 && ui.duration - ui.currentTime <= 30));
   const watchTogetherDisabled =
     !room && (!ctrl.activeSessionId || ctrl.isCaching || !ctrl.canTogglePlay);
+  const fallbackDuration =
+    episode?.runtimeSeconds ||
+    media.metadata?.runtimeSeconds ||
+    media.profileEntry?.resume?.durationSeconds ||
+    0;
+  const hudDuration = ui.duration > 0 ? ui.duration : fallbackDuration;
   const showMobileTransport =
     coarsePointer && hudVisible && !ctrl.showSpinner && !ui.needsUserGesture &&
     !seekFeedback && !ctrl.isCaching && !hasBlockingState && !activePopover && !modalOpen;
@@ -305,7 +311,7 @@ export function PlayerView({
         playback={effectivePlayback} visible={hudVisible} playing={ui.playing}
         playDisabled={!ctrl.canTogglePlay} seekDisabled={!ctrl.canSeek}
         watchTogetherDisabled={watchTogetherDisabled}
-        currentTime={ctrl.displayedTime} duration={ui.duration}
+        currentTime={ctrl.displayedTime} duration={hudDuration}
         bufferedEnd={ui.bufferedEnd} playbackRate={ui.playbackRate}
         volume={ui.volume} muted={ui.muted} fullscreen={fullscreen}
         pipSupported={pipSupported} activePopover={activePopover} room={room}
@@ -345,7 +351,7 @@ export function PlayerView({
         subtitleError={subtitles.subtitleError} displayedCue={subtitles.displayedCue}
         localToast={ctrl.localToast} preferences={preferences} hudVisible={hudVisible}
         timelineHovering={timelineHovering} playing={ui.playing}
-        currentTime={ctrl.displayedTime} duration={ui.duration}
+        currentTime={ctrl.displayedTime} duration={hudDuration}
         bufferedEnd={ui.bufferedEnd} playbackRate={ui.playbackRate}
         following={following} showUpNext={showUpNext}
         assActive={subtitles.assActive} pgsActive={subtitles.pgsActive}

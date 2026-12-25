@@ -202,7 +202,7 @@ export function PlayerTimeline({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={(e) => finishScrub(e, true)}
-          onPointerCancel={(e) => finishScrub(e, true)}
+          onPointerCancel={(e) => finishScrub(e, false)}
           onPointerLeave={() => {
             if (activePointerRef.current !== null) return;
             setHover(null);

@@ -350,6 +350,38 @@ describe("Touch-first stage gestures, scrub-and-commit timeline, rate-adjusted E
     expect(onScrub).toHaveBeenLastCalledWith(false);
     expect(onHover).toHaveBeenLastCalledWith(false);
     expect(host.querySelector('[data-testid="timeline-preview"]')).toBeNull();
+
+    // OS-cancelled pointer drag (pointercancel) clears scrub/hover WITHOUT committing seek.
+    onSeek.mockClear();
+    await act(async () => {
+      input.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          pointerId: 8,
+          pointerType: "touch",
+          clientX: 100,
+        }),
+      );
+      input.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          pointerId: 8,
+          pointerType: "touch",
+          clientX: 400,
+        }),
+      );
+      input.dispatchEvent(
+        new PointerEvent("pointercancel", {
+          bubbles: true,
+          pointerId: 8,
+          pointerType: "touch",
+          clientX: 400,
+        }),
+      );
+    });
+    expect(onSeek).not.toHaveBeenCalled();
+    expect(onScrub).toHaveBeenLastCalledWith(false);
+    expect(host.querySelector('[data-testid="timeline-preview"]')).toBeNull();
   });
 
   it("adjusts Ends at clock for playbackRate and wires navigator.mediaSession", async () => {

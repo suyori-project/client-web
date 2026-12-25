@@ -285,6 +285,34 @@
   animation: suyori-spin 0.8s linear infinite;
 }
 
+.cinema-gesture-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+  background: var(--suyori-canvas-black);
+}
+
+.cinema-gesture-backdrop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.36;
+  filter: saturate(0.85);
+}
+
+.cinema-gesture-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in srgb, var(--suyori-canvas-base) 22%, transparent) 0%,
+    color-mix(in srgb, var(--suyori-canvas-base) 80%, transparent) 100%
+  );
+}
+
 .cinema-tap-to-play {
   position: absolute;
   left: 50%;
@@ -298,12 +326,10 @@
   height: 72px;
   padding: 0;
   border-radius: var(--suyori-radius-full);
-  border: 1px solid var(--suyori-border-strong);
-  background: var(--suyori-surface-frosted);
-  backdrop-filter: blur(var(--suyori-blur-frosted));
-  -webkit-backdrop-filter: blur(var(--suyori-blur-frosted));
-  box-shadow: var(--suyori-shadow-popover);
-  color: var(--suyori-text-primary);
+  border: 2px solid var(--suyori-border-strong);
+  background: var(--suyori-action-primary-bg);
+  box-shadow: var(--suyori-shadow-modal);
+  color: var(--suyori-action-primary-fg);
   cursor: pointer;
   transition:
     background var(--suyori-motion-fast) var(--suyori-ease),
@@ -316,8 +342,8 @@
 }
 
 .cinema-tap-to-play:hover {
-  background: var(--suyori-surface-interactive-hover);
-  border-color: var(--suyori-text-primary);
+  background: var(--suyori-action-primary-bg-hover);
+  border-color: var(--suyori-action-primary-bg-hover);
   transform: translate(-50%, -50%) scale(1.05);
 }
 
@@ -396,8 +422,8 @@
   left: 0;
   background: radial-gradient(
     circle at 20% 50%,
-    rgba(244, 244, 246, 0.2) 0%,
-    rgba(244, 244, 246, 0.08) 52%,
+    color-mix(in srgb, var(--suyori-text-primary) 20%, transparent) 0%,
+    color-mix(in srgb, var(--suyori-text-primary) 8%, transparent) 52%,
     transparent 76%
   );
   border-top-right-radius: 50% 60%;
@@ -408,8 +434,8 @@
   right: 0;
   background: radial-gradient(
     circle at 80% 50%,
-    rgba(244, 244, 246, 0.2) 0%,
-    rgba(244, 244, 246, 0.08) 52%,
+    color-mix(in srgb, var(--suyori-text-primary) 20%, transparent) 0%,
+    color-mix(in srgb, var(--suyori-text-primary) 8%, transparent) 52%,
     transparent 76%
   );
   border-top-left-radius: 50% 60%;
@@ -562,7 +588,6 @@
 
 @supports not (backdrop-filter: blur(1px)) {
   .hud-room-pill,
-  .cinema-tap-to-play,
   .mobile-transport-btn,
   .cinema-seek-ripple-badge,
   .cinema-center-pulse,
@@ -641,10 +666,8 @@
   }
 }
 
-@media (pointer: coarse) {
-  .cinema-player.pointer-coarse .hud-play-btn {
-    display: none;
-  }
+.cinema-player.pointer-coarse .hud-play-btn {
+  display: none;
 }
 
 @media (max-width: 639px) {

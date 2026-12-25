@@ -205,6 +205,13 @@ export function PlayerOverlays({
     !activePopover &&
     !versionsOpen &&
     !externalModalOpen;
+  const gestureBackdropUrl =
+    showTapToPlay && !ready
+      ? episode?.stillUrl ||
+        media.metadata?.backdropUrl ||
+        media.metadata?.artwork?.[0]?.url ||
+        ""
+      : "";
 
   return (
     <>
@@ -228,6 +235,16 @@ export function PlayerOverlays({
           <span className="sr-only">
             {!mediaReady ? "Loading episodes..." : "Loading stream..."}
           </span>
+        </div>
+      )}
+
+      {gestureBackdropUrl && (
+        <div
+          className="cinema-gesture-backdrop"
+          data-testid="player-gesture-backdrop"
+          aria-hidden="true"
+        >
+          <img src={gestureBackdropUrl} alt="" />
         </div>
       )}
 

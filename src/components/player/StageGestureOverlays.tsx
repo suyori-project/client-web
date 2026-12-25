@@ -5,7 +5,9 @@ import type {
 } from "../../player/useStageGestures.ts";
 import { PlayIcon } from "../../ui/Icons.tsx";
 import {
+  FastForwardChevronsIcon,
   PauseIcon,
+  RewindChevronsIcon,
   SkipBack10Icon,
   SkipForward10Icon,
 } from "../../ui/PlayerIcons.tsx";
@@ -53,9 +55,9 @@ export function StageGestureOverlays({
         >
           <div className="cinema-seek-ripple-badge">
             {seekFeedback.side === "left" ? (
-              <SkipBack10Icon size={26} />
+              <RewindChevronsIcon size={26} />
             ) : (
-              <SkipForward10Icon size={26} />
+              <FastForwardChevronsIcon size={26} />
             )}
             <span className="cinema-seek-ripple-label tabular">
               {seekFeedback.totalSeconds > 0
