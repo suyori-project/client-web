@@ -4,7 +4,7 @@ import {
   type SuyoriConnectClient,
 } from "../api/connectClient.ts";
 import type { FetchSubtitleResponse, SubtitleTrack } from "../api/types.ts";
-import { mountAss, type AssRenderTarget } from "./assRenderer.ts";
+import { mountAss, type AssMountHandle, type AssRenderTarget } from "./assRenderer.ts";
 import type { PlaybackEngine } from "./engine/types.ts";
 import { EmbeddedTrack } from "./matroska/embedded.ts";
 import { EmbeddedPgsTrack, EmbeddedTextTrack } from "./matroska/extras.ts";
@@ -111,6 +111,10 @@ export function useSubtitleTrack(
   const sessionId = options?.sessionId;
   const isSwitchingRef = useRef(options?.isSwitching);
   isSwitchingRef.current = options?.isSwitching;
+  const delaySecondsRef = useRef(delaySeconds);
+  delaySecondsRef.current = delaySeconds;
+  const assHandleRef = useRef<AssMountHandle | null>(null);
+  const pgsDrawRef = useRef<((timeSec: number) => void) | null>(null);
   const generationRef = useRef(0);
   const [subtitleBlobUrl, setSubtitleBlobUrl] = useState<string | null>(null);
   const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
@@ -142,10 +146,11 @@ export function useSubtitleTrack(
 
     const draw = (timeSec: number) => {
       const displaySet = selectedTrack.getDisplaySetAt(
-        Math.max(0, timeSec - delaySeconds),
+        Math.max(0, timeSec - delaySecondsRef.current),
       );
       renderPgsDisplaySet(canvas, displaySet);
     };
+    pgsDrawRef.current = draw;
 
     draw(engine.currentTime);
     const unsubTrack = selectedTrack.subscribe(() => draw(engine.currentTime));
@@ -155,13 +160,21 @@ export function useSubtitleTrack(
     const unsubSeek = engine.on("seeked", ({ currentTime: sec }) => draw(sec));
 
     return () => {
+      pgsDrawRef.current = null;
       unsubTrack();
       unsubTime();
       unsubSeek();
       unmountCanvas();
       setPgsActive(false);
     };
-  }, [selectedTrack, engine, delaySeconds]);
+  }, [selectedTrack, engine]);
+
+  // Update JASSUB renderer.timeOffset and PGS display in-place on delay change
+  // without tearing down the worker or re-fetching fonts.
+  useEffect(() => {
+    assHandleRef.current?.setDelaySeconds(delaySeconds);
+    pgsDrawRef.current?.(engine.currentTime);
+  }, [delaySeconds, engine]);
 
   useEffect(() => {
     setNativeActiveCue("");
@@ -188,6 +201,7 @@ export function useSubtitleTrack(
     const assTarget: AssRenderTarget = {
       mountOverlayCanvas: (canvas) => engine.mountOverlayCanvas(canvas),
       getTimeSeconds: () => engine.currentTime,
+      getPresentedTimeSeconds: () => engine.getPresentedTimeSeconds?.() ?? null,
       getVideoSize: () => engine.videoSize,
       subscribeTime: (cb) => engine.on("timeupdate", () => cb()),
       subscribeSeeked: (cb) => engine.on("seeked", () => cb()),
@@ -261,19 +275,30 @@ export function useSubtitleTrack(
         };
         const fonts = [...(track.fontUrls ?? []), ...(sharedFontUrls ?? [])];
         setAssActive(true);
-        await mountAss(assTarget, rawText, fonts, signal, fallback, embedded, {
-          delaySeconds,
-        }).catch((err) => {
+        const handle = await mountAss(
+          assTarget,
+          rawText,
+          fonts,
+          signal,
+          fallback,
+          embedded,
+          { delaySeconds: delaySecondsRef.current },
+        ).catch((err) => {
           if (
             isStale() ||
             isSuppressedSubtitleError(err, signal) ||
             isSwitchingRef.current?.()
           ) {
             if (!isStale()) setAssActive(false);
-            return;
+            return null;
           }
           fallback();
+          return null;
         });
+        if (!isStale() && handle) {
+          assHandleRef.current = handle;
+          handle.setDelaySeconds(delaySecondsRef.current);
+        }
       } else {
         native();
         if (embedded) {
@@ -296,6 +321,7 @@ export function useSubtitleTrack(
       setSubtitleError("Unable to load the selected subtitle track.");
     });
     return () => {
+      assHandleRef.current = null;
       generationRef.current += 1;
       controller.abort();
       unsubscribe?.();
@@ -309,7 +335,6 @@ export function useSubtitleTrack(
     sharedFontUrls,
     engine,
     preferPlainText,
-    delaySeconds,
     sessionId,
   ]);
 

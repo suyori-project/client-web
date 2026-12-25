@@ -6,6 +6,7 @@ import type { EmbeddedTrack } from "./matroska/embedded.ts";
 
 export interface ExternalAssClock {
   getTimeSeconds: () => number;
+  getPresentedTimeSeconds?: () => number | null;
   getVideoSize: () => { width: number; height: number };
   subscribeTime: (cb: (seconds: number) => void) => () => void;
 }
@@ -13,10 +14,15 @@ export interface ExternalAssClock {
 export interface AssRenderTarget {
   mountOverlayCanvas: (canvas: HTMLCanvasElement) => () => void;
   getTimeSeconds: () => number;
+  getPresentedTimeSeconds?: () => number | null;
   getVideoSize: () => { width: number; height: number };
   subscribeTime: (cb: () => void) => () => void;
   subscribeSeeked: (cb: () => void) => () => void;
   getNativeVideoElement?: () => HTMLVideoElement | null;
+}
+
+export interface AssMountHandle {
+  setDelaySeconds: (delaySeconds: number) => void;
 }
 
 export function supportsStyledSubtitles(): boolean {
@@ -69,7 +75,7 @@ export async function mountAss(
     delaySeconds?: number;
     externalClock?: ExternalAssClock;
   },
-) {
+): Promise<AssMountHandle | void> {
   if (!supportsStyledSubtitles())
     throw new Error("Styled subtitles unavailable.");
   const [{ default: Renderer }, fonts] = await Promise.all([
@@ -78,7 +84,7 @@ export async function mountAss(
   ]);
   signal.throwIfAborted();
 
-  const delaySeconds = options?.delaySeconds ?? 0;
+  let currentDelaySeconds = options?.delaySeconds ?? 0;
   const externalClock = options?.externalClock;
   const nativeVideo = isVideoElement(target)
     ? target
@@ -92,8 +98,20 @@ export async function mountAss(
   };
 
   const readTime = () => {
-    if (externalClock) return externalClock.getTimeSeconds();
-    if (!isVideoElement(target)) return target.getTimeSeconds();
+    if (externalClock) {
+      const presented = externalClock.getPresentedTimeSeconds?.();
+      if (presented !== null && presented !== undefined && Number.isFinite(presented)) {
+        return presented;
+      }
+      return externalClock.getTimeSeconds();
+    }
+    if (!isVideoElement(target)) {
+      const presented = target.getPresentedTimeSeconds?.();
+      if (presented !== null && presented !== undefined && Number.isFinite(presented)) {
+        return presented;
+      }
+      return target.getTimeSeconds();
+    }
     return target.currentTime;
   };
 
@@ -115,7 +133,7 @@ export async function mountAss(
     canvas,
     workerUrl: new URL(jassubWorkerUrl, document.baseURI).href,
     subContent,
-    timeOffset: -delaySeconds,
+    timeOffset: -currentDelaySeconds,
     fonts: [
       ...(embedded?.fonts ?? []),
       ...fonts,
@@ -130,19 +148,30 @@ export async function mountAss(
   let unsubscribeClock: (() => void) | undefined;
   let unsubscribeSeek: (() => void) | undefined;
   let resizeObserver: ResizeObserver | undefined;
+  let rafId: number | null = null;
+  let lastRafMediaTime = Number.NaN;
   const startupTimer = window.setTimeout(fail, 15_000);
 
   function onVideoEvent() {
     repaint(true);
   }
 
+  function onOrientationChange() {
+    repaint(true);
+  }
+
   function close() {
     if (closed) return;
     closed = true;
+    if (rafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
     unsubscribeCues?.();
     unsubscribeClock?.();
     unsubscribeSeek?.();
     resizeObserver?.disconnect();
+    window.removeEventListener("orientationchange", onOrientationChange);
     window.clearTimeout(startupTimer);
     signal.removeEventListener("abort", close);
     nativeVideo?.removeEventListener("loadeddata", onVideoEvent);
@@ -183,10 +212,12 @@ export async function mountAss(
     pendingForce = false;
     pendingTick = false;
     rendering = true;
+    const mediaTime = Math.max(0, readTime() - currentDelaySeconds);
+    lastRafMediaTime = mediaTime;
     void renderer
       .manualRender(
         {
-          mediaTime: Math.max(0, readTime() - delaySeconds),
+          mediaTime,
           expectedDisplayTime: performance.now(),
           width,
           height,
@@ -226,9 +257,19 @@ export async function mountAss(
       unsubscribeSeek = !isVideoElement(target)
         ? target.subscribeSeeked(() => repaint(true))
         : undefined;
-      if (typeof ResizeObserver !== "undefined" && canvas.parentElement) {
-        resizeObserver = new ResizeObserver(() => repaint(true));
-        resizeObserver.observe(canvas.parentElement);
+      if (typeof requestAnimationFrame === "function") {
+        const tick = () => {
+          if (closed) return;
+          const nextTime = Math.max(0, readTime() - currentDelaySeconds);
+          if (
+            !Number.isFinite(lastRafMediaTime) ||
+            Math.abs(nextTime - lastRafMediaTime) >= 0.004
+          ) {
+            repaint(false);
+          }
+          rafId = requestAnimationFrame(tick);
+        };
+        rafId = requestAnimationFrame(tick);
       }
     } else if (nativeVideo) {
       await renderer.setVideo(nativeVideo);
@@ -236,17 +277,33 @@ export async function mountAss(
       nativeVideo.addEventListener("loadeddata", onVideoEvent);
       nativeVideo.addEventListener("seeked", onVideoEvent);
     }
+    if (typeof ResizeObserver !== "undefined") {
+      const observed = canvas.parentElement ?? nativeVideo;
+      if (observed) {
+        resizeObserver = new ResizeObserver(() => repaint(true));
+        resizeObserver.observe(observed);
+      }
+    }
+    window.addEventListener("orientationchange", onOrientationChange);
     unsubscribeCues = embedded?.subscribe(({ data, start, duration }) => {
       void renderer.renderer
         .processChunk(data, start, duration)
         .then(() => {
-          const time = Math.max(0, readTime() - delaySeconds) * 1000;
+          const time = Math.max(0, readTime() - currentDelaySeconds) * 1000;
           if (time >= start && time < start + duration) repaint(true);
         })
         .catch(fail);
     });
     window.clearTimeout(startupTimer);
     repaint(true);
+    return {
+      setDelaySeconds(nextDelay: number) {
+        if (closed || nextDelay === currentDelaySeconds) return;
+        currentDelaySeconds = nextDelay;
+        renderer.timeOffset = -nextDelay;
+        repaint(true);
+      },
+    };
   } catch {
     fail();
   }

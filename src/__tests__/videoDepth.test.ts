@@ -201,7 +201,7 @@ describe("shared depth ceiling", () => {
     });
     expect(capabilities.maxBitDepth).toBe(8);
     expect(capabilities.videoCodecs).toEqual(["h264", "hevc", "vp9", "av1"]);
-    expect(capabilities.directContainers).toEqual(["mp4", "webm", "mkv"]);
+    expect(capabilities.directContainers).toEqual(["mp4", "webm", "hls", "mkv"]);
   });
 
   it("never adds HEVC or MP4 to the WebM demux path", async () => {

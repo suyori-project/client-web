@@ -62,7 +62,7 @@ describe("SuyoriConnectClient", () => {
     expect(res.shelves?.[0]?.shelfId).toBe("home_next_up");
   });
 
-  it("keeps only the bounded session release alive on page exit", async () => {
+  it("keeps session release and unload progress alive on page exit without AbortSignal", async () => {
     const request = makeJsonFetch({});
     const client = new SuyoriConnectClient({
       fetchImpl: request as typeof fetch,
@@ -72,12 +72,27 @@ describe("SuyoriConnectClient", () => {
       profileId: "profile",
       playbackSessionId: "playing",
     });
+    await client.playback.reportPlaybackProgressKeepalive({
+      profileId: "profile",
+      canonicalMediaId: "m1",
+      positionSeconds: 42,
+      durationSeconds: 1440,
+      paused: true,
+      playbackSessionId: "playing",
+      idempotencyKey: "prog-exit-1",
+      recordedAt: "2026-12-25T12:00:00.000Z",
+    });
     expect(request.mock.calls[0]?.[1]?.keepalive).toBeUndefined();
     expect(request.mock.calls[1]?.[1]).toMatchObject({
       credentials: "include",
       keepalive: true,
-      signal: expect.any(AbortSignal),
     });
+    expect(request.mock.calls[1]?.[1]?.signal).toBeUndefined();
+    expect(request.mock.calls[2]?.[1]).toMatchObject({
+      credentials: "include",
+      keepalive: true,
+    });
+    expect(request.mock.calls[2]?.[1]?.signal).toBeUndefined();
   });
 
   it("covers all 7 Public API services and excludes OpsService", async () => {

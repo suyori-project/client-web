@@ -1,11 +1,13 @@
 import type { SubtitleTrack } from "../../api/types.ts";
 import type { RendererMode } from "../capabilities.ts";
+import { shouldBindDirectHtml5Src } from "./hlsAdapter.ts";
 import type { UnifiedPlaybackEngine } from "./UnifiedPlaybackEngine.ts";
 
 export interface PlayerSurfaceProps {
   engine: UnifiedPlaybackEngine;
   engineMode: RendererMode;
   streamUrl?: string;
+  container?: string;
   restart: string | null;
   subtitleBlobUrl: string | null;
   selectedTrack?: SubtitleTrack;
@@ -20,12 +22,15 @@ export function PlayerSurface({
   engine,
   engineMode,
   streamUrl,
+  container,
   restart,
   subtitleBlobUrl,
   selectedTrack,
 }: PlayerSurfaceProps) {
   const isWebGpuMode = engineMode === "webgpu" && Boolean(streamUrl) && !restart;
-  const html5Src = !isWebGpuMode && !restart ? streamUrl : undefined;
+  const bindDirectSrc = shouldBindDirectHtml5Src(container, streamUrl);
+  const html5Src =
+    !isWebGpuMode && !restart && bindDirectSrc ? streamUrl : undefined;
 
   return (
     <video

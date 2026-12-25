@@ -3,6 +3,7 @@ import type { BrowserAudioTrack } from "../../components/player/TrackPickerPopov
 import type { RendererMode } from "../capabilities.ts";
 import type { ShaderPresetId, WebGpuEmbeddedModule, WebGpuStats } from "../webgpu/types.ts";
 import { TypedEmitter } from "./emitter.ts";
+import type { HlsModuleLoader } from "./hlsAdapter.ts";
 import { Html5PlaybackEngine } from "./Html5PlaybackEngine.ts";
 import type {
   EngineLoadRequest,
@@ -23,6 +24,7 @@ export interface UnifiedEngineCallbacks {
   }) => void;
   onShaderLoadingChange?: (loading: boolean) => void;
   loadWebGpuModule?: () => Promise<WebGpuEmbeddedModule | null>;
+  loadHlsModule?: HlsModuleLoader;
   stallWatchdogMs?: number;
 }
 
@@ -60,7 +62,9 @@ export class UnifiedPlaybackEngine
 
   constructor(callbacks: UnifiedEngineCallbacks) {
     super();
-    this.html5 = new Html5PlaybackEngine();
+    this.html5 = new Html5PlaybackEngine({
+      loadHlsModule: callbacks.loadHlsModule,
+    });
     this.webgpu = new WebGpuPlaybackEngine({
       onFallback: (reason, snapshot) => {
         this.fallbackDiagnostics = this.webgpu.diagnostics;
@@ -229,7 +233,7 @@ export class UnifiedPlaybackEngine
       this.html5.prepareLoad(request);
       this.emit("statschange", {
         stats: null,
-        route: null,
+        route: this.html5.route,
         diagnostics: this.diagnostics,
       });
     }
@@ -317,6 +321,14 @@ export class UnifiedPlaybackEngine
   getNativeVideoElement(): HTMLVideoElement | null {
     if (this._mode !== "html5") return null;
     return this.html5.getNativeVideoElement();
+  }
+
+  getPresentedTimeSeconds(): number | null {
+    return this.active.getPresentedTimeSeconds?.() ?? null;
+  }
+
+  enterNativeFullscreen(): boolean {
+    return this.active.enterNativeFullscreen?.() ?? false;
   }
 
   destroy(): void {

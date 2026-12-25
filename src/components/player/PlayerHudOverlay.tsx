@@ -51,6 +51,7 @@ export interface PlayerHudOverlayProps {
   currentTime: number;
   duration: number;
   bufferedEnd: number;
+  playbackRate?: number;
   volume: number;
   muted: boolean;
   fullscreen: boolean;
@@ -86,6 +87,7 @@ export function PlayerHudOverlay({
   currentTime,
   duration,
   bufferedEnd,
+  playbackRate = 1,
   volume,
   muted,
   fullscreen,
@@ -117,7 +119,11 @@ export function PlayerHudOverlay({
 
   const hasDuration = Number.isFinite(duration) && duration > 0;
   const transportDisabled = seekDisabled ?? (!hasDuration || playDisabled);
-  const remaining = hasDuration ? Math.max(0, duration - currentTime) : 0;
+  const effectiveRate =
+    Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+  const remaining = hasDuration
+    ? Math.max(0, (duration - currentTime) / effectiveRate)
+    : 0;
   const endsAt = remaining > 0 ? formatEndClock(remaining) : "";
 
   const seriesTitle = primaryTitle(media);
@@ -133,19 +139,23 @@ export function PlayerHudOverlay({
     muted || volume <= 0 ? VolumeXIcon : volume < 0.5 ? Volume1Icon : Volume2Icon;
 
   return (
-    <div
-      className={`cinema-hud${visible ? " visible" : ""}`}
-      data-testid="cinema-hud"
-      data-hud-visible={visible ? "true" : "false"}
-      onPointerMove={onInteract}
-    >
-      <div className="cinema-scrim-top" aria-hidden="true" />
-      <div className="cinema-scrim-bottom" aria-hidden="true" />
-
-      <header
-        className="cinema-hud-top"
-        onClick={(e) => e.stopPropagation()}
+      <div
+        className={`cinema-hud${visible ? " visible" : ""}`}
+        data-testid="cinema-hud"
+        data-hud-visible={visible ? "true" : "false"}
+        onPointerMove={(e) => {
+          if (e.pointerType !== "touch") onInteract();
+        }}
       >
+        <div className="cinema-scrim-top" aria-hidden="true" />
+        <div className="cinema-scrim-bottom" aria-hidden="true" />
+
+        <header
+          className="cinema-hud-top"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
         <div className="cinema-hud-top-left">
           {onBack && (
             <button
@@ -189,6 +199,8 @@ export function PlayerHudOverlay({
 
       <div
         className="cinema-hud-bottom"
+        onPointerDown={(e) => e.stopPropagation()}
+        onPointerUp={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >
         <PlayerTimeline

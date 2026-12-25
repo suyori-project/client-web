@@ -2,12 +2,13 @@
 
 .player-popover {
   position: absolute;
-  right: 24px;
-  bottom: 92px;
+  right: calc(24px + env(safe-area-inset-right, 0px));
+  bottom: calc(92px + env(safe-area-inset-bottom, 0px));
   z-index: 20;
   width: 292px;
-  max-height: min(68vh, 480px);
+  max-height: min(calc(100dvh - 6rem), 480px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   border-radius: var(--suyori-radius-lg);
   border: 1px solid var(--suyori-border-default);
   background: var(--suyori-surface-frosted-solid);
@@ -317,15 +318,7 @@
   }
 }
 
-@media (max-width: 767px) {
-  .player-popover {
-    left: 14px;
-    right: 14px;
-    bottom: 108px;
-    width: auto;
-    max-height: calc(100dvh - 176px);
-  }
-
+@media (pointer: coarse), (max-width: 767px) {
   .player-popover-tab,
   .popover-item,
   .popover-toggle-row,
@@ -340,5 +333,22 @@
 
   .stepper-btn {
     min-width: var(--suyori-min-touch);
+  }
+}
+
+@media (max-width: 767px) {
+  .player-popover {
+    left: calc(14px + env(safe-area-inset-left, 0px));
+    right: calc(14px + env(safe-area-inset-right, 0px));
+    bottom: calc(108px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    max-height: min(calc(100dvh - 6rem), calc(100dvh - 140px));
+  }
+}
+
+@media (max-height: 500px) {
+  .player-popover {
+    bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+    max-height: calc(100dvh - 106px);
   }
 }

@@ -28,6 +28,7 @@ import { useToasts } from "./hooks/useToasts.ts";
 import { StatusBanners } from "./components/shell/StatusBanners.tsx";
 import { useAppRoute, type AppRoute } from "./hooks/useAppRoutes.ts";
 import { probeBrowserCapabilities } from "./player/capabilities.ts";
+import { warmUpWebGpuEngine } from "./player/webgpu/loader.ts";
 import { viewCache } from "./state/viewCache.ts";
 
 export function App() {
@@ -122,7 +123,19 @@ function Viewer({
     onEnqueueProgress: progress.enqueue,
   });
 
+  const routeRef = useRef(route);
+  routeRef.current = route;
+
   useEffect(() => {
+    const runIdleWarmup = () => {
+      void probeBrowserCapabilities()
+        .then(({ rendererMode }) => {
+          if (rendererMode === "webgpu") {
+            void warmUpWebGpuEngine(() => routeRef.current === "player");
+          }
+        })
+        .catch(() => {});
+    };
     const w = window as Window & {
       requestIdleCallback?: (
         cb: () => void,
@@ -131,17 +144,10 @@ function Viewer({
       cancelIdleCallback?: (id: number) => void;
     };
     if (typeof w.requestIdleCallback === "function") {
-      const id = w.requestIdleCallback(
-        () => {
-          void probeBrowserCapabilities().catch(() => {});
-        },
-        { timeout: 1_500 },
-      );
+      const id = w.requestIdleCallback(runIdleWarmup, { timeout: 1_500 });
       return () => w.cancelIdleCallback?.(id);
     }
-    const timer = window.setTimeout(() => {
-      void probeBrowserCapabilities().catch(() => {});
-    }, 50);
+    const timer = window.setTimeout(runIdleWarmup, 50);
     return () => window.clearTimeout(timer);
   }, []);
 

@@ -5,7 +5,7 @@ import type {
   SubtitleTrack,
 } from "../api/types.ts";
 import { probeBrowserCapabilities, type RendererMode } from "./capabilities.ts";
-import { isMatroska } from "./sessionHelpers.ts";
+import { isHlsStream, isMatroska } from "./sessionHelpers.ts";
 
 export interface PreparedStream {
   playback: ResolvePlaybackResponse;
@@ -41,6 +41,17 @@ export async function preparePlaybackStream(
   const { rendererMode, capabilities, diagnostics } =
     await probeBrowserCapabilities();
   signal.throwIfAborted();
+
+  // HLS streams always route to Html5PlaybackEngine (hls.js MSE or native Safari HLS),
+  // bypassing WebGPU cleanly even when WebGPU is available.
+  if (isHlsStream(stream.container, stream.streamUrl)) {
+    return {
+      playback: result,
+      demuxed: false,
+      engineMode: "html5",
+      rawStreamUrl: stream.streamUrl,
+    };
+  }
 
   // When WebGPU-Player is available and hasn't fallen back, pass the raw
   // same-origin /media/ URL directly so WebGPU-Player handles demuxing,

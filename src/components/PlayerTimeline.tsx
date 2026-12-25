@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState, type PointerEvent } from "react";
 import type {
   ChapterMark,
   MediaSegment,
@@ -34,8 +34,14 @@ export function PlayerTimeline({
   onHoverStateChange,
 }: TimelineProps) {
   const [hover, setHover] = useState<number | null>(null);
+  const [scrubTime, setScrubTime] = useState<number | null>(null);
+  const activePointerRef = useRef<{ id: number; type: string } | null>(null);
+  const scrubTimeRef = useRef<number | null>(null);
+
   const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
   const seekable = !disabled && safeDuration > 0;
+  const isScrubbing = scrubTime !== null;
+  const displayedTime = isScrubbing ? scrubTime : currentTime;
 
   const marks = (chapters ?? [])
     .map((chapter, i) => ({
@@ -54,16 +60,102 @@ export function PlayerTimeline({
     }))
     .filter((s) => safeDuration > 0 && s.end > s.start);
 
+  const previewTime = isScrubbing ? scrubTime : hover;
   const hoveredChapter =
-    hover !== null ? marks.filter((m) => hover >= m.start).at(-1) : undefined;
+    previewTime !== null
+      ? marks.filter((m) => previewTime >= m.start).at(-1)
+      : undefined;
 
   const pct = (value: number) =>
     safeDuration > 0
       ? `${Math.min(100, Math.max(0, (value / safeDuration) * 100))}%`
       : "0%";
 
+  const computeTimeFromPointer = (
+    el: HTMLElement,
+    clientX: number,
+  ): number | null => {
+    const box = el.getBoundingClientRect();
+    if (!box.width || safeDuration <= 0) return null;
+    const ratio = Math.min(1, Math.max(0, (clientX - box.left) / box.width));
+    return ratio * safeDuration;
+  };
+
+  const handlePointerDown = (e: PointerEvent<HTMLInputElement>) => {
+    e.stopPropagation();
+    if (!seekable) return;
+    const target = computeTimeFromPointer(e.currentTarget, e.clientX);
+    if (target === null) return;
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Synthetic pointer events without active pointer id.
+    }
+    activePointerRef.current = {
+      id: e.pointerId,
+      type: e.pointerType || "mouse",
+    };
+    scrubTimeRef.current = target;
+    setScrubTime(target);
+    setHover(target);
+    onScrubStateChange?.(true);
+    onHoverStateChange?.(true);
+  };
+
+  const handlePointerMove = (e: PointerEvent<HTMLInputElement>) => {
+    if (!seekable) return;
+    const active = activePointerRef.current;
+    const target = computeTimeFromPointer(e.currentTarget, e.clientX);
+    if (target === null) return;
+
+    if (active && active.id === e.pointerId) {
+      e.stopPropagation();
+      scrubTimeRef.current = target;
+      setScrubTime(target);
+      setHover(target);
+      return;
+    }
+
+    if (e.pointerType !== "touch") {
+      setHover(target);
+      onHoverStateChange?.(true);
+    }
+  };
+
+  const finishScrub = (e: PointerEvent<HTMLInputElement>, commit: boolean) => {
+    e.stopPropagation();
+    const active = activePointerRef.current;
+    if (!active || active.id !== e.pointerId) return;
+
+    const computed = computeTimeFromPointer(e.currentTarget, e.clientX);
+    const finalTarget = computed ?? scrubTimeRef.current;
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors when pointer capture was not active.
+    }
+    activePointerRef.current = null;
+    scrubTimeRef.current = null;
+    setScrubTime(null);
+    onScrubStateChange?.(false);
+
+    const pointerType = e.pointerType || active.type;
+    if (pointerType === "touch" || pointerType === "pen") {
+      setHover(null);
+      onHoverStateChange?.(false);
+    }
+
+    if (commit && finalTarget !== null && seekable) {
+      onSeek(finalTarget);
+    }
+  };
+
   return (
-    <div className={`timeline${seekable ? "" : " timeline-disabled"}`}>
+    <div
+      className={`timeline${seekable ? "" : " timeline-disabled"}${isScrubbing ? " scrubbing" : ""}`}
+    >
       <div className="timeline-rail">
         <div className="timeline-track-visual" aria-hidden="true">
           <div
@@ -72,12 +164,12 @@ export function PlayerTimeline({
           />
           <div
             className="timeline-played-fill"
-            style={{ width: pct(currentTime) }}
+            style={{ width: pct(displayedTime) }}
           />
           {skipRanges.map((seg) => (
             <div
               key={seg.key}
-              className={`timeline-skip-segment${currentTime >= seg.end ? " passed" : ""}`}
+              className={`timeline-skip-segment${displayedTime >= seg.end ? " passed" : ""}`}
               data-testid="skip-segment-marker"
               style={{
                 left: pct(seg.start),
@@ -87,7 +179,7 @@ export function PlayerTimeline({
           ))}
           <div
             className="timeline-thumb"
-            style={{ left: pct(currentTime) }}
+            style={{ left: pct(displayedTime) }}
           />
         </div>
 
@@ -97,40 +189,24 @@ export function PlayerTimeline({
           data-testid="player-timeline"
           aria-label="Seek"
           aria-disabled={!seekable || undefined}
-          aria-valuetext={formatTimestamp(currentTime)}
+          aria-valuetext={formatTimestamp(displayedTime)}
           disabled={!seekable}
           min="0"
           max={safeDuration || 1}
           step="0.1"
-          value={seekable ? Math.min(currentTime, safeDuration) : 0}
+          value={seekable ? Math.min(displayedTime, safeDuration) : 0}
           onChange={(e) => {
-            if (!seekable) return;
+            if (!seekable || activePointerRef.current !== null) return;
             onSeek(e.currentTarget.valueAsNumber);
           }}
-          onPointerDown={() => {
-            if (!seekable) return;
-            onScrubStateChange?.(true);
-          }}
-          onPointerUp={() => {
-            if (!seekable) return;
-            onScrubStateChange?.(false);
-          }}
-          onPointerCancel={() => onScrubStateChange?.(false)}
-          onPointerMove={(e) => {
-            if (!seekable) return;
-            const box = e.currentTarget.getBoundingClientRect();
-            if (box.width) {
-              setHover(
-                Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)) *
-                  safeDuration,
-              );
-              onHoverStateChange?.(true);
-            }
-          }}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={(e) => finishScrub(e, true)}
+          onPointerCancel={(e) => finishScrub(e, true)}
           onPointerLeave={() => {
+            if (activePointerRef.current !== null) return;
             setHover(null);
             onHoverStateChange?.(false);
-            onScrubStateChange?.(false);
           }}
           onKeyUp={(e) => {
             if (seekable) {
@@ -139,6 +215,7 @@ export function PlayerTimeline({
             }
           }}
           onBlur={() => {
+            if (activePointerRef.current !== null) return;
             setHover(null);
             onHoverStateChange?.(false);
           }}
@@ -162,16 +239,18 @@ export function PlayerTimeline({
           />
         ))}
 
-        {hover !== null && seekable && (
+        {previewTime !== null && seekable && (
           <output
             className="timeline-preview"
             data-testid="timeline-preview"
-            style={{ left: `clamp(96px, ${pct(hover)}, calc(100% - 96px))` }}
+            style={{
+              left: `clamp(96px, ${pct(previewTime)}, calc(100% - 96px))`,
+            }}
           >
             {trickplay && (
               <TrickplayPreview
                 sheet={trickplay}
-                time={Math.min(hover, Math.max(0, safeDuration - 0.001))}
+                time={Math.min(previewTime, Math.max(0, safeDuration - 0.001))}
               />
             )}
             <span className="timeline-preview-meta">
@@ -180,7 +259,7 @@ export function PlayerTimeline({
                   {hoveredChapter.name}
                 </span>
               )}
-              <span className="tabular">{formatTimestamp(hover)}</span>
+              <span className="tabular">{formatTimestamp(previewTime)}</span>
             </span>
           </output>
         )}
