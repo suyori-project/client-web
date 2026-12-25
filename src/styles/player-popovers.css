@@ -429,16 +429,16 @@
   }
 
   .player-popover-header {
-    padding: 4px 10px 4px 12px;
+    padding: 2px 6px 2px 12px;
     min-height: 40px;
     border-bottom: 1px solid var(--suyori-border-subtle);
   }
 
   .player-popover-header .hud-icon-btn-sm {
-    width: 32px;
-    height: 32px;
-    min-width: 32px;
-    min-height: 32px;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
   }
 
   .player-popover-body {

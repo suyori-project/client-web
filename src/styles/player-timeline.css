@@ -177,8 +177,8 @@
 
 .skip-segment-pill {
   position: absolute;
-  right: 24px;
-  bottom: 32px;
+  right: calc(24px + env(safe-area-inset-right, 0px));
+  bottom: calc(32px + env(safe-area-inset-bottom, 0px));
   z-index: 14;
   display: inline-flex;
   align-items: center;
@@ -200,7 +200,7 @@
 }
 
 .skip-segment-pill.hud-up {
-  bottom: 108px;
+  bottom: calc(108px + env(safe-area-inset-bottom, 0px));
 }
 
 .skip-segment-pill:hover {
@@ -225,8 +225,8 @@
 
 .up-next-card {
   position: absolute;
-  right: 24px;
-  bottom: 32px;
+  right: calc(24px + env(safe-area-inset-right, 0px));
+  bottom: calc(32px + env(safe-area-inset-bottom, 0px));
   z-index: 14;
   width: 300px;
   display: grid;
@@ -242,7 +242,7 @@
 }
 
 .up-next-card.hud-up {
-  bottom: 108px;
+  bottom: calc(108px + env(safe-area-inset-bottom, 0px));
 }
 
 .up-next-thumb {
@@ -304,9 +304,9 @@
 .subtitle-cue-banner {
   position: absolute;
   left: 50%;
-  bottom: 42px;
+  bottom: calc(42px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
-  z-index: 6;
+  z-index: 11;
   max-width: min(82vw, 760px);
   padding: 5px 14px;
   border-radius: var(--suyori-radius-xs);
@@ -322,7 +322,7 @@
 }
 
 .subtitle-cue-banner.hud-up {
-  bottom: 108px;
+  bottom: calc(108px + env(safe-area-inset-bottom, 0px));
 }
 
 .subtitle-cue-banner.preview-dim {
@@ -354,6 +354,15 @@
 
   .skip-segment-keycap {
     display: none;
+  }
+
+  .subtitle-cue-banner.hud-up {
+    bottom: calc(114px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .skip-segment-pill.hud-up,
+  .up-next-card.hud-up {
+    bottom: calc(112px + env(safe-area-inset-bottom, 0px));
   }
 }
 

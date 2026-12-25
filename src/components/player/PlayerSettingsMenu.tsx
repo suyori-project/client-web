@@ -64,7 +64,7 @@ export function PlayerSettingsMenu({
   return (
     <div
       className="player-popover settings-popover"
-      role="menu"
+      role="dialog"
       aria-label="Playback settings"
       data-testid="player-settings-menu"
       onClick={(e) => e.stopPropagation()}
