@@ -33,6 +33,7 @@ export function PlayerSurface({
       data-testid="player-video"
       className="cinema-video"
       src={html5Src}
+      preload="auto"
       crossOrigin="anonymous"
       hidden={Boolean(restart) && !isWebGpuMode}
       style={isWebGpuMode ? { visibility: "hidden" } : undefined}

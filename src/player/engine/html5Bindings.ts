@@ -52,6 +52,7 @@ export interface Html5EventCallbacks {
   onSeeking: (time: number) => void;
   onSeeked: (time: number, paused: boolean, ended: boolean) => void;
   onEnded: () => void;
+  onSuspend?: () => void;
   onError: (mediaError: MediaError | null, message: string) => void;
 }
 
@@ -127,6 +128,7 @@ export function attachHtml5VideoListeners(
     opts,
   );
   el.addEventListener("ended", () => { if (cb.isActive()) cb.onEnded(); }, opts);
+  el.addEventListener("suspend", () => { if (cb.isActive()) cb.onSuspend?.(); }, opts);
   el.addEventListener(
     "error",
     () => {
@@ -225,4 +227,34 @@ export function subscribeHtml5TextCues(
       track.mode = "disabled";
     }
   };
+}
+
+export const HTML5_HAVE_METADATA = 1;
+export const HTML5_NETWORK_IDLE = 1;
+export const HTML5_NETWORK_LOADING = 2;
+
+function resolveMediaUrl(url: string): string {
+  if (!url) return "";
+  try {
+    const base = typeof document !== "undefined" ? document.baseURI : undefined;
+    return base ? new URL(url, base).href : url;
+  } catch {
+    return url;
+  }
+}
+
+export function videoMatchesStreamUrl(
+  el: HTMLVideoElement,
+  streamUrl: string,
+): boolean {
+  if (!streamUrl) return false;
+  const curSrc = el.currentSrc || "";
+  if (!curSrc) return false;
+  if (curSrc === streamUrl) return true;
+  const resolvedTarget = resolveMediaUrl(streamUrl);
+  return Boolean(resolvedTarget && resolveMediaUrl(curSrc) === resolvedTarget);
+}
+
+export function isAbortPlayError(err: unknown): boolean {
+  return (err as { name?: string } | null)?.name === "AbortError";
 }

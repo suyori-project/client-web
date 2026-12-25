@@ -144,6 +144,10 @@ export class UnifiedPlaybackEngine
     return this.active.buffering;
   }
 
+  get needsUserGesture(): boolean {
+    return this.active.needsUserGesture;
+  }
+
   get playbackRate(): number {
     return this.active.playbackRate;
   }
@@ -216,6 +220,7 @@ export class UnifiedPlaybackEngine
           ended: false,
           ready: false,
           buffering: !request.paused,
+          needsUserGesture: false,
         });
       }
     } else {

@@ -14,6 +14,7 @@ import type {
 } from "../../player/engine/types.ts";
 import type { usePlaybackSession } from "../../player/usePlaybackSession.ts";
 import type { ShaderPresetId, WebGpuStats } from "../../player/webgpu/types.ts";
+import { PlayIcon } from "../../ui/Icons.tsx";
 import { SkipSegment } from "../SkipSegment.tsx";
 import type { ActivePopover } from "./PlayerHudOverlay.tsx";
 import { PlayerSettingsMenu } from "./PlayerSettingsMenu.tsx";
@@ -51,6 +52,7 @@ export interface PlayerOverlaysProps {
   mediaReady: boolean;
   ready?: boolean;
   buffering: boolean;
+  needsUserGesture?: boolean;
   showSpinner?: boolean;
   isCaching: boolean;
   restart: string | null;
@@ -81,6 +83,7 @@ export interface PlayerOverlaysProps {
   externalModalOpen?: boolean;
   showStats: boolean;
   watchTogetherDisabled?: boolean;
+  onTogglePlay?: () => void;
   onChangePlaybackRate: (rate: number) => void;
   onChangeShaderPreset?: (preset: ShaderPresetId) => void;
   onToggleHdrOutput?: (enabled: boolean) => void;
@@ -132,6 +135,7 @@ export function PlayerOverlays({
   mediaReady,
   ready = false,
   buffering,
+  needsUserGesture = false,
   showSpinner,
   isCaching,
   restart,
@@ -162,6 +166,7 @@ export function PlayerOverlays({
   externalModalOpen = false,
   showStats,
   watchTogetherDisabled = false,
+  onTogglePlay,
   onChangePlaybackRate,
   onChangeShaderPreset,
   onToggleHdrOutput,
@@ -185,12 +190,17 @@ export function PlayerOverlays({
 }: PlayerOverlaysProps) {
   const { selectedSubtitleId, setSelectedSubtitleId } = session;
   const playback = effectivePlayback;
+  const hasBlockingState = Boolean(session.error || videoError || restart);
   const spinnerVisible =
     showSpinner ??
     ((!mediaReady || (session.loading && !isCaching) || buffering) &&
-      !session.error &&
-      !videoError &&
-      !restart);
+      !needsUserGesture &&
+      !hasBlockingState);
+  const showTapToPlay =
+    Boolean(needsUserGesture) &&
+    !spinnerVisible &&
+    !isCaching &&
+    !hasBlockingState;
 
   return (
     <>
@@ -215,6 +225,21 @@ export function PlayerOverlays({
             {!mediaReady ? "Loading episodes..." : "Loading stream..."}
           </span>
         </div>
+      )}
+
+      {showTapToPlay && onTogglePlay && (
+        <button
+          type="button"
+          className="cinema-tap-to-play"
+          data-testid="player-tap-to-play"
+          aria-label="Play"
+          onClick={(e) => {
+            e.stopPropagation();
+            onTogglePlay();
+          }}
+        >
+          <PlayIcon size={28} />
+        </button>
       )}
 
       {isCaching && (

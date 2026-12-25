@@ -439,7 +439,14 @@ describe("Mobile & progressive playback polish", () => {
 
     // Emits buffering: true, ready: false immediately on load().
     expect(states).toEqual([
-      { playing: false, paused: false, ended: false, ready: false, buffering: true },
+      {
+        playing: false,
+        paused: false,
+        ended: false,
+        ready: false,
+        buffering: true,
+        needsUserGesture: false,
+      },
     ]);
     expect(times).toEqual([807]);
     expect(engine.buffering).toBe(true);
@@ -506,6 +513,7 @@ describe("Mobile & progressive playback polish", () => {
       ended: false,
       ready: false,
       buffering: true,
+      needsUserGesture: false,
     });
     expect(engine.buffering).toBe(true);
 
