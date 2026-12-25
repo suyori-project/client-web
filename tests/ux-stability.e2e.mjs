@@ -6,11 +6,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import { chromium } from "playwright-core";
 
 const REPO_ROOT = path.resolve(
@@ -667,6 +668,36 @@ function rectsOverlap(a, b) {
     a.y + a.height > b.y + 0.5
   );
 }
+
+test("built jassubWorker asset is a single classic-worker-safe script without top-level await", () => {
+  const assetsDir = path.join(DIST_DIR, "assets");
+  assert.ok(
+    existsSync(assetsDir),
+    "Run `npm run build` before verifying built worker assets.",
+  );
+  const workerFile = readdirSync(assetsDir).find(
+    (name) => /^jassubWorker-.*\.js$/.test(name),
+  );
+  assert.ok(workerFile, "Expected built dist/assets/jassubWorker-*.js asset");
+  const code = readFileSync(path.join(assetsDir, workerFile), "utf8");
+  // Classic Worker scripts (`new Worker(url)`) throw SyntaxError on top-level
+  // await, static ESM import/export, or module syntax. vm.Script parses strictly
+  // as a classic script.
+  assert.doesNotThrow(
+    () => new vm.Script(code, { filename: workerFile }),
+    `Built ${workerFile} must parse cleanly as a classic Worker script`,
+  );
+  assert.match(
+    code,
+    /suyori\.jassub\.desynchronizedFalsePatch/,
+    `Built ${workerFile} must inline the OffscreenCanvas desynchronized:false patch`,
+  );
+  assert.doesNotMatch(
+    code,
+    /await\s+import\s*\(\s*[`'"]\.\/worker-/,
+    `Built ${workerFile} must not split JASSUB's worker body behind a top-level await import()`,
+  );
+});
 
 test(
   "Web Vitals, zero-CLS out-of-order stability, cached back-nav, mode-aware Play/Versions & frosted Versions sheet",
