@@ -70,4 +70,25 @@ describe("PlaybackEngine architectural boundaries", () => {
     const lineCount = content.split(/\r?\n/).length;
     expect(lineCount).toBeLessThanOrEqual(400);
   });
+
+  it("keeps jassubWorker.ts free of top-level await and dynamic import() so Vite emits a classic-worker-safe bundle", () => {
+    const workerSrc = readFileSync(
+      path.join(SRC_ROOT, "player/jassubWorker.ts"),
+      "utf8",
+    );
+    const patchEntrySrc = readFileSync(
+      path.join(SRC_ROOT, "player/applyJassubContextPatch.ts"),
+      "utf8",
+    );
+    const workerCode = workerSrc
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+    expect(workerCode).not.toMatch(/\bawait\b/);
+    expect(workerCode).not.toMatch(/\bimport\s*\(/);
+    const patchImportIdx = workerCode.indexOf('import "./applyJassubContextPatch');
+    const jassubImportIdx = workerCode.indexOf('import "jassub/dist/worker/worker.js"');
+    expect(patchImportIdx).toBeGreaterThanOrEqual(0);
+    expect(jassubImportIdx).toBeGreaterThan(patchImportIdx);
+    expect(patchEntrySrc).toMatch(/\bpatchOffscreenCanvasGetContext\s*\(\s*\)/);
+  });
 });
