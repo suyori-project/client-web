@@ -138,3 +138,17 @@ export const MinusIcon = (p: IconProps) => (
     <path d="M5 12h14" />
   </PlayerSvg>
 );
+
+export const RewindChevronsIcon = (p: IconProps) => (
+  <PlayerSvg strokeWidth={2} {...p}>
+    <path d="m11 17-5-5 5-5" />
+    <path d="m18 17-5-5 5-5" />
+  </PlayerSvg>
+);
+
+export const FastForwardChevronsIcon = (p: IconProps) => (
+  <PlayerSvg strokeWidth={2} {...p}>
+    <path d="m6 17 5-5-5-5" />
+    <path d="m13 17 5-5-5-5" />
+  </PlayerSvg>
+);

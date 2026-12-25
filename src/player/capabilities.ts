@@ -27,6 +27,7 @@ export interface CapabilityProbeEnv {
   styledSubtitles?: boolean;
   demuxSupport?: DemuxSupport;
   webgpuSupported?: boolean;
+  hlsSupported?: boolean;
 }
 
 export interface CapabilityDiagnostics {
@@ -299,7 +300,23 @@ async function probeBrowserCapabilitiesUncached(
     navigator?: { gpu?: { requestAdapter?: unknown } };
     VideoDecoder?: unknown;
     AudioWorkletNode?: unknown;
+    MediaSource?: { isTypeSupported?: (mime: string) => boolean };
+    ManagedMediaSource?: { isTypeSupported?: (mime: string) => boolean };
   };
+  const hasNativeHls = Boolean(
+    videoEl &&
+      (playability(videoEl, "application/vnd.apple.mpegurl") !== "" ||
+        playability(videoEl, "application/x-mpegurl") !== ""),
+  );
+  const hasMseHls = Boolean(
+    (typeof g.MediaSource !== "undefined" &&
+      typeof g.MediaSource?.isTypeSupported === "function") ||
+      (typeof g.ManagedMediaSource !== "undefined" &&
+        typeof g.ManagedMediaSource?.isTypeSupported === "function"),
+  );
+  if (env.hlsSupported ?? (hasMseHls || hasNativeHls)) {
+    containers.add("hls");
+  }
   const hasWebGpuGlobals =
     Boolean(g.isSecureContext) &&
     typeof g.navigator?.gpu?.requestAdapter === "function" &&

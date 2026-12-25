@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { SubtitleTrack } from "../../api/types.ts";
 import { CheckIcon, LayersIcon, PlusIcon, XIcon } from "../../ui/Icons.tsx";
 import { MinusIcon } from "../../ui/PlayerIcons.tsx";
+import { PopoverScrollBody } from "./PopoverScrollBody.tsx";
 
 export interface BrowserAudioTrack {
   id: string;
@@ -81,7 +82,7 @@ export function TrackPickerPopover({
       </div>
 
       {tab === "subtitles" ? (
-        <div className="player-popover-body">
+        <PopoverScrollBody contentKey={`subtitles-${subtitles.length}`}>
           <div className="popover-list">
             <button
               type="button"
@@ -170,9 +171,9 @@ export function TrackPickerPopover({
               </button>
             </div>
           </div>
-        </div>
+        </PopoverScrollBody>
       ) : (
-        <div className="player-popover-body">
+        <PopoverScrollBody contentKey={`audio-${audioTracks.length}`}>
           {audioTracks.length > 0 ? (
             <div className="popover-list">
               {audioTracks.map((track) => (
@@ -214,7 +215,7 @@ export function TrackPickerPopover({
               </button>
             </div>
           )}
-        </div>
+        </PopoverScrollBody>
       )}
     </div>
   );

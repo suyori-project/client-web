@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from "react";
 import type { SuyoriConnectClient } from "../../api/connectClient.ts";
 import type {
   CanonicalMedia,
@@ -205,6 +206,22 @@ export function PlayerOverlays({
     !activePopover &&
     !versionsOpen &&
     !externalModalOpen;
+  const gestureBackdropCandidates = useMemo(() => {
+    const urls = [
+      episode?.stillUrl,
+      media.metadata?.backdropUrl,
+      media.metadata?.artwork?.[0]?.url,
+    ].filter((url): url is string => Boolean(url));
+    return Array.from(new Set(urls));
+  }, [episode?.stillUrl, media.metadata?.backdropUrl, media.metadata?.artwork]);
+  const [backdropIndex, setBackdropIndex] = useState(0);
+  useEffect(() => {
+    setBackdropIndex(0);
+  }, [gestureBackdropCandidates]);
+  const gestureBackdropUrl =
+    showTapToPlay && (!ready || currentTime <= 0)
+      ? (gestureBackdropCandidates[backdropIndex] ?? "")
+      : "";
 
   return (
     <>
@@ -228,6 +245,20 @@ export function PlayerOverlays({
           <span className="sr-only">
             {!mediaReady ? "Loading episodes..." : "Loading stream..."}
           </span>
+        </div>
+      )}
+
+      {gestureBackdropUrl && (
+        <div
+          className="cinema-gesture-backdrop"
+          data-testid="player-gesture-backdrop"
+          aria-hidden="true"
+        >
+          <img
+            src={gestureBackdropUrl}
+            alt=""
+            onError={() => setBackdropIndex((idx) => idx + 1)}
+          />
         </div>
       )}
 

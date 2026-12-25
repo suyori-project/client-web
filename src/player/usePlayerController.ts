@@ -71,6 +71,7 @@ export function usePlayerController({
   const extrasHandlerRef = useRef<
     (extras: { subtitles: SubtitleTrack[]; chapters: ChapterMark[] }) => void
   >(() => {});
+  const beforeSuspendRef = useRef<() => void>(() => {});
 
   const [shaderLoading, setShaderLoading] = useState(false);
   const [localToast, setLocalToast] = useState<string | null>(null);
@@ -145,6 +146,7 @@ export function usePlayerController({
     engine,
     activeSubtitleTrackRef,
     onFailover: showTransientToast,
+    onBeforeSuspend: () => beforeSuspendRef.current(),
   });
 
   const {
@@ -181,6 +183,7 @@ export function usePlayerController({
   const ui = useEngineState(engine);
   const activeSessionId = playback?.primaryStream?.sessionId ?? "";
   const streamUrl = playback?.primaryStream?.streamUrl;
+  const streamContainer = playback?.primaryStream?.container;
 
   const effectivePlayback = useMemo<ResolvePlaybackResponse | null>(() => {
     if (!playback) return null;
@@ -260,7 +263,8 @@ export function usePlayerController({
     engine.setStatsVisible(showStats);
   }, [engine, showStats]);
 
-  const { reportProgress } = usePlayerProgress({
+  const { reportProgress, reportKeepaliveProgress } = usePlayerProgress({
+    client,
     engine,
     profileId,
     canonicalMediaId,
@@ -269,6 +273,7 @@ export function usePlayerController({
     isCurrentSession: session.isCurrent,
     onProgress,
   });
+  beforeSuspendRef.current = reportKeepaliveProgress;
 
   useEffect(() => {
     const unsubEnded = engine.on("ended", () => {
@@ -459,6 +464,7 @@ export function usePlayerController({
     canonicalEpisodeId,
     activeSessionId,
     streamUrl,
+    streamContainer,
     engineMode,
     restart,
     isCaching,

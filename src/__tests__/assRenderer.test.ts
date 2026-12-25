@@ -190,6 +190,66 @@ describe("styled subtitle renderer lifetime", () => {
     expect(opts.workerUrl).not.toMatch(/^data:/);
     expect(opts.workerUrl).not.toContain("node_modules");
   });
+
+  it("drives external-clock WebGPU ASS sync via requestAnimationFrame, updates timeOffset in-place, and repaints on orientationchange", async () => {
+    const rafCallbacks: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+
+    let presentedTime = 5.0;
+    const target = {
+      mountOverlayCanvas: (canvas: HTMLCanvasElement) => {
+        document.body.appendChild(canvas);
+        return () => canvas.remove();
+      },
+      getTimeSeconds: () => 0,
+      getPresentedTimeSeconds: () => presentedTime,
+      getVideoSize: () => ({ width: 1920, height: 1080 }),
+      subscribeTime: () => () => {},
+      subscribeSeeked: () => () => {},
+      getNativeVideoElement: () => null,
+    };
+
+    const handle = await mountAss(
+      target,
+      "[Script Info]",
+      [],
+      controller.signal,
+      vi.fn(),
+    );
+    expect(handle).toBeTruthy();
+    expect(manualRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({ mediaTime: 5 }),
+      true,
+    );
+
+    // Advance presentedMs -> rAF frame polls getPresentedTimeSeconds() smoothly.
+    presentedTime = 5.25;
+    rafCallbacks.shift()?.(16);
+    await Promise.resolve();
+    expect(manualRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({ mediaTime: 5.25 }),
+      false,
+    );
+
+    // In-place delay update adjusts mediaTime without creating a second renderer!
+    handle?.setDelaySeconds(1.0);
+    await Promise.resolve();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(manualRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({ mediaTime: 4.25 }),
+      true,
+    );
+
+    // orientationchange triggers a forced repaint.
+    const callsBeforeOrientation = manualRender.mock.calls.length;
+    window.dispatchEvent(new Event("orientationchange"));
+    await Promise.resolve();
+    expect(manualRender.mock.calls.length).toBeGreaterThan(callsBeforeOrientation);
+  });
 });
 
 describe("JASSUB OffscreenCanvas desynchronized patch", () => {

@@ -17,6 +17,7 @@
   "dependencies": {
     "@aiostreams/webgpu-player": "0.5.3",
     "@suyori/sdk": "github:suyori-project/sdk-ts#e075267be1d67b4f51b1d14b2af0f5f4f16e6698",
+    "hls.js": "^1.7.5",
     "jassub": "^2.5.38",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

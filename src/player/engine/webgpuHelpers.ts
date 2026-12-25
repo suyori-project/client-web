@@ -55,6 +55,44 @@ export function parseWebGpuDecoderBackend(route: string | null): string | null {
   return backend;
 }
 
+const WEBGPU_AUDIO_GESTURE_PATTERN =
+  /audiocontext\s+resume|prewarmed\s+audiocontext|notallowederror|user\s+activation|user\s+gesture|autoplay/i;
+
+/**
+ * Identifies WebGPU startup/playback rejections caused by browser autoplay /
+ * AudioContext user-activation restrictions so the engine can prompt for a tap
+ * instead of permanently falling back to HTML5.
+ */
+export function isWebGpuAudioGestureReason(reason: string): boolean {
+  return WEBGPU_AUDIO_GESTURE_PATTERN.test(reason);
+}
+
+/**
+ * Returns true on coarse-pointer (mobile) browsers when autoplay with audio is
+ * requested before any user activation has occurred on the document.
+ */
+export function needsProactiveWebGpuGesture(
+  paused: boolean,
+  muted: boolean,
+): boolean {
+  if (paused || muted) return false;
+  const nav =
+    typeof navigator !== "undefined"
+      ? (navigator as Navigator & {
+          userActivation?: { hasBeenActive?: boolean };
+        })
+      : undefined;
+  if (nav?.userActivation?.hasBeenActive !== false) return false;
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  try {
+    return window.matchMedia("(pointer: coarse)").matches;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Presentation-aware stall watchdog for WebGPU playback.
  * Never resets on buffering oscillations (`waiting` <-> `playing`) and suspends

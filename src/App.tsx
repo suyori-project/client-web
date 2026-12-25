@@ -28,6 +28,7 @@ import { useToasts } from "./hooks/useToasts.ts";
 import { StatusBanners } from "./components/shell/StatusBanners.tsx";
 import { useAppRoute, type AppRoute } from "./hooks/useAppRoutes.ts";
 import { probeBrowserCapabilities } from "./player/capabilities.ts";
+import { warmUpWebGpuEngine } from "./player/webgpu/loader.ts";
 import { viewCache } from "./state/viewCache.ts";
 
 export function App() {
@@ -122,7 +123,13 @@ function Viewer({
     onEnqueueProgress: progress.enqueue,
   });
 
+  const routeRef = useRef(route);
+  routeRef.current = route;
+
   useEffect(() => {
+    let cancelled = false;
+    let idleId: number | undefined;
+    let warmupTimer: number | undefined;
     const w = window as Window & {
       requestIdleCallback?: (
         cb: () => void,
@@ -130,19 +137,39 @@ function Viewer({
       ) => number;
       cancelIdleCallback?: (id: number) => void;
     };
-    if (typeof w.requestIdleCallback === "function") {
-      const id = w.requestIdleCallback(
-        () => {
-          void probeBrowserCapabilities().catch(() => {});
-        },
-        { timeout: 1_500 },
-      );
-      return () => w.cancelIdleCallback?.(id);
-    }
-    const timer = window.setTimeout(() => {
-      void probeBrowserCapabilities().catch(() => {});
-    }, 50);
-    return () => window.clearTimeout(timer);
+    const scheduleIdle = (task: () => void, timeout: number) => {
+      if (typeof w.requestIdleCallback === "function") {
+        idleId = w.requestIdleCallback(task, { timeout });
+      } else {
+        task();
+      }
+    };
+    // Defer GPU adapter probing and WebGPU WASM pre-warming past initial paint
+    // so cold Home loads and early navigation never compete with Hero LCP.
+    const probeTimer = window.setTimeout(() => {
+      if (cancelled) return;
+      scheduleIdle(() => {
+        if (cancelled) return;
+        void probeBrowserCapabilities()
+          .then(({ rendererMode }) => {
+            if (cancelled || rendererMode !== "webgpu") return;
+            warmupTimer = window.setTimeout(() => {
+              if (cancelled) return;
+              scheduleIdle(() => {
+                if (cancelled) return;
+                void warmUpWebGpuEngine(() => routeRef.current === "player");
+              }, 3_000);
+            }, 2_000);
+          })
+          .catch(() => {});
+      }, 2_000);
+    }, 2_500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(probeTimer);
+      if (warmupTimer !== undefined) window.clearTimeout(warmupTimer);
+      if (idleId !== undefined) w.cancelIdleCallback?.(idleId);
+    };
   }, []);
 
   useEffect(() => {

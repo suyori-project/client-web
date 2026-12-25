@@ -1,8 +1,13 @@
 import type { MediaStreamDescriptor } from "../../api/types.ts";
 import type { BrowserAudioTrack } from "../../components/player/TrackPickerPopover.tsx";
 import { prepareMatroska } from "../matroska/pipeline.ts";
-import { computeBufferedEnd } from "../sessionHelpers.ts";
+import { computeBufferedEnd, isHlsStream } from "../sessionHelpers.ts";
 import { TypedEmitter } from "./emitter.ts";
+import {
+  attachHlsStream,
+  type HlsModuleLoader,
+  type HlsSessionHandle,
+} from "./hlsAdapter.ts";
 import {
   attachHtml5VideoListeners,
   HTML5_HAVE_METADATA,
@@ -37,8 +42,12 @@ interface PendingStart {
 
 const STARTUP_IDLE_TIMEOUT_MS = 2_500;
 
+export interface Html5EngineOptions {
+  loadHlsModule?: HlsModuleLoader;
+}
+
 /**
- * HTML5 / MSE playback engine encapsulating all direct HTMLVideoElement access.
+ * HTML5 / MSE / HLS playback engine encapsulating all direct HTMLVideoElement access.
  * No code outside src/player/engine/ interacts with HTMLVideoElement directly.
  */
 export class Html5PlaybackEngine
@@ -47,13 +56,19 @@ export class Html5PlaybackEngine
 {
   readonly kind = "html5" as const;
 
+  private readonly loadHlsModule?: HlsModuleLoader;
   private video: HTMLVideoElement | null = null;
   private detachListeners: (() => void) | null = null;
+  private hlsHandle: HlsSessionHandle | null = null;
+  private hlsAbort: AbortController | null = null;
+  private hlsManagedMse = false;
+  private pendingLoadRequest: EngineLoadRequest | null = null;
   private active = true;
   private pendingStart: PendingStart | null = null;
   private lastStreamUrl = "";
   private loadSeq = 0;
   private startupIdleTimer: number | null = null;
+  private _route: string | null = null;
   private _audioTracks: BrowserAudioTrack[] = [];
   private _buffering = false;
   private _needsUserGesture = false;
@@ -67,6 +82,11 @@ export class Html5PlaybackEngine
   private _bufferedEnd = 0;
   private _hasPresented = false;
   private _framesPresented = 0;
+
+  constructor(options?: Html5EngineOptions) {
+    super();
+    this.loadHlsModule = options?.loadHlsModule;
+  }
 
   get currentTime(): number {
     if (this.hasUnappliedResumeStart(this.video)) {
@@ -102,7 +122,7 @@ export class Html5PlaybackEngine
   get muted(): boolean { return this.video ? this.video.muted : this._muted; }
   get audioTracks(): readonly BrowserAudioTrack[] { return this._audioTracks; }
   get stats() { return null; }
-  get route() { return null; }
+  get route() { return this._route; }
   get presentation(): PresentationProgress {
     return readHtml5Presentation(
       this.video,
@@ -120,9 +140,12 @@ export class Html5PlaybackEngine
     this.active = active;
     if (!active) {
       this.clearStartupIdleTimer();
+      this.teardownHls();
       this.loadSeq += 1;
       this.pendingStart = null;
+      this.pendingLoadRequest = null;
       this.lastStreamUrl = "";
+      this._route = null;
       this._needsUserGesture = false;
       this.video?.pause();
     }
@@ -234,15 +257,26 @@ export class Html5PlaybackEngine
       },
     });
 
-    if (this.active && this.pendingStart && this.lastStreamUrl) {
+    if (this.active && this.pendingLoadRequest) {
+      const req = this.pendingLoadRequest;
+      this.pendingLoadRequest = null;
+      if (isHlsStream(req.container, req.streamUrl)) {
+        this.startHlsAttach(el, req, this.loadSeq);
+      } else {
+        this.syncElementLoadState(el, req.streamUrl);
+      }
+    } else if (this.active && this.pendingStart && this.lastStreamUrl) {
       this.syncElementLoadState(el, this.lastStreamUrl);
     }
   }
 
   prepareLoad(request: EngineLoadRequest): void {
     this.clearStartupIdleTimer();
+    this.teardownHls();
     this.loadSeq += 1;
+    const seq = this.loadSeq;
     this.lastStreamUrl = request.streamUrl;
+    this._route = null;
     this._volume = Math.min(1, Math.max(0, request.volume));
     this._muted = request.muted;
     this._playbackRate = request.playbackRate;
@@ -274,16 +308,31 @@ export class Html5PlaybackEngine
       bufferedEnd: this._bufferedEnd,
     });
     this.emitState();
+    this.emit("statschange", {
+      stats: null,
+      route: this._route,
+      diagnostics: this.diagnostics,
+    });
     if (el && this.active) {
-      this.syncElementLoadState(el, request.streamUrl);
+      this.pendingLoadRequest = null;
+      if (isHlsStream(request.container, request.streamUrl)) {
+        this.startHlsAttach(el, request, seq);
+      } else {
+        this.syncElementLoadState(el, request.streamUrl);
+      }
+    } else if (this.active) {
+      this.pendingLoadRequest = { ...request };
     }
   }
 
   clear(): void {
     this.clearStartupIdleTimer();
+    this.teardownHls();
     this.loadSeq += 1;
     this.pendingStart = null;
+    this.pendingLoadRequest = null;
     this.lastStreamUrl = "";
+    this._route = null;
     this._playing = false;
     this._buffering = false;
     this._needsUserGesture = false;
@@ -387,6 +436,9 @@ export class Html5PlaybackEngine
   }
 
   selectAudioTrack(id: string): void {
+    if (this.hlsHandle?.selectAudioTrack(id)) {
+      return;
+    }
     const tracks = selectHtml5AudioTrack(this.video, id);
     if (!tracks) return;
     this._audioTracks = tracks;
@@ -447,16 +499,102 @@ export class Html5PlaybackEngine
     return this.video;
   }
 
+  enterNativeFullscreen(): boolean {
+    const el = this.video as
+      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+      | null;
+    if (typeof el?.webkitEnterFullscreen === "function") {
+      try {
+        el.webkitEnterFullscreen();
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
   destroy(): void {
     this.clearStartupIdleTimer();
+    this.teardownHls();
     this.loadSeq += 1;
     this.detachListeners?.();
     this.detachListeners = null;
     this.pendingStart = null;
+    this.pendingLoadRequest = null;
     this.lastStreamUrl = "";
+    this._route = null;
     this._needsUserGesture = false;
     this.clearListeners();
     this.video = null;
+  }
+
+  private teardownHls(): void {
+    this.hlsAbort?.abort();
+    this.hlsAbort = null;
+    this.hlsHandle?.destroy();
+    this.hlsHandle = null;
+    this.hlsManagedMse = false;
+  }
+
+  private startHlsAttach(
+    el: HTMLVideoElement,
+    request: EngineLoadRequest,
+    seq: number,
+  ): void {
+    const controller = new AbortController();
+    this.hlsAbort = controller;
+    void attachHlsStream(
+      el,
+      request,
+      {
+        onRoute: (route) => {
+          if (!this.active || seq !== this.loadSeq || controller.signal.aborted) {
+            return;
+          }
+          this._route = route;
+          this.hlsManagedMse = route === "HLS.js (MSE)";
+          this.emit("statschange", {
+            stats: null,
+            route: this._route,
+            diagnostics: this.diagnostics,
+          });
+        },
+        onDuration: (dur) => {
+          if (!this.active || seq !== this.loadSeq || controller.signal.aborted) {
+            return;
+          }
+          this._duration = dur;
+          this.emit("durationchange", { duration: dur });
+        },
+        onAudioTracks: (tracks) => {
+          if (!this.active || seq !== this.loadSeq || controller.signal.aborted) {
+            return;
+          }
+          this._audioTracks = tracks;
+          this.emit("trackschange", { audioTracks: tracks });
+        },
+        onFatalError: (message) => {
+          if (!this.active || seq !== this.loadSeq || controller.signal.aborted) {
+            return;
+          }
+          this.clearStartupIdleTimer();
+          this._needsUserGesture = false;
+          this._buffering = false;
+          this.emitState();
+          this.emit("error", { mediaError: el.error, message });
+        },
+      },
+      { signal: controller.signal, loadHlsModule: this.loadHlsModule },
+    ).then((handle) => {
+      if (!handle) return;
+      if (!this.active || seq !== this.loadSeq || controller.signal.aborted) {
+        handle.destroy();
+        return;
+      }
+      this.hlsHandle = handle;
+      this.hlsManagedMse = handle.managesMse;
+    });
   }
 
   private hasUnappliedResumeStart(el: HTMLVideoElement | null): boolean {
@@ -533,12 +671,18 @@ export class Html5PlaybackEngine
   private handleLoadedMetadata(videoEl: HTMLVideoElement, dur: number): void {
     this.clearStartupIdleTimer();
     this._ready = true;
-    this._duration = dur;
-    this.emit("durationchange", { duration: dur });
-    this._audioTracks = readHtml5AudioTracks(videoEl);
-    this.emit("trackschange", { audioTracks: this._audioTracks });
+    const effectiveDur =
+      Number.isFinite(dur) && dur > 0 ? dur : this._duration;
+    if (effectiveDur > 0) {
+      this._duration = effectiveDur;
+      this.emit("durationchange", { duration: effectiveDur });
+    }
+    if (!this.hlsManagedMse) {
+      this._audioTracks = readHtml5AudioTracks(videoEl);
+      this.emit("trackschange", { audioTracks: this._audioTracks });
+    }
     const wasPausedStart = Boolean(this.pendingStart?.paused);
-    this.applyPendingStart(videoEl, dur);
+    this.applyPendingStart(videoEl, effectiveDur);
     if (wasPausedStart) {
       this._buffering = false;
       this._needsUserGesture = false;
@@ -583,8 +727,15 @@ export class Html5PlaybackEngine
     }
 
     if (pending.startSeconds > 0) {
-      if (dur > 0) {
-        el.currentTime = Math.min(pending.startSeconds, dur);
+      const target = dur > 0 ? Math.min(pending.startSeconds, dur) : pending.startSeconds;
+      const alreadyNearTarget =
+        this.hlsManagedMse &&
+        Number.isFinite(el.currentTime) &&
+        Math.abs(el.currentTime - target) <= 1.5;
+      if (alreadyNearTarget) {
+        this._currentTime = el.currentTime;
+      } else if (dur > 0) {
+        el.currentTime = target;
         this._currentTime = el.currentTime;
       } else if (el.seekable && el.seekable.length > 0) {
         const seekableEnd = el.seekable.end(el.seekable.length - 1);

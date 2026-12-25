@@ -64,27 +64,36 @@ export function StatsForNerdsPopover({
   const stream = playback?.primaryStream;
   const trace = playback?.trace;
 
+  const isHlsRoute =
+    engineMode === "html5" &&
+    (webgpuRoute === "HLS.js (MSE)" || webgpuRoute === "HLS (Native)");
   const activeWebGpuRoute =
-    webgpuRoute ?? webgpuStats?.route ?? recoveryDiagnostics?.lastWebGpuRoute ?? null;
+    engineMode === "webgpu"
+      ? (webgpuRoute ?? webgpuStats?.route ?? null)
+      : (recoveryDiagnostics?.lastWebGpuRoute ?? null);
   const webgpuBackend = parseWebGpuDecoderBackend(activeWebGpuRoute);
   const decoderBackend =
     engineMode === "webgpu"
       ? (webgpuBackend ?? "webgpu")
-      : demuxed
-        ? "MSE (Matroska)"
-        : "HTML5 native";
+      : isHlsRoute
+        ? webgpuRoute!
+        : demuxed
+          ? "MSE (Matroska)"
+          : "HTML5 native";
 
   const subtitleSuffix = assActive ? " + JASSUB" : pgsActive ? " + PGS" : "";
   const rendererLabel =
     engineMode === "webgpu"
       ? `WebGPU${webgpuRoute ? ` (${webgpuRoute})` : ""}${subtitleSuffix}`
-      : demuxed
-        ? assActive
-          ? "JASSUB + MSE (Matroska)"
-          : "Matroska · MSE"
-        : assActive
-          ? "JASSUB + HTML5 Video"
-          : "HTML5 Video";
+      : isHlsRoute
+        ? `${webgpuRoute}${subtitleSuffix}`
+        : demuxed
+          ? assActive
+            ? "JASSUB + MSE (Matroska)"
+            : "Matroska · MSE"
+          : assActive
+            ? "JASSUB + HTML5 Video"
+            : "HTML5 Video";
 
   const width = webgpuStats?.video?.Width ?? stream?.width;
   const height = webgpuStats?.video?.Height ?? stream?.height;

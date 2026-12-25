@@ -18,6 +18,7 @@ import { isMatroska } from "./sessionHelpers.ts";
 import { sanitizeMediaErrorMessage } from "./videoError.ts";
 
 const MAX_AUTO_FAILOVERS = 3;
+export const BACKGROUND_PAUSED_SUSPEND_MS = 75_000;
 
 export interface CommittedPlaybackSource {
   playback: ResolvePlaybackResponse;
@@ -40,6 +41,7 @@ interface PlaybackTarget {
   engine: UnifiedPlaybackEngine;
   activeSubtitleTrackRef: { current: SubtitleTrack | null };
   onFailover?: (message: string) => void;
+  onBeforeSuspend?: () => void;
 }
 
 interface Lease {
@@ -88,6 +90,7 @@ export function usePlaybackSession(
     engine,
     activeSubtitleTrackRef,
     onFailover,
+    onBeforeSuspend,
   }: PlaybackTarget,
 ) {
   const [source, setSource] = useState<CommittedPlaybackSource | null>(null);
@@ -107,6 +110,8 @@ export function usePlaybackSession(
   const switchingCountRef = useRef(0);
   const onFailoverRef = useRef(onFailover);
   onFailoverRef.current = onFailover;
+  const onBeforeSuspendRef = useRef(onBeforeSuspend);
+  onBeforeSuspendRef.current = onBeforeSuspend;
 
   const latestStartZeroRef = useRef(startFromBeginning);
   latestStartZeroRef.current = startFromBeginning;
@@ -128,6 +133,7 @@ export function usePlaybackSession(
     let active: Lease | undefined;
     let pending: Lease | undefined;
     let pollTimer: number | undefined;
+    let bgSuspendTimer: number | undefined;
     let demuxFailed = false;
     let webgpuFailed = false;
     let failoverCount = 0;
@@ -150,6 +156,13 @@ export function usePlaybackSession(
       if (pollTimer !== undefined) {
         window.clearTimeout(pollTimer);
         pollTimer = undefined;
+      }
+    };
+
+    const clearBgSuspendTimer = () => {
+      if (bgSuspendTimer !== undefined) {
+        window.clearTimeout(bgSuspendTimer);
+        bgSuspendTimer = undefined;
       }
     };
 
@@ -181,6 +194,7 @@ export function usePlaybackSession(
 
     async function releaseAll() {
       clearPoll();
+      clearBgSuspendTimer();
       const requested = pending;
       const previous = active;
       pending = active = undefined;
@@ -228,12 +242,37 @@ export function usePlaybackSession(
 
     function suspend() {
       if (!active && !pending) return;
+      clearBgSuspendTimer();
+      onBeforeSuspendRef.current?.();
       const snap = engine.captureSnapshot();
       lastOption = active?.playback?.selectedOptionId;
       lastAcquireUncached = false;
       pendingResume = { ...snap, paused: false };
       void stop();
       setRestart("Resume");
+    }
+
+    function syncBackgroundSuspendTimer() {
+      const hidden =
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden";
+      if (hidden && engine.paused && (active || pending)) {
+        if (bgSuspendTimer === undefined) {
+          bgSuspendTimer = window.setTimeout(() => {
+            bgSuspendTimer = undefined;
+            if (
+              typeof document !== "undefined" &&
+              document.visibilityState === "hidden" &&
+              engine.paused &&
+              (active || pending)
+            ) {
+              suspend();
+            }
+          }, BACKGROUND_PAUSED_SUSPEND_MS);
+        }
+      } else {
+        clearBgSuspendTimer();
+      }
     }
 
     function recover() {
@@ -549,9 +588,17 @@ export function usePlaybackSession(
       },
     };
     window.addEventListener("pagehide", suspend);
+    document.addEventListener("visibilitychange", syncBackgroundSuspendTimer);
+    const unsubBgState = engine.on("statechange", syncBackgroundSuspendTimer);
     void resolve(initialOptionId, initialAcquireUncached);
     return () => {
       window.removeEventListener("pagehide", suspend);
+      document.removeEventListener(
+        "visibilitychange",
+        syncBackgroundSuspendTimer,
+      );
+      unsubBgState();
+      clearBgSuspendTimer();
       controls.current = null;
       void releaseAll();
     };

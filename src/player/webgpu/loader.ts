@@ -5,7 +5,7 @@ import {
 } from "./types.ts";
 
 const EMBEDDED_MODULE_PATH = "/webgpu-player/webgpu-player/EmbeddedPlayer.js";
-const ADAPTER_PROBE_TIMEOUT_MS = 1_500;
+const ADAPTER_PROBE_TIMEOUT_MS = 5_000;
 
 export interface WebGpuRuntimeProbeEnv {
   isSecureContext?: boolean;
@@ -127,6 +127,28 @@ export function loadWebGpuEngine(): Promise<WebGpuEmbeddedModule | null> {
       return null;
     });
   return cachedEnginePromise;
+}
+
+let warmUpPromise: Promise<void> | null = null;
+
+/**
+ * Warms up the self-hosted WebGPU-Player engine during browser idle time so
+ * worker/shader initialization completes before playback starts.
+ */
+export function warmUpWebGpuEngine(
+  isPlaybackActive: () => boolean = () => false,
+): Promise<void> {
+  if (warmUpPromise) return warmUpPromise;
+  warmUpPromise = (async () => {
+    const supported = await probeWebGpuRuntime();
+    if (!supported) return;
+    const mod = await loadWebGpuEngine();
+    if (!mod || typeof mod.warmUp !== "function") return;
+    await mod.warmUp(isPlaybackActive);
+  })().catch(() => {
+    warmUpPromise = null;
+  });
+  return warmUpPromise;
 }
 
 /**

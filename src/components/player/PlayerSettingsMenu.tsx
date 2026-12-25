@@ -4,6 +4,7 @@ import {
   SHADER_PRESETS,
   type ShaderPresetId,
 } from "../../player/webgpu/types.ts";
+import { PopoverScrollBody } from "./PopoverScrollBody.tsx";
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
@@ -63,7 +64,7 @@ export function PlayerSettingsMenu({
   return (
     <div
       className="player-popover settings-popover"
-      role="menu"
+      role="dialog"
       aria-label="Playback settings"
       data-testid="player-settings-menu"
       onClick={(e) => e.stopPropagation()}
@@ -80,7 +81,7 @@ export function PlayerSettingsMenu({
         </button>
       </div>
 
-      <div className="player-popover-body">
+      <PopoverScrollBody contentKey={webgpuActive ? "webgpu" : "html5"}>
         <div className="popover-group">
           <span className="popover-label">Playback speed</span>
           <div className="speed-grid" role="group" aria-label="Playback speed">
@@ -257,7 +258,7 @@ export function PlayerSettingsMenu({
           </span>
           <span className="popover-item-state">{showStats ? "On" : "Off"}</span>
         </button>
-      </div>
+      </PopoverScrollBody>
     </div>
   );
 }

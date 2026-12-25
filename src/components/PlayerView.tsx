@@ -17,13 +17,16 @@ import type {
 import { useFullscreen, useHudVisibility } from "../hooks/usePlayerControls.ts";
 import { usePlayerHotkeys } from "../hooks/usePlayerHotkeys.ts";
 import { PlayerSurface } from "../player/engine/PlayerSurface.tsx";
+import { useMediaSession } from "../player/useMediaSession.ts";
 import { usePlayerController } from "../player/usePlayerController.ts";
+import { useStageGestures } from "../player/useStageGestures.ts";
 import { findActiveSegment } from "./SkipSegment.tsx";
 import {
   PlayerHudOverlay,
   type ActivePopover,
 } from "./player/PlayerHudOverlay.tsx";
 import { PlayerOverlays } from "./player/PlayerOverlays.tsx";
+import { StageGestureOverlays } from "./player/StageGestureOverlays.tsx";
 
 export interface PlayerHandle {
   stop: () => Promise<void>;
@@ -108,17 +111,26 @@ export function PlayerView({
   );
 
   const modalOpen = versionsOpen || externalModalOpen;
+  const hasBlockingState = Boolean(
+    session.error || ctrl.videoError || ctrl.restart,
+  );
   const holdHudOpen =
     !ui.playing ||
-    ui.buffering ||
+    !ui.ready ||
     scrubbing ||
     Boolean(activePopover) ||
     modalOpen ||
-    Boolean(ctrl.restart) ||
-    Boolean(session.error) ||
-    Boolean(ctrl.videoError);
-  const { hudVisible, revealHud } = useHudVisibility(holdHudOpen);
-  const { fullscreen, toggleFullscreen } = useFullscreen(stageRef, revealHud);
+    hasBlockingState;
+  const { hudVisible, revealHud, toggleHud } = useHudVisibility(holdHudOpen);
+  const enterNativeFs = useCallback(
+    () => engine.enterNativeFullscreen(),
+    [engine],
+  );
+  const { fullscreen, toggleFullscreen } = useFullscreen(
+    stageRef,
+    revealHud,
+    enterNativeFs,
+  );
 
   const handleTogglePlay = useCallback(() => {
     if (!ctrl.isPlayableNow()) return;
@@ -142,6 +154,14 @@ export function PlayerView({
       revealHud();
     },
     [engine, ctrl.isSeekableNow, revealHud],
+  );
+
+  const handleGestureSeekBy = useCallback(
+    (delta: number) => {
+      if (!ctrl.isSeekableNow()) return;
+      engine.seek(engine.currentTime + delta);
+    },
+    [engine, ctrl.isSeekableNow],
   );
 
   const handleChangeVolume = useCallback(
@@ -169,6 +189,49 @@ export function PlayerView({
     },
     [],
   );
+
+  const onNextEpisode =
+    nextEpisode && onSelectEpisode
+      ? () => onSelectEpisode(nextEpisode)
+      : undefined;
+
+  const { coarsePointer, seekFeedback, centerPulse, stageGestureProps } =
+    useStageGestures({
+      modalOpen,
+      hasActivePopover: Boolean(activePopover),
+      playing: ui.playing,
+      canTogglePlay: ctrl.isPlayableNow,
+      canSeek: ctrl.isSeekableNow,
+      onClosePopover: () => setActivePopover(null),
+      onToggleHud: toggleHud,
+      onRevealHud: revealHud,
+      onTogglePlay: handleTogglePlay,
+      onSeekBy: handleGestureSeekBy,
+      onToggleFullscreen: toggleFullscreen,
+    });
+
+  useMediaSession({
+    media,
+    episode,
+    playing: ui.playing,
+    ready: ui.ready,
+    currentTime: ctrl.displayedTime,
+    duration: ui.duration,
+    playbackRate: ui.playbackRate,
+    onPlay: () => {
+      if (ctrl.isPlayableNow()) {
+        void engine.play().catch(() => {});
+        revealHud();
+      }
+    },
+    onPause: () => {
+      engine.pause();
+      revealHud();
+    },
+    onSeek: handleSeek,
+    onSkipBy: handleSkipBy,
+    onNextEpisode,
+  });
 
   usePlayerHotkeys({
     engine,
@@ -200,28 +263,27 @@ export function PlayerView({
 
   const pipSupported =
     typeof document !== "undefined" && Boolean(document.pictureInPictureEnabled);
-  const activeSegment = findActiveSegment(
-    effectivePlayback?.segments,
-    ui.currentTime,
-  );
+  const activeSegment = findActiveSegment(effectivePlayback?.segments, ui.currentTime);
   const inOutro =
     activeSegment?.kind === "MEDIA_SEGMENT_KIND_OUTRO" ||
     activeSegment?.kind === "MEDIA_SEGMENT_KIND_CREDITS";
   const showUpNext =
-    Boolean(nextEpisode && onSelectEpisode) &&
-    !ctrl.upNextDismissed &&
-    !ctrl.isCaching &&
-    !ctrl.restart &&
-    ui.duration > 0 &&
-    (inOutro ||
-      (!activeSegment && ui.duration >= 60 && ui.duration - ui.currentTime <= 30));
+    Boolean(onNextEpisode) && !ctrl.upNextDismissed && !ctrl.isCaching &&
+    !ctrl.restart && ui.duration > 0 &&
+    (inOutro || (!activeSegment && ui.duration >= 60 && ui.duration - ui.currentTime <= 30));
   const watchTogetherDisabled =
     !room && (!ctrl.activeSessionId || ctrl.isCaching || !ctrl.canTogglePlay);
+  const fallbackDuration =
+    episode?.runtimeSeconds ||
+    media.metadata?.runtimeSeconds ||
+    media.profileEntry?.resume?.durationSeconds ||
+    0;
+  const hudDuration = ui.duration > 0 ? ui.duration : fallbackDuration;
+  const showMobileTransport =
+    coarsePointer && hudVisible && !ctrl.showSpinner && !ui.needsUserGesture &&
+    !seekFeedback && !ctrl.isCaching && !hasBlockingState && !activePopover && !modalOpen;
 
-  const handleSelectOption = (
-    option: RankedStreamOption,
-    restartZero: boolean,
-  ) => {
+  const handleSelectOption = (option: RankedStreamOption, restartZero: boolean) => {
     setVersionsOpen(false);
     ctrl.selectOption(option, restartZero);
   };
@@ -229,82 +291,34 @@ export function PlayerView({
   return (
     <section
       ref={bindStage}
-      className={`cinema-player${!hudVisible && ui.playing ? " hud-hidden" : ""}`}
+      className={`cinema-player${!hudVisible && ui.playing ? " hud-hidden" : ""}${coarsePointer ? " pointer-coarse" : ""}`}
       aria-label="Cinema player"
       data-testid="cinema-player"
       data-engine={ctrl.engineMode}
       data-webgpu-route={ui.route ?? ""}
       data-hud-visible={hudVisible ? "true" : "false"}
-      onPointerMove={revealHud}
-      onClick={() => {
-        if (!modalOpen) {
-          if (activePopover) setActivePopover(null);
-          else handleTogglePlay();
-        }
-      }}
-      onDoubleClick={(e) => {
-        if (
-          modalOpen ||
-          (e.target as HTMLElement).closest(
-            "button, input, select, [role='dialog'], [role='menu']",
-          )
-        ) {
-          return;
-        }
-        if (window.innerWidth < 768) {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const relX = (e.clientX - rect.left) / rect.width;
-          if (relX < 0.33) handleSkipBy(-10);
-          else if (relX > 0.67) handleSkipBy(10);
-          else handleTogglePlay();
-        } else {
-          toggleFullscreen();
-        }
-      }}
+      {...stageGestureProps}
     >
       <PlayerSurface
-        engine={engine}
-        engineMode={ctrl.engineMode}
-        streamUrl={ctrl.streamUrl}
-        restart={ctrl.restart}
-        subtitleBlobUrl={subtitles.subtitleBlobUrl}
+        engine={engine} engineMode={ctrl.engineMode}
+        streamUrl={ctrl.streamUrl} container={ctrl.streamContainer}
+        restart={ctrl.restart} subtitleBlobUrl={subtitles.subtitleBlobUrl}
         selectedTrack={ctrl.selectedTrack}
       />
 
       <PlayerHudOverlay
-        media={media}
-        episode={episode}
-        nextEpisode={nextEpisode}
-        playback={effectivePlayback}
-        visible={hudVisible}
-        playing={ui.playing}
-        playDisabled={!ctrl.canTogglePlay}
-        seekDisabled={!ctrl.canSeek}
+        media={media} episode={episode} nextEpisode={nextEpisode}
+        playback={effectivePlayback} visible={hudVisible} playing={ui.playing}
+        playDisabled={!ctrl.canTogglePlay} seekDisabled={!ctrl.canSeek}
         watchTogetherDisabled={watchTogetherDisabled}
-        currentTime={ctrl.displayedTime}
-        duration={ui.duration}
-        bufferedEnd={ui.bufferedEnd}
-        volume={ui.volume}
-        muted={ui.muted}
-        fullscreen={fullscreen}
-        pipSupported={pipSupported}
-        activePopover={activePopover}
-        room={room}
-        onBack={onBack}
-        onTogglePlay={handleTogglePlay}
-        onSeek={handleSeek}
-        onSkipBy={handleSkipBy}
-        onNextEpisode={
-          nextEpisode && onSelectEpisode
-            ? () => onSelectEpisode(nextEpisode)
-            : undefined
-        }
-        onToggleMute={handleToggleMute}
-        onChangeVolume={handleChangeVolume}
-        onOpenVersions={() => {
-          setActivePopover(null);
-          setVersionsOpen(true);
-        }}
+        currentTime={ctrl.displayedTime} duration={hudDuration}
+        bufferedEnd={ui.bufferedEnd} playbackRate={ui.playbackRate}
+        volume={ui.volume} muted={ui.muted} fullscreen={fullscreen}
+        pipSupported={pipSupported} activePopover={activePopover} room={room}
+        onBack={onBack} onTogglePlay={handleTogglePlay} onSeek={handleSeek}
+        onSkipBy={handleSkipBy} onNextEpisode={onNextEpisode}
+        onToggleMute={handleToggleMute} onChangeVolume={handleChangeVolume}
+        onOpenVersions={() => { setActivePopover(null); setVersionsOpen(true); }}
         onTogglePopover={(pop) => {
           if (pop === "watchTogether" && watchTogetherDisabled) return;
           setActivePopover((p) => (p === pop ? null : pop));
@@ -316,83 +330,47 @@ export function PlayerView({
         onInteract={revealHud}
       />
 
+      <StageGestureOverlays
+        showMobileTransport={showMobileTransport} playing={ui.playing}
+        playDisabled={!ctrl.canTogglePlay} seekDisabled={!ctrl.canSeek}
+        seekFeedback={seekFeedback} centerPulse={centerPulse}
+        onTogglePlay={handleTogglePlay} onSkipBy={handleSkipBy} onInteract={revealHud}
+      />
+
       <PlayerOverlays
-        client={client}
-        profileId={profileId}
-        media={media}
-        episode={episode}
-        nextEpisode={nextEpisode}
-        canonicalMediaId={ctrl.canonicalMediaId}
-        canonicalEpisodeId={ctrl.canonicalEpisodeId}
-        activeSessionId={ctrl.activeSessionId}
-        engine={engine}
-        session={session}
-        effectivePlayback={effectivePlayback}
-        engineMode={ctrl.engineMode}
-        webgpuRoute={ui.route}
-        webgpuStats={ui.stats}
-        recoveryDiagnostics={ui.diagnostics}
-        shaderPreset={ctrl.shaderPreset}
-        shaderLoading={ctrl.shaderLoading}
-        hdrDisplaySupported={session.hdrDisplaySupported}
-        hdrOutput={ctrl.hdrOutput}
-        mediaReady={mediaReady}
-        ready={ui.ready}
-        buffering={ui.buffering}
-        needsUserGesture={ui.needsUserGesture}
-        showSpinner={ctrl.showSpinner}
-        isCaching={ctrl.isCaching}
-        restart={ctrl.restart}
-        videoError={ctrl.videoError}
-        subtitleError={subtitles.subtitleError}
-        displayedCue={subtitles.displayedCue}
-        localToast={ctrl.localToast}
-        preferences={preferences}
-        hudVisible={hudVisible}
-        timelineHovering={timelineHovering}
-        playing={ui.playing}
-        currentTime={ctrl.displayedTime}
-        duration={ui.duration}
-        bufferedEnd={ui.bufferedEnd}
-        playbackRate={ui.playbackRate}
-        following={following}
-        showUpNext={showUpNext}
-        assActive={subtitles.assActive}
-        pgsActive={subtitles.pgsActive}
-        assStyling={ctrl.assStyling}
-        subtitleDelay={ctrl.subtitleDelay}
-        autoNext={ctrl.autoNext}
-        autoSkipIntro={ctrl.autoSkipIntro}
-        autoSkipOutro={ctrl.autoSkipOutro}
-        audioTracks={ui.audioTracks}
-        activePopover={activePopover}
-        versionsOpen={versionsOpen}
-        externalModalOpen={externalModalOpen}
-        showStats={showStats}
-        watchTogetherDisabled={watchTogetherDisabled}
-        onTogglePlay={handleTogglePlay}
-        onChangePlaybackRate={ui.setPlaybackRate}
-        onChangeShaderPreset={ctrl.changeShaderPreset}
-        onToggleHdrOutput={ctrl.toggleHdrOutput}
-        onToggleAutoNext={ctrl.setAutoNext}
-        onToggleAutoSkipIntro={ctrl.setAutoSkipIntro}
-        onToggleAutoSkipOutro={ctrl.setAutoSkipOutro}
-        onToggleAssStyling={ctrl.setAssStyling}
-        onChangeSubtitleDelay={ctrl.setSubtitleDelay}
-        onSelectAudioTrack={(id) => engine.selectAudioTrack(id)}
-        onSelectEpisode={onSelectEpisode}
-        onDismissUpNext={() => ctrl.setUpNextDismissed(true)}
-        onOpenVersions={() => setVersionsOpen(true)}
-        onCloseVersions={() => setVersionsOpen(false)}
-        onSelectOption={handleSelectOption}
-        onClosePopover={() => setActivePopover(null)}
-        onOpenWatchTogether={() => {
-          if (!watchTogetherDisabled) setActivePopover("watchTogether");
-        }}
-        onToggleStats={() => setShowStats((prev) => !prev)}
-        onCloseStats={() => setShowStats(false)}
-        onRoomChange={handleRoomChange}
-        onToast={ctrl.showTransientToast}
+        client={client} profileId={profileId} media={media} episode={episode} nextEpisode={nextEpisode}
+        canonicalMediaId={ctrl.canonicalMediaId} canonicalEpisodeId={ctrl.canonicalEpisodeId}
+        activeSessionId={ctrl.activeSessionId} engine={engine} session={session}
+        effectivePlayback={effectivePlayback} engineMode={ctrl.engineMode}
+        webgpuRoute={ui.route} webgpuStats={ui.stats} recoveryDiagnostics={ui.diagnostics}
+        shaderPreset={ctrl.shaderPreset} shaderLoading={ctrl.shaderLoading}
+        hdrDisplaySupported={session.hdrDisplaySupported} hdrOutput={ctrl.hdrOutput}
+        mediaReady={mediaReady} ready={ui.ready} buffering={ui.buffering}
+        needsUserGesture={ui.needsUserGesture} showSpinner={ctrl.showSpinner}
+        isCaching={ctrl.isCaching} restart={ctrl.restart} videoError={ctrl.videoError}
+        subtitleError={subtitles.subtitleError} displayedCue={subtitles.displayedCue}
+        localToast={ctrl.localToast} preferences={preferences} hudVisible={hudVisible}
+        timelineHovering={timelineHovering} playing={ui.playing}
+        currentTime={ctrl.displayedTime} duration={hudDuration}
+        bufferedEnd={ui.bufferedEnd} playbackRate={ui.playbackRate}
+        following={following} showUpNext={showUpNext}
+        assActive={subtitles.assActive} pgsActive={subtitles.pgsActive}
+        assStyling={ctrl.assStyling} subtitleDelay={ctrl.subtitleDelay}
+        autoNext={ctrl.autoNext} autoSkipIntro={ctrl.autoSkipIntro} autoSkipOutro={ctrl.autoSkipOutro}
+        audioTracks={ui.audioTracks} activePopover={activePopover}
+        versionsOpen={versionsOpen} externalModalOpen={externalModalOpen}
+        showStats={showStats} watchTogetherDisabled={watchTogetherDisabled}
+        onTogglePlay={handleTogglePlay} onChangePlaybackRate={ui.setPlaybackRate}
+        onChangeShaderPreset={ctrl.changeShaderPreset} onToggleHdrOutput={ctrl.toggleHdrOutput}
+        onToggleAutoNext={ctrl.setAutoNext} onToggleAutoSkipIntro={ctrl.setAutoSkipIntro}
+        onToggleAutoSkipOutro={ctrl.setAutoSkipOutro} onToggleAssStyling={ctrl.setAssStyling}
+        onChangeSubtitleDelay={ctrl.setSubtitleDelay} onSelectAudioTrack={(id) => engine.selectAudioTrack(id)}
+        onSelectEpisode={onSelectEpisode} onDismissUpNext={() => ctrl.setUpNextDismissed(true)}
+        onOpenVersions={() => setVersionsOpen(true)} onCloseVersions={() => setVersionsOpen(false)}
+        onSelectOption={handleSelectOption} onClosePopover={() => setActivePopover(null)}
+        onOpenWatchTogether={() => { if (!watchTogetherDisabled) setActivePopover("watchTogether"); }}
+        onToggleStats={() => setShowStats((prev) => !prev)} onCloseStats={() => setShowStats(false)}
+        onRoomChange={handleRoomChange} onToast={ctrl.showTransientToast}
       />
     </section>
   );

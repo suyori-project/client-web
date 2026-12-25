@@ -150,6 +150,10 @@ export interface PlaybackEngine {
   subscribeNativeTextCues(listener: (cueText: string) => void): () => void;
   /** Optional native video element accessor used only by JASSUB in HTML5 mode. */
   getNativeVideoElement?(): HTMLVideoElement | null;
+  /** Optional high-precision presented media timestamp for frame-locked overlays. */
+  getPresentedTimeSeconds?(): number | null;
+  /** Optional iOS Safari native video fullscreen fallback. */
+  enterNativeFullscreen?(): boolean;
 
   destroy(): void;
 }

@@ -1,4 +1,6 @@
 import type {
+  ReportPlaybackFailureRequest,
+  ReportPlaybackFailureResponse,
   ResolvePlaybackRequest,
   ResolvePlaybackResponse,
   StopPlaybackSessionRequest,
@@ -16,6 +18,10 @@ export function playbackSessions(
     req: StopPlaybackSessionRequest,
     signal?: AbortSignal,
   ) => Promise<StopPlaybackSessionResponse>,
+  reportFailure?: (
+    req: ReportPlaybackFailureRequest,
+    signal: AbortSignal,
+  ) => Promise<ReportPlaybackFailureResponse>,
 ) {
   const pending = new Set<Promise<unknown>>();
   let transport = new AbortController();
@@ -50,6 +56,37 @@ export function playbackSessions(
     });
   }
 
+  function reportPlaybackFailure(
+    request: ReportPlaybackFailureRequest,
+    signal?: AbortSignal,
+  ) {
+    if (!reportFailure) {
+      return Promise.reject(
+        new Error("Playback failure reporting is unavailable."),
+      );
+    }
+    return new Promise<ReportPlaybackFailureResponse>((accept, reject) => {
+      signal?.throwIfAborted();
+      // Failover can allocate a replacement session after the caller unmounts.
+      // Keep reading the response so any orphaned replacement session is stopped.
+      const cancel = () => reject(signal?.reason);
+      signal?.addEventListener("abort", cancel, { once: true });
+      const { profileId } = request;
+      const connection = transport.signal;
+      const result = reportFailure(request, connection).then(
+        async (response) => {
+          if (!signal?.aborted) return accept(response);
+          const playbackSessionId = response.playback?.primaryStream?.sessionId;
+          if (playbackSessionId && !connection.aborted) {
+            await stop({ profileId, playbackSessionId });
+          }
+        },
+        reject,
+      );
+      track(result.finally(() => signal?.removeEventListener("abort", cancel)));
+    });
+  }
+
   async function beforeLogout() {
     if (!pending.size) return;
     // A previous player may already have unmounted. Give its cleanup the
@@ -69,6 +106,7 @@ export function playbackSessions(
 
   return {
     resolvePlayback,
+    reportPlaybackFailure,
     stopPlaybackSession: (
       req: StopPlaybackSessionRequest,
       signal?: AbortSignal,

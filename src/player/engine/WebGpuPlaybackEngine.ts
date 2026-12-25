@@ -5,6 +5,7 @@ import type {
   ShaderPresetId,
   WebGpuEmbeddedModule,
   WebGpuEmbeddedPlayer,
+  WebGpuPictureStream,
   WebGpuPlayerState,
   WebGpuStats,
 } from "../webgpu/types.ts";
@@ -18,7 +19,11 @@ import {
   type PlaybackSnapshot,
   type PresentationProgress,
 } from "./types.ts";
-import { mapWebGpuAudioTracks } from "./webgpuHelpers.ts";
+import {
+  isWebGpuAudioGestureReason,
+  mapWebGpuAudioTracks,
+  needsProactiveWebGpuGesture,
+} from "./webgpuHelpers.ts";
 import { WebGpuPresentationTracker } from "./webgpuPresentation.ts";
 import {
   applyPostReopenControls,
@@ -57,6 +62,9 @@ export class WebGpuPlaybackEngine
   private shaderController: AbortController | null = null;
   private pollTimer: number | null = null;
   private lastLoadRequest: EngineLoadRequest | null = null;
+  private pendingGestureRequest: EngineLoadRequest | null = null;
+  private pipStream: WebGpuPictureStream | null = null;
+  private pipVideo: HTMLVideoElement | null = null;
   private statsVisible = false;
   private fellBack = false;
   private reopening = false;
@@ -67,6 +75,7 @@ export class WebGpuPlaybackEngine
 
   private _state: WebGpuPlayerState = "loading";
   private _ready = false;
+  private _needsUserGesture = false;
   private _currentTime = 0;
   private _duration = 0;
   private _bufferedEnd = 0;
@@ -95,11 +104,12 @@ export class WebGpuPlaybackEngine
   get currentTime() { return this._currentTime; }
   get duration() { return this._duration; }
   get bufferedEnd() { return this._bufferedEnd; }
-  get playing() { return this._state === "playing" && !this.reopening && !this.switchingAudio; }
-  get paused() { return this._state === "paused" || this._state === "ended"; }
+  get playing() { return this._state === "playing" && !this.reopening && !this.switchingAudio && !this._needsUserGesture; }
+  get paused() { return this._needsUserGesture || this._state === "paused" || this._state === "ended"; }
   get ended() { return this._state === "ended"; }
   get ready() { return this._ready; }
   get buffering() {
+    if (this._needsUserGesture) return false;
     return (
       this._state === "loading" ||
       this._state === "waiting" ||
@@ -108,7 +118,7 @@ export class WebGpuPlaybackEngine
       this.tracker.seeking
     );
   }
-  get needsUserGesture() { return false; }
+  get needsUserGesture() { return this._needsUserGesture; }
   get playbackRate() { return this._playbackRate; }
   get volume() { return this._volume; }
   get muted() { return this._muted; }
@@ -137,6 +147,8 @@ export class WebGpuPlaybackEngine
     this.teardownSession();
     this.fellBack = false;
     this.reopening = false;
+    this._needsUserGesture = false;
+    this.pendingGestureRequest = null;
     this.desiredPaused = request.paused;
     this.tracker.resetForLoad(this.isDocumentHidden());
     this.attachVisibilityListener();
@@ -159,13 +171,29 @@ export class WebGpuPlaybackEngine
       request.videoWidth && request.videoHeight
         ? { width: request.videoWidth, height: request.videoHeight }
         : { width: 1920, height: 1080 };
+    const normalizedRequest: EngineLoadRequest = {
+      ...request,
+      volume: this._volume,
+      muted: this._muted,
+    };
+    if (needsProactiveWebGpuGesture(request.paused, this._muted)) {
+      this._needsUserGesture = true;
+      this._state = "paused";
+      this.pendingGestureRequest = normalizedRequest;
+      this.emit("timeupdate", {
+        currentTime: this._currentTime,
+        bufferedEnd: this._bufferedEnd,
+      });
+      this.emitState();
+      return;
+    }
     this.emit("timeupdate", {
       currentTime: this._currentTime,
       bufferedEnd: this._bufferedEnd,
     });
     this.emitState();
     if (this.stageEl && this.videoEl) {
-      this.openSession({ ...request, volume: this._volume, muted: this._muted }, false);
+      this.openSession(normalizedRequest, false);
     }
   }
 
@@ -173,6 +201,8 @@ export class WebGpuPlaybackEngine
     this.detachVisibilityListener();
     this.teardownSession();
     this.reopening = false;
+    this._needsUserGesture = false;
+    this.pendingGestureRequest = null;
     this.desiredPaused = true;
     this.lastLoadRequest = null;
     this.tracker.clearSeek();
@@ -214,6 +244,34 @@ export class WebGpuPlaybackEngine
   }
 
   async play(): Promise<void> {
+    if (this._needsUserGesture) {
+      const pending = this.pendingGestureRequest ?? this.lastLoadRequest;
+      this._needsUserGesture = false;
+      this.pendingGestureRequest = null;
+      this.desiredPaused = false;
+      if (this.player && this._ready) {
+        this.tracker.resetWatchdog(this.player.stats());
+        this.player.play();
+        this.emitState();
+        return;
+      }
+      if (pending && this.stageEl && this.videoEl) {
+        this._state = "loading";
+        this.emitState();
+        this.openSession(
+          {
+            ...pending,
+            startSeconds: Math.max(0, this._currentTime),
+            paused: false,
+            volume: this._volume,
+            muted: this._muted,
+            playbackRate: this._playbackRate,
+          },
+          false,
+        );
+        return;
+      }
+    }
     const wasPaused = this.paused;
     this.desiredPaused = false;
     if (wasPaused) this.tracker.resetWatchdog(this.player?.stats() ?? null);
@@ -236,6 +294,10 @@ export class WebGpuPlaybackEngine
   }
 
   togglePlay(): void {
+    if (this._needsUserGesture) {
+      void this.play();
+      return;
+    }
     if (!this.player && !this.reopening) return;
     if (!this._ready && !this.reopening) return;
     if (this._state === "playing" || this._state === "waiting" || this._state === "loading") {
@@ -330,7 +392,49 @@ export class WebGpuPlaybackEngine
       });
   }
 
-  async togglePip(): Promise<void> {}
+  async togglePip(): Promise<void> {
+    if (typeof document === "undefined") return;
+    if (document.pictureInPictureElement) {
+      await document.exitPictureInPicture?.().catch(() => {});
+      this.cleanupPip();
+      return;
+    }
+    const player = this.player;
+    if (!player || !this._ready || !document.pictureInPictureEnabled) return;
+    const picture = player.pictureStream();
+    if (!picture) return;
+    const pipVideo = document.createElement("video") as HTMLVideoElement & {
+      requestPictureInPicture?: () => Promise<unknown>;
+    };
+    if (typeof pipVideo.requestPictureInPicture !== "function") {
+      picture.stop();
+      return;
+    }
+    pipVideo.muted = true;
+    pipVideo.playsInline = true;
+    pipVideo.srcObject = picture.stream;
+    this.pipStream = picture;
+    this.pipVideo = pipVideo;
+    const onLeave = () => {
+      this.cleanupPip();
+    };
+    pipVideo.addEventListener("leavepictureinpicture", onLeave, { once: true });
+    try {
+      await pipVideo.play().catch(() => {});
+      await pipVideo.requestPictureInPicture();
+      player.setPictureInPicture(true);
+    } catch {
+      pipVideo.removeEventListener("leavepictureinpicture", onLeave);
+      this.cleanupPip();
+    }
+  }
+
+  getPresentedTimeSeconds(): number | null {
+    const ms = this.player?.presentedMs();
+    return ms !== null && ms !== undefined && Number.isFinite(ms)
+      ? ms / 1000
+      : null;
+  }
 
   captureSnapshot(): PlaybackSnapshot {
     return {
@@ -616,10 +720,16 @@ export class WebGpuPlaybackEngine
 
   private triggerFallback(reason: string): void {
     if (this.fellBack) return;
+    if (isWebGpuAudioGestureReason(reason)) {
+      this.enterNeedsUserGesture();
+      return;
+    }
     this.fellBack = true;
     const snapshot = this.captureSnapshot();
     this.tracker.markFallback(reason, this._route);
     this.reopening = false;
+    this._needsUserGesture = false;
+    this.pendingGestureRequest = null;
     this.detachVisibilityListener();
     this.teardownSession();
     this._ready = false;
@@ -629,9 +739,44 @@ export class WebGpuPlaybackEngine
     this.callbacks.onFallback(reason, snapshot);
   }
 
+  private enterNeedsUserGesture(): void {
+    const base = this.lastLoadRequest;
+    const snapshot = this.captureSnapshot();
+    this.teardownSession();
+    this.reopening = false;
+    this._ready = false;
+    this._state = "paused";
+    this._needsUserGesture = true;
+    if (base) {
+      this.pendingGestureRequest = {
+        ...base,
+        startSeconds: Math.max(0, snapshot.time),
+        paused: false,
+        playbackRate: snapshot.rate,
+        volume: snapshot.volume,
+        muted: snapshot.muted,
+        preferredAudioTrack: snapshot.audioTrack,
+      };
+    }
+    this.emitState();
+  }
+
+  private cleanupPip(): void {
+    this.player?.setPictureInPicture(false);
+    if (this.pipStream) {
+      this.pipStream.stop();
+      this.pipStream = null;
+    }
+    if (this.pipVideo) {
+      this.pipVideo.srcObject = null;
+      this.pipVideo = null;
+    }
+  }
+
   private teardownSession(): void {
     this.audioSwitchSeq += 1;
     this.switchingAudio = false;
+    this.cleanupPip();
     this.openController?.abort();
     this.openController = null;
     this.shaderController?.abort();
@@ -642,7 +787,12 @@ export class WebGpuPlaybackEngine
 
   private emitState(): void {
     this.emit("statechange", {
-      playing: this.playing, paused: this.paused, ended: this.ended, ready: this._ready, buffering: this.buffering, needsUserGesture: false,
+      playing: this.playing,
+      paused: this.paused,
+      ended: this.ended,
+      ready: this._ready,
+      buffering: this.buffering,
+      needsUserGesture: this._needsUserGesture,
     });
   }
 }

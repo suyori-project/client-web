@@ -1,5 +1,5 @@
 import type * as T from "./types.ts";
-import { playbackSessions, RELEASE_TIMEOUT_MS } from "./playbackSessions.ts";
+import { playbackSessions } from "./playbackSessions.ts";
 
 export { generatePkcePair, makeIdempotencyKey, type PkcePair } from "./pkce.ts";
 
@@ -19,6 +19,11 @@ export interface ConnectClientOptions {
   baseUrl?: string;
   accessToken?: string;
   fetchImpl?: typeof fetch;
+}
+
+export interface ConnectCallOptions {
+  signal?: AbortSignal;
+  keepalive?: boolean;
 }
 
 export class ConnectRpcError extends Error {
@@ -92,7 +97,7 @@ export class SuyoriConnectClient {
     service: PublicApiServiceName,
     method: string,
     payload: TReq,
-    signal?: AbortSignal,
+    signalOrOptions?: AbortSignal | ConnectCallOptions,
   ): Promise<TRes> {
     if (!PUBLIC_API_SERVICES.includes(service)) {
       throw new ConnectRpcError(
@@ -111,18 +116,29 @@ export class SuyoriConnectClient {
       headers.Authorization = `Bearer ${this.accessToken}`;
     }
 
-    // Best-effort release on pagehide, with a bound on logout waiting for it.
-    const ending =
+    const opts: ConnectCallOptions =
+      signalOrOptions && "aborted" in signalOrOptions
+        ? { signal: signalOrOptions }
+        : (signalOrOptions ?? {});
+
+    // StopPlaybackSession and unload progress flushes use keepalive: true
+    // WITHOUT an AbortSignal so mobile browsers never cancel them on pagehide.
+    const isStop =
       service === "PlaybackService" && method === "StopPlaybackSession";
-    const response = await this.fetchImpl(url, {
+    const keepalive = isStop || Boolean(opts.keepalive);
+    const requestInit: RequestInit = {
       method: "POST",
       credentials: "include",
       headers,
       body: JSON.stringify(payload),
-      ...(ending ? { keepalive: true } : {}),
-      signal:
-        signal ?? (ending ? AbortSignal.timeout(RELEASE_TIMEOUT_MS) : undefined),
-    });
+    };
+    if (keepalive) {
+      requestInit.keepalive = true;
+    } else if (opts.signal) {
+      requestInit.signal = opts.signal;
+    }
+
+    const response = await this.fetchImpl(url, requestInit);
 
     const text = await response.text();
     let parsed: unknown = {};
@@ -182,6 +198,10 @@ export class SuyoriConnectClient {
     this.rpc<T.StopPlaybackSessionRequest, T.StopPlaybackSessionResponse>(
       "PlaybackService",
       "StopPlaybackSession",
+    ),
+    this.rpc<T.ReportPlaybackFailureRequest, T.ReportPlaybackFailureResponse>(
+      "PlaybackService",
+      "ReportPlaybackFailure",
     ),
   );
 
@@ -344,15 +364,17 @@ export class SuyoriConnectClient {
       T.ListPlaybackOptionsRequest,
       T.ListPlaybackOptionsResponse
     >("PlaybackService", "ListPlaybackOptions"),
-    reportPlaybackFailure: this.rpc<
-      T.ReportPlaybackFailureRequest,
-      T.ReportPlaybackFailureResponse
-    >("PlaybackService", "ReportPlaybackFailure"),
+    reportPlaybackFailure: this.sessions.reportPlaybackFailure,
     resolvePlayback: this.sessions.resolvePlayback,
     reportPlaybackProgress: this.rpc<
       T.ReportPlaybackProgressRequest,
       T.ReportPlaybackProgressResponse
     >("PlaybackService", "ReportPlaybackProgress"),
+    reportPlaybackProgressKeepalive: (req: T.ReportPlaybackProgressRequest) =>
+      this.call<
+        T.ReportPlaybackProgressRequest,
+        T.ReportPlaybackProgressResponse
+      >("PlaybackService", "ReportPlaybackProgress", req, { keepalive: true }),
     fetchSubtitle: this.rpc<T.FetchSubtitleRequest, T.FetchSubtitleResponse>(
       "PlaybackService",
       "FetchSubtitle",

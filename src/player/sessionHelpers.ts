@@ -9,6 +9,25 @@ export function isMatroska(container?: string): boolean {
   );
 }
 
+const HLS_CONTAINERS = new Set([
+  "hls",
+  "m3u8",
+  "application/vnd.apple.mpegurl",
+  "application/x-mpegurl",
+]);
+
+export function isHlsStream(container?: string, streamUrl?: string): boolean {
+  const normalized = container?.trim().toLowerCase() ?? "";
+  if (normalized && HLS_CONTAINERS.has(normalized)) return true;
+  if (!streamUrl) return false;
+  try {
+    const pathname = new URL(streamUrl, "http://localhost").pathname;
+    return /\.m3u8$/i.test(pathname);
+  } catch {
+    return /\.m3u8(?:$|[?#])/i.test(streamUrl);
+  }
+}
+
 export function mapMediaErrorToReason(
   error?: MediaError | null,
 ): PlaybackFailureReason {
