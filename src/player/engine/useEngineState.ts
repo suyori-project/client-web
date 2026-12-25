@@ -15,6 +15,7 @@ export interface EngineUiState {
   paused: boolean;
   ready: boolean;
   buffering: boolean;
+  needsUserGesture: boolean;
   volume: number;
   muted: boolean;
   playbackRate: number;
@@ -40,6 +41,7 @@ export function useEngineState(engine: UnifiedPlaybackEngine): EngineUiState {
   const [paused, setPaused] = useState(false);
   const [ready, setReady] = useState(false);
   const [buffering, setBuffering] = useState(false);
+  const [needsUserGesture, setNeedsUserGesture] = useState(false);
   const [volume, setVolumeState] = useState(1);
   const [muted, setMutedState] = useState(false);
   const [playbackRate, setPlaybackRateState] = useState(1);
@@ -64,6 +66,7 @@ export function useEngineState(engine: UnifiedPlaybackEngine): EngineUiState {
         setPaused(state.paused);
         setReady(state.ready);
         setBuffering(state.buffering);
+        setNeedsUserGesture(state.needsUserGesture);
       }),
       engine.on("ratechange", ({ playbackRate: r }) => {
         setPlaybackRateState(r);
@@ -96,6 +99,7 @@ export function useEngineState(engine: UnifiedPlaybackEngine): EngineUiState {
     setCurrentTime(0);
     setBufferedEnd(0);
     setReady(false);
+    setNeedsUserGesture(false);
     setAudioTracks([]);
     setStats(null);
     setRoute(null);
@@ -136,6 +140,7 @@ export function useEngineState(engine: UnifiedPlaybackEngine): EngineUiState {
     paused,
     ready,
     buffering,
+    needsUserGesture,
     volume,
     muted,
     playbackRate,

@@ -8,6 +8,7 @@ export interface PlaybackEngineState {
   ended: boolean;
   ready: boolean;
   buffering: boolean;
+  needsUserGesture: boolean;
 }
 
 export interface PresentationProgress {
@@ -116,6 +117,7 @@ export interface PlaybackEngine {
   readonly ended: boolean;
   readonly ready: boolean;
   readonly buffering: boolean;
+  readonly needsUserGesture: boolean;
   readonly playbackRate: number;
   readonly volume: number;
   readonly muted: boolean;

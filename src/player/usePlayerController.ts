@@ -327,6 +327,7 @@ export function usePlayerController({
     Boolean(source && !restart) &&
     !ui.ready &&
     !ui.paused &&
+    !ui.needsUserGesture &&
     !source!.initialState.paused &&
     !hasBlockingState;
   const isReopening = ui.diagnostics.recoveryStatus === "reopening";
@@ -336,13 +337,17 @@ export function usePlayerController({
     ui.duration <= 0 &&
     !isReopening;
   const showSpinner =
-    (awaitingStream || engineOpening || ui.buffering) &&
+    (awaitingStream ||
+      ((engineOpening || ui.buffering) && !ui.needsUserGesture)) &&
     !isCaching &&
     !hasBlockingState;
 
   const isPlayableNow = useCallback(() => {
     if (!effectivePlayback || isCaching || restart) return false;
     if (isReopening) return true;
+    if (!session.loading && (ui.needsUserGesture || engine.needsUserGesture)) {
+      return true;
+    }
     return engine.kind === "webgpu"
       ? engine.ready && ui.ready
       : engine.ready || engine.duration > 0;
@@ -351,7 +356,9 @@ export function usePlayerController({
     isCaching,
     restart,
     isReopening,
+    session.loading,
     engine,
+    ui.needsUserGesture,
     ui.ready,
     ui.duration,
   ]);

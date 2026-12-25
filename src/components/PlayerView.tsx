@@ -339,6 +339,7 @@ export function PlayerView({
         mediaReady={mediaReady}
         ready={ui.ready}
         buffering={ui.buffering}
+        needsUserGesture={ui.needsUserGesture}
         showSpinner={ctrl.showSpinner}
         isCaching={ctrl.isCaching}
         restart={ctrl.restart}
@@ -350,7 +351,7 @@ export function PlayerView({
         hudVisible={hudVisible}
         timelineHovering={timelineHovering}
         playing={ui.playing}
-        currentTime={ui.currentTime}
+        currentTime={ctrl.displayedTime}
         duration={ui.duration}
         bufferedEnd={ui.bufferedEnd}
         playbackRate={ui.playbackRate}
@@ -369,6 +370,7 @@ export function PlayerView({
         externalModalOpen={externalModalOpen}
         showStats={showStats}
         watchTogetherDisabled={watchTogetherDisabled}
+        onTogglePlay={handleTogglePlay}
         onChangePlaybackRate={ui.setPlaybackRate}
         onChangeShaderPreset={ctrl.changeShaderPreset}
         onToggleHdrOutput={ctrl.toggleHdrOutput}

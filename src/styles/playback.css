@@ -277,6 +277,51 @@
   animation: suyori-spin 0.8s linear infinite;
 }
 
+.cinema-tap-to-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 14;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 72px;
+  padding: 0;
+  border-radius: var(--suyori-radius-full);
+  border: 1px solid var(--suyori-border-strong);
+  background: var(--suyori-surface-frosted);
+  backdrop-filter: blur(var(--suyori-blur-frosted));
+  -webkit-backdrop-filter: blur(var(--suyori-blur-frosted));
+  box-shadow: var(--suyori-shadow-popover);
+  color: var(--suyori-text-primary);
+  cursor: pointer;
+  transition:
+    background var(--suyori-motion-fast) var(--suyori-ease),
+    border-color var(--suyori-motion-fast) var(--suyori-ease),
+    transform var(--suyori-motion-fast) var(--suyori-ease);
+}
+
+.cinema-tap-to-play svg {
+  transform: translateX(2px);
+}
+
+.cinema-tap-to-play:hover {
+  background: var(--suyori-surface-interactive-hover);
+  border-color: var(--suyori-text-primary);
+  transform: translate(-50%, -50%) scale(1.05);
+}
+
+.cinema-tap-to-play:active {
+  transform: translate(-50%, -50%) scale(0.96);
+}
+
+.cinema-tap-to-play:focus-visible {
+  outline: 2px solid var(--suyori-focus-ring);
+  outline-offset: 4px;
+}
+
 .cinema-cache-pill {
   position: absolute;
   left: 50%;
@@ -355,9 +400,17 @@
 
 @supports not (backdrop-filter: blur(1px)) {
   .hud-room-pill,
+  .cinema-tap-to-play,
   .cinema-cache-pill,
   .cinema-inline-toast {
     background: var(--suyori-surface-frosted-solid);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cinema-tap-to-play:hover,
+  .cinema-tap-to-play:active {
+    transform: translate(-50%, -50%);
   }
 }
 
@@ -402,6 +455,11 @@
 
   .hud-mobile-only {
     display: flex;
+  }
+
+  .cinema-tap-to-play {
+    width: 64px;
+    height: 64px;
   }
 }
 

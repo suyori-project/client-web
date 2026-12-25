@@ -108,6 +108,7 @@ export class WebGpuPlaybackEngine
       this.tracker.seeking
     );
   }
+  get needsUserGesture() { return false; }
   get playbackRate() { return this._playbackRate; }
   get volume() { return this._volume; }
   get muted() { return this._muted; }
@@ -641,7 +642,7 @@ export class WebGpuPlaybackEngine
 
   private emitState(): void {
     this.emit("statechange", {
-      playing: this.playing, paused: this.paused, ended: this.ended, ready: this._ready, buffering: this.buffering,
+      playing: this.playing, paused: this.paused, ended: this.ended, ready: this._ready, buffering: this.buffering, needsUserGesture: false,
     });
   }
 }
