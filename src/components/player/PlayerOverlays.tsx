@@ -193,8 +193,9 @@ export function PlayerOverlays({
   const hasBlockingState = Boolean(session.error || videoError || restart);
   const spinnerVisible =
     showSpinner ??
-    ((!mediaReady || (session.loading && !isCaching) || buffering) &&
-      !needsUserGesture &&
+    ((!mediaReady ||
+      (session.loading && !isCaching) ||
+      (buffering && !needsUserGesture)) &&
       !hasBlockingState);
   const showTapToPlay =
     Boolean(needsUserGesture) &&

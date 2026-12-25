@@ -772,4 +772,120 @@ describe("Mobile HTML5 preload, suspend & autoplay recovery (M16)", () => {
     expect(host.querySelector('[data-testid="player-tap-to-play"]')).toBeNull();
     expect(host.querySelector(".cinema-recovery-overlay")).not.toBeNull();
   });
+
+  it("shows spinner, hides tap-to-play, and disables Play while async version switch ResolvePlayback is in flight, and guards buffered togglePlay & paused metadata recovery", async () => {
+    let resolveV2!: (v: ResolvePlaybackResponse) => void;
+    const v2Promise = new Promise<ResolvePlaybackResponse>((res) => {
+      resolveV2 = res;
+    });
+    vi.spyOn(client.playback, "resolvePlayback")
+      .mockResolvedValueOnce(makePlayback("deferred-v1"))
+      .mockReturnValueOnce(v2Promise);
+    vi.spyOn(client.playback, "listPlaybackOptions").mockResolvedValue({
+      options: [
+        {
+          optionId: "opt-deferred-v1",
+          releaseTitle: "Release V1",
+          availability: "AVAILABILITY_STATE_INSTANT_CACHED",
+          videoCodec: "h264",
+          audioCodec: "aac",
+          height: 1080,
+        },
+        {
+          optionId: "opt-deferred-v2",
+          releaseTitle: "Release V2",
+          availability: "AVAILABILITY_STATE_INSTANT_CACHED",
+          videoCodec: "h264",
+          audioCodec: "aac",
+          height: 720,
+        },
+      ],
+    });
+
+    await act(async () => {
+      root.render(
+        <PlayerView
+          client={client}
+          profileId="p1"
+          media={media}
+          episode={episode}
+          resumePositionSeconds={809}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const video = host.querySelector<HTMLVideoElement>('[data-testid="player-video"]')!;
+    setVideoMediaProps(video, {
+      readyState: 0,
+      networkState: 1,
+      duration: Number.NaN,
+      paused: true,
+    });
+    await act(async () => {
+      video.dispatchEvent(new Event("suspend"));
+    });
+    expect(host.querySelector('[data-testid="player-tap-to-play"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="player-loading"]')).toBeNull();
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-play-toggle"]')
+        ?.disabled,
+    ).toBe(false);
+
+    // Open Versions and select V2 while V2's ResolvePlayback is still pending.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-versions-button"]')!.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      host.querySelectorAll<HTMLButtonElement>('[data-testid="stream-option-row"]')[1]!.click();
+    });
+
+    // While V2 is still resolving: spinner is shown, tap-to-play is hidden, and Play is disabled!
+    expect(host.querySelector('[data-testid="player-loading"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="player-tap-to-play"]')).toBeNull();
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-play-toggle"]')
+        ?.disabled,
+    ).toBe(true);
+
+    // Finish deferred V2 cleanly.
+    await act(async () => {
+      resolveV2(makePlayback("deferred-v2"));
+      await Promise.resolve();
+    });
+
+    // P2 unit guards:
+    // 1. Tapping Play from already-buffered (readyState >= 3) NotAllowedError avoids spinner flash.
+    const eng = new Html5PlaybackEngine();
+    const v = document.createElement("video");
+    v.setAttribute("src", "/media/streams/buffered-notallowed.mp4");
+    setVideoMediaProps(v, { readyState: 3, networkState: 1, duration: 1440, paused: true });
+    vi.spyOn(v, "load").mockImplementation(() => {});
+    vi.spyOn(v, "play")
+      .mockRejectedValueOnce(new DOMException("Blocked", "NotAllowedError"))
+      .mockResolvedValueOnce();
+    eng.bindVideoElement(v);
+    eng.prepareLoad(makeLoadRequest({ streamUrl: "/media/streams/buffered-notallowed.mp4" }));
+    v.dispatchEvent(new Event("loadedmetadata"));
+    await Promise.resolve();
+    expect(eng.needsUserGesture).toBe(true);
+    eng.togglePlay();
+    expect(eng.needsUserGesture).toBe(false);
+    expect(eng.buffering).toBe(false);
+
+    // 2. Paused load that entered needsUserGesture via suspend clears needsUserGesture once loadedmetadata arrives.
+    setVideoMediaProps(v, { readyState: 0, networkState: 1, duration: Number.NaN, paused: true });
+    eng.prepareLoad(makeLoadRequest({ streamUrl: "/media/streams/paused-recovers.mp4", paused: true }));
+    v.dispatchEvent(new Event("suspend"));
+    expect(eng.needsUserGesture).toBe(true);
+    setVideoMediaProps(v, { readyState: 1, duration: 1440, paused: true });
+    v.dispatchEvent(new Event("loadedmetadata"));
+    expect(eng.needsUserGesture).toBe(false);
+    expect(eng.buffering).toBe(false);
+
+    eng.destroy();
+  });
 });

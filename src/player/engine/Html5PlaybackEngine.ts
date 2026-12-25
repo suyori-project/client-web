@@ -345,8 +345,7 @@ export class Html5PlaybackEngine
     if (el.paused) {
       this.clearStartupIdleTimer();
       const seq = this.loadSeq;
-      const shouldBuffer =
-        this._needsUserGesture || !this._ready || el.readyState < 3;
+      const shouldBuffer = !this._ready || el.readyState < 3;
       if (this.pendingStart) this.pendingStart.paused = false;
       this._needsUserGesture = false;
       if (shouldBuffer) this._buffering = true;
@@ -542,6 +541,7 @@ export class Html5PlaybackEngine
     this.applyPendingStart(videoEl, dur);
     if (wasPausedStart) {
       this._buffering = false;
+      this._needsUserGesture = false;
     } else if (!videoEl.paused && !videoEl.ended && videoEl.readyState >= 3) {
       this._playing = true;
       this._buffering = false;
