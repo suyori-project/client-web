@@ -1,5 +1,47 @@
 const DEFAULT_MEDIA_ASSET_RETRIES = 5;
 
+export class MediaAssetHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message = "Media asset unavailable.") {
+    super(message);
+    this.name = "MediaAssetHttpError";
+    this.status = status;
+  }
+}
+
+export function parseRetryAfterSeconds(raw: string | null | undefined): number {
+  if (!raw) return 1;
+  const trimmed = raw.trim();
+  const parsedSeconds = Number(trimmed);
+  if (Number.isFinite(parsedSeconds)) {
+    return Math.min(30, Math.max(0.2, parsedSeconds));
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (Number.isFinite(parsedDate)) {
+    return Math.min(30, Math.max(0.2, (parsedDate - Date.now()) / 1000));
+  }
+  return 1;
+}
+
+export function waitAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const timer = window.setTimeout(resolve, ms);
+    signal.addEventListener(
+      "abort",
+      () => {
+        window.clearTimeout(timer);
+        reject(signal.reason);
+      },
+      { once: true },
+    );
+  });
+}
+
 /** Resolve a signed asset without ever forwarding a Connect bearer token.
  * Retries transient 503 responses honoring Retry-After (bounded & abort-safe). */
 export async function fetchMediaAsset(
@@ -26,29 +68,11 @@ export async function fetchMediaAsset(
   });
   if (res.status === 503 && retries > 0) {
     await res.body?.cancel();
-    const rawRetryAfter = res.headers.get("retry-after");
-    const parsedSeconds = rawRetryAfter ? Number(rawRetryAfter) : NaN;
-    const delaySeconds = Number.isFinite(parsedSeconds)
-      ? Math.min(30, Math.max(0.2, parsedSeconds))
-      : 1;
-    await new Promise<void>((resolve, reject) => {
-      if (signal.aborted) {
-        reject(signal.reason);
-        return;
-      }
-      const timer = window.setTimeout(resolve, Math.round(delaySeconds * 1000));
-      signal.addEventListener(
-        "abort",
-        () => {
-          window.clearTimeout(timer);
-          reject(signal.reason);
-        },
-        { once: true },
-      );
-    });
+    const delaySeconds = parseRetryAfterSeconds(res.headers.get("retry-after"));
+    await waitAbortable(Math.round(delaySeconds * 1000), signal);
     return fetchMediaAsset(url, signal, range, retries - 1, method);
   }
-  if (!res.ok) throw new Error("Media asset unavailable.");
+  if (!res.ok) throw new MediaAssetHttpError(res.status);
   return res;
 }
 

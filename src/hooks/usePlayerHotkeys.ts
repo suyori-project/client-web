@@ -31,6 +31,7 @@ export interface UsePlayerHotkeysOptions {
   engine: PlaybackEngine;
   playback: ResolvePlaybackResponse | null;
   currentTime: number;
+  canSeek?: () => boolean;
   following: boolean;
   volume: number;
   muted: boolean;
@@ -55,6 +56,7 @@ export function usePlayerHotkeys({
   engine,
   playback,
   currentTime,
+  canSeek,
   following,
   volume,
   muted,
@@ -181,7 +183,10 @@ export function usePlayerHotkeys({
         onToggleSubtitles();
       } else if (lower === "s") {
         const seg = findActiveSegment(playback?.segments, currentTime);
-        if (seg && !following) {
+        const canSkip = canSeek
+          ? canSeek()
+          : engine.duration > 0 && (engine.kind !== "webgpu" || engine.ready);
+        if (seg && !following && canSkip) {
           event.preventDefault();
           seekPastSegment(engine, seg);
           onRevealHud();
@@ -201,6 +206,7 @@ export function usePlayerHotkeys({
     engine,
     playback,
     currentTime,
+    canSeek,
     following,
     volume,
     muted,

@@ -1,11 +1,20 @@
-import { useEffect, useMemo, useState } from "react";
-import type { SuyoriConnectClient } from "../api/connectClient.ts";
-import type { SubtitleTrack } from "../api/types.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ConnectRpcError,
+  type SuyoriConnectClient,
+} from "../api/connectClient.ts";
+import type { FetchSubtitleResponse, SubtitleTrack } from "../api/types.ts";
 import { mountAss, type AssRenderTarget } from "./assRenderer.ts";
 import type { PlaybackEngine } from "./engine/types.ts";
 import { EmbeddedTrack } from "./matroska/embedded.ts";
 import { EmbeddedPgsTrack, EmbeddedTextTrack } from "./matroska/extras.ts";
-import { fetchMediaAsset, readAssetBytes } from "./mediaAssets.ts";
+import {
+  fetchMediaAsset,
+  MediaAssetHttpError,
+  parseRetryAfterSeconds,
+  readAssetBytes,
+  waitAbortable,
+} from "./mediaAssets.ts";
 import { renderPgsDisplaySet } from "./pgsRenderer.ts";
 import {
   decodeSubtitlePayload,
@@ -14,6 +23,64 @@ import {
   parseWebVttCues,
   type SubtitleCue,
 } from "./subtitles.ts";
+
+const SUBTITLE_RPC_MAX_RETRIES = 5;
+const SUBTITLE_ERROR_DISMISS_MS = 4_500;
+
+export function isSuppressedSubtitleError(
+  err: unknown,
+  signal: AbortSignal,
+): boolean {
+  if (signal.aborted) return true;
+  if (err instanceof MediaAssetHttpError && err.status === 410) return true;
+  if (err instanceof ConnectRpcError && err.httpStatus === 410) return true;
+  if (err instanceof Error && err.name === "AbortError") return true;
+  if (
+    typeof DOMException !== "undefined" &&
+    err instanceof DOMException &&
+    err.name === "AbortError"
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function fetchSubtitleRpcWithRetry(
+  client: SuyoriConnectClient,
+  profileId: string,
+  track: SubtitleTrack,
+  signal: AbortSignal,
+  retries = SUBTITLE_RPC_MAX_RETRIES,
+): Promise<FetchSubtitleResponse> {
+  try {
+    return await client.playback.fetchSubtitle(
+      {
+        profileId,
+        sourcePluginId: track.sourcePluginId ?? "",
+        trackId: track.trackId,
+      },
+      signal,
+    );
+  } catch (err) {
+    if (
+      !signal.aborted &&
+      retries > 0 &&
+      err instanceof ConnectRpcError &&
+      err.httpStatus === 503
+    ) {
+      const delaySec = parseRetryAfterSeconds(err.retryAfter);
+      await waitAbortable(Math.round(delaySec * 1000), signal);
+      return fetchSubtitleRpcWithRetry(
+        client,
+        profileId,
+        track,
+        signal,
+        retries - 1,
+      );
+    }
+    throw err;
+  }
+}
 
 export interface UseSubtitleTrackResult {
   subtitleBlobUrl: string | null;
@@ -35,16 +102,31 @@ export function useSubtitleTrack(
   options?: {
     preferPlainText?: boolean;
     delaySeconds?: number;
+    sessionId?: string;
+    isSwitching?: () => boolean;
   },
 ): UseSubtitleTrackResult {
   const preferPlainText = options?.preferPlainText ?? false;
   const delaySeconds = options?.delaySeconds ?? 0;
+  const sessionId = options?.sessionId;
+  const isSwitchingRef = useRef(options?.isSwitching);
+  isSwitchingRef.current = options?.isSwitching;
+  const generationRef = useRef(0);
   const [subtitleBlobUrl, setSubtitleBlobUrl] = useState<string | null>(null);
   const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
   const [nativeActiveCue, setNativeActiveCue] = useState<string>("");
   const [subtitleError, setSubtitleError] = useState<string | null>(null);
   const [assActive, setAssActive] = useState(false);
   const [pgsActive, setPgsActive] = useState(false);
+
+  useEffect(() => {
+    if (!subtitleError) return;
+    const timer = window.setTimeout(
+      () => setSubtitleError(null),
+      SUBTITLE_ERROR_DISMISS_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [subtitleError]);
 
   // Render embedded PGS bitmap subtitles directly to a transparent canvas overlay.
   useEffect(() => {
@@ -97,6 +179,8 @@ export function useSubtitleTrack(
 
     const controller = new AbortController();
     const { signal } = controller;
+    const generation = ++generationRef.current;
+    const isStale = () => signal.aborted || generation !== generationRef.current;
     let createdBlobUrl: string | null = null;
     let unsubscribe: (() => void) | undefined;
     let refreshTimer: number | undefined;
@@ -113,7 +197,7 @@ export function useSubtitleTrack(
     const load = async (track: SubtitleTrack) => {
       if (track instanceof EmbeddedTextTrack) {
         const syncText = () => {
-          if (signal.aborted) return;
+          if (isStale()) return;
           if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
           const vtt = track.toWebVtt();
           const blob = new Blob([vtt], { type: "text/vtt;charset=utf-8" });
@@ -142,19 +226,12 @@ export function useSubtitleTrack(
               ),
               format: track.format,
             }
-          : await client.playback.fetchSubtitle(
-              {
-                profileId,
-                sourcePluginId: track.sourcePluginId ?? "",
-                trackId: track.trackId,
-              },
-              signal,
-            );
-      if (signal.aborted) return;
+          : await fetchSubtitleRpcWithRetry(client, profileId, track, signal);
+      if (isStale()) return;
       const rawText = decodeSubtitlePayload(res.payload ?? "");
       const format = (res.format || track.format || "").toLowerCase();
       const native = () => {
-        if (signal.aborted) return;
+        if (isStale()) return;
         if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
         const vtt = normalizeToWebVtt(
           embedded?.toScript() ?? rawText,
@@ -173,7 +250,7 @@ export function useSubtitleTrack(
           /^\[Script Info\]/im.test(rawText))
       ) {
         const fallback = () => {
-          if (signal.aborted || createdBlobUrl) return;
+          if (isStale() || createdBlobUrl || isSwitchingRef.current?.()) return;
           setAssActive(false);
           setSubtitleError("Styled subtitles unavailable. Showing plain text.");
           native();
@@ -186,7 +263,17 @@ export function useSubtitleTrack(
         setAssActive(true);
         await mountAss(assTarget, rawText, fonts, signal, fallback, embedded, {
           delaySeconds,
-        }).catch(fallback);
+        }).catch((err) => {
+          if (
+            isStale() ||
+            isSuppressedSubtitleError(err, signal) ||
+            isSwitchingRef.current?.()
+          ) {
+            if (!isStale()) setAssActive(false);
+            return;
+          }
+          fallback();
+        });
       } else {
         native();
         if (embedded) {
@@ -198,11 +285,18 @@ export function useSubtitleTrack(
       }
     };
 
-    void load(selectedTrack).catch(() => {
-      if (!signal.aborted)
-        setSubtitleError("Unable to load the selected subtitle track.");
+    void load(selectedTrack).catch((err) => {
+      if (
+        isStale() ||
+        isSuppressedSubtitleError(err, signal) ||
+        isSwitchingRef.current?.()
+      ) {
+        return;
+      }
+      setSubtitleError("Unable to load the selected subtitle track.");
     });
     return () => {
+      generationRef.current += 1;
       controller.abort();
       unsubscribe?.();
       window.clearTimeout(refreshTimer);
@@ -216,6 +310,7 @@ export function useSubtitleTrack(
     engine,
     preferPlainText,
     delaySeconds,
+    sessionId,
   ]);
 
   useEffect(() => {

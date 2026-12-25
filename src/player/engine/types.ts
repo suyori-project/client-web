@@ -62,6 +62,8 @@ export interface EngineLoadRequest {
   streamUrl: string;
   container?: string;
   sizeBytes?: number;
+  videoWidth?: number;
+  videoHeight?: number;
   startSeconds: number;
   paused: boolean;
   playbackRate: number;

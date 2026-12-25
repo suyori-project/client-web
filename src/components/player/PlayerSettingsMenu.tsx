@@ -28,6 +28,7 @@ export interface PlayerSettingsMenuProps {
   hdrOutput?: boolean;
   onToggleHdrOutput?: (enabled: boolean) => void;
   showStats: boolean;
+  watchTogetherDisabled?: boolean;
   onToggleStats: () => void;
   onOpenWatchTogether: () => void;
   onClose: () => void;
@@ -54,6 +55,7 @@ export function PlayerSettingsMenu({
   hdrOutput = true,
   onToggleHdrOutput,
   showStats,
+  watchTogetherDisabled = false,
   onToggleStats,
   onOpenWatchTogether,
   onClose,
@@ -231,6 +233,7 @@ export function PlayerSettingsMenu({
           type="button"
           className="popover-item hud-mobile-only"
           data-testid="settings-watch-together"
+          disabled={watchTogetherDisabled}
           onClick={onOpenWatchTogether}
         >
           <span className="popover-item-inline">

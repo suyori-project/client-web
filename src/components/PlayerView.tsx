@@ -121,25 +121,27 @@ export function PlayerView({
   const { fullscreen, toggleFullscreen } = useFullscreen(stageRef, revealHud);
 
   const handleTogglePlay = useCallback(() => {
-    if (ctrl.restart) return;
+    if (!ctrl.isPlayableNow()) return;
     engine.togglePlay();
     revealHud();
-  }, [engine, ctrl.restart, revealHud]);
+  }, [engine, ctrl.isPlayableNow, revealHud]);
 
   const handleSeek = useCallback(
     (time: number) => {
+      if (!ctrl.isSeekableNow()) return;
       engine.seek(time);
       revealHud();
     },
-    [engine, revealHud],
+    [engine, ctrl.isSeekableNow, revealHud],
   );
 
   const handleSkipBy = useCallback(
     (delta: number) => {
+      if (!ctrl.isSeekableNow()) return;
       engine.seek(engine.currentTime + delta);
       revealHud();
     },
-    [engine, revealHud],
+    [engine, ctrl.isSeekableNow, revealHud],
   );
 
   const handleChangeVolume = useCallback(
@@ -172,6 +174,7 @@ export function PlayerView({
     engine,
     playback: effectivePlayback,
     currentTime: ui.currentTime,
+    canSeek: ctrl.isSeekableNow,
     following,
     volume: ui.volume,
     muted: ui.muted,
@@ -207,13 +210,13 @@ export function PlayerView({
   const showUpNext =
     Boolean(nextEpisode && onSelectEpisode) &&
     !ctrl.upNextDismissed &&
+    !ctrl.isCaching &&
     !ctrl.restart &&
     ui.duration > 0 &&
     (inOutro ||
       (!activeSegment && ui.duration >= 60 && ui.duration - ui.currentTime <= 30));
-  const isCaching =
-    session.cacheProgress?.state === "CACHE_STATE_QUEUED" ||
-    session.cacheProgress?.state === "CACHE_STATE_CACHING";
+  const watchTogetherDisabled =
+    !room && (!ctrl.activeSessionId || ctrl.isCaching || !ctrl.canTogglePlay);
 
   const handleSelectOption = (
     option: RankedStreamOption,
@@ -275,7 +278,10 @@ export function PlayerView({
         playback={effectivePlayback}
         visible={hudVisible}
         playing={ui.playing}
-        currentTime={ui.currentTime}
+        playDisabled={!ctrl.canTogglePlay}
+        seekDisabled={!ctrl.canSeek}
+        watchTogetherDisabled={watchTogetherDisabled}
+        currentTime={ctrl.displayedTime}
         duration={ui.duration}
         bufferedEnd={ui.bufferedEnd}
         volume={ui.volume}
@@ -299,9 +305,10 @@ export function PlayerView({
           setActivePopover(null);
           setVersionsOpen(true);
         }}
-        onTogglePopover={(pop) =>
-          setActivePopover((p) => (p === pop ? null : pop))
-        }
+        onTogglePopover={(pop) => {
+          if (pop === "watchTogether" && watchTogetherDisabled) return;
+          setActivePopover((p) => (p === pop ? null : pop));
+        }}
         onTogglePip={() => void engine.togglePip()}
         onToggleFullscreen={toggleFullscreen}
         onScrubStateChange={setScrubbing}
@@ -330,8 +337,10 @@ export function PlayerView({
         hdrDisplaySupported={session.hdrDisplaySupported}
         hdrOutput={ctrl.hdrOutput}
         mediaReady={mediaReady}
+        ready={ui.ready}
         buffering={ui.buffering}
-        isCaching={isCaching}
+        showSpinner={ctrl.showSpinner}
+        isCaching={ctrl.isCaching}
         restart={ctrl.restart}
         videoError={ctrl.videoError}
         subtitleError={subtitles.subtitleError}
@@ -359,6 +368,7 @@ export function PlayerView({
         versionsOpen={versionsOpen}
         externalModalOpen={externalModalOpen}
         showStats={showStats}
+        watchTogetherDisabled={watchTogetherDisabled}
         onChangePlaybackRate={ui.setPlaybackRate}
         onChangeShaderPreset={ctrl.changeShaderPreset}
         onToggleHdrOutput={ctrl.toggleHdrOutput}
@@ -374,7 +384,9 @@ export function PlayerView({
         onCloseVersions={() => setVersionsOpen(false)}
         onSelectOption={handleSelectOption}
         onClosePopover={() => setActivePopover(null)}
-        onOpenWatchTogether={() => setActivePopover("watchTogether")}
+        onOpenWatchTogether={() => {
+          if (!watchTogetherDisabled) setActivePopover("watchTogether");
+        }}
         onToggleStats={() => setShowStats((prev) => !prev)}
         onCloseStats={() => setShowStats(false)}
         onRoomChange={handleRoomChange}

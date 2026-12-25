@@ -1,6 +1,7 @@
 import { fetchMediaAsset, readAssetBytes } from "./mediaAssets.ts";
 import type JASSUB from "jassub";
 import defaultFont from "jassub/dist/default.woff2?url";
+import jassubWorkerUrl from "./jassubWorker.ts?worker&url";
 import type { EmbeddedTrack } from "./matroska/embedded.ts";
 
 export interface ExternalAssClock {
@@ -84,15 +85,35 @@ export async function mountAss(
     : (target.getNativeVideoElement?.() ?? null);
   const useExternalClock = Boolean(externalClock) || !nativeVideo;
 
+  const readSize = () => {
+    if (externalClock) return externalClock.getVideoSize();
+    if (!isVideoElement(target)) return target.getVideoSize();
+    return { width: target.videoWidth, height: target.videoHeight };
+  };
+
+  const readTime = () => {
+    if (externalClock) return externalClock.getTimeSeconds();
+    if (!isVideoElement(target)) return target.getTimeSeconds();
+    return target.currentTime;
+  };
+
   const canvas = document.createElement("canvas");
   canvas.dataset.testid = "ass-overlay";
   canvas.className = "ass-overlay";
   canvas.setAttribute("aria-hidden", "true");
+  // Match the video's display aspect ratio before transferControlToOffscreen so
+  // CSS `object-fit: contain` frames subtitles accurately from the first paint.
+  const initialSize = readSize();
+  if (initialSize.width > 0 && initialSize.height > 0) {
+    canvas.width = initialSize.width;
+    canvas.height = initialSize.height;
+  }
   // Attach the video after worker initialization. A failed worker must
   // fall back to WebVTT without leaving a pending video-frame callback.
   // Loading the default lazily misses the first cue when seeking while paused.
   const renderer: JASSUB = new Renderer({
     canvas,
+    workerUrl: new URL(jassubWorkerUrl, document.baseURI).href,
     subContent,
     timeOffset: -delaySeconds,
     fonts: [
@@ -110,18 +131,6 @@ export async function mountAss(
   let unsubscribeSeek: (() => void) | undefined;
   let resizeObserver: ResizeObserver | undefined;
   const startupTimer = window.setTimeout(fail, 15_000);
-
-  function readSize() {
-    if (externalClock) return externalClock.getVideoSize();
-    if (!isVideoElement(target)) return target.getVideoSize();
-    return { width: target.videoWidth, height: target.videoHeight };
-  }
-
-  function readTime() {
-    if (externalClock) return externalClock.getTimeSeconds();
-    if (!isVideoElement(target)) return target.getTimeSeconds();
-    return target.currentTime;
-  }
 
   function onVideoEvent() {
     repaint(true);

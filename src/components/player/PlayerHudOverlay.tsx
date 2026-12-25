@@ -45,6 +45,9 @@ export interface PlayerHudOverlayProps {
   playback: ResolvePlaybackResponse | null;
   visible: boolean;
   playing: boolean;
+  playDisabled?: boolean;
+  seekDisabled?: boolean;
+  watchTogetherDisabled?: boolean;
   currentTime: number;
   duration: number;
   bufferedEnd: number;
@@ -77,6 +80,9 @@ export function PlayerHudOverlay({
   playback,
   visible,
   playing,
+  playDisabled = false,
+  seekDisabled,
+  watchTogetherDisabled = false,
   currentTime,
   duration,
   bufferedEnd,
@@ -109,7 +115,9 @@ export function PlayerHudOverlay({
     return () => window.clearInterval(timer);
   }, []);
 
-  const remaining = duration > 0 ? Math.max(0, duration - currentTime) : 0;
+  const hasDuration = Number.isFinite(duration) && duration > 0;
+  const transportDisabled = seekDisabled ?? (!hasDuration || playDisabled);
+  const remaining = hasDuration ? Math.max(0, duration - currentTime) : 0;
   const endsAt = remaining > 0 ? formatEndClock(remaining) : "";
 
   const seriesTitle = primaryTitle(media);
@@ -187,6 +195,7 @@ export function PlayerHudOverlay({
           duration={duration}
           currentTime={currentTime}
           bufferedEnd={bufferedEnd}
+          disabled={transportDisabled}
           chapters={playback?.chapters}
           segments={playback?.segments}
           trickplay={playback?.trickplay}
@@ -202,6 +211,8 @@ export function PlayerHudOverlay({
               className="hud-icon-btn hud-play-btn"
               data-testid="player-play-toggle"
               aria-label={playing ? "Pause" : "Play"}
+              aria-busy={playDisabled || undefined}
+              disabled={playDisabled}
               onClick={onTogglePlay}
             >
               {playing ? <PauseIcon size={22} /> : <PlayIcon size={22} />}
@@ -212,6 +223,7 @@ export function PlayerHudOverlay({
               className="hud-icon-btn hud-desktop-only"
               data-testid="player-skip-back"
               aria-label="Skip back 10 seconds"
+              disabled={transportDisabled}
               onClick={() => onSkipBy(-10)}
             >
               <SkipBack10Icon size={20} />
@@ -222,6 +234,7 @@ export function PlayerHudOverlay({
               className="hud-icon-btn hud-desktop-only"
               data-testid="player-skip-forward"
               aria-label="Skip forward 10 seconds"
+              disabled={transportDisabled}
               onClick={() => onSkipBy(10)}
             >
               <SkipForward10Icon size={20} />
@@ -268,7 +281,9 @@ export function PlayerHudOverlay({
                 {formatTime(currentTime)}
               </span>
               <span className="hud-time-sep"> / </span>
-              <span className="hud-time-total">{formatTime(duration)}</span>
+              <span className="hud-time-total">
+                {hasDuration ? formatTime(duration) : "--:--"}
+              </span>
             </span>
           </div>
 
@@ -312,6 +327,7 @@ export function PlayerHudOverlay({
               aria-label="Watch Together"
               aria-expanded={activePopover === "watchTogether"}
               title="Watch Together"
+              disabled={watchTogetherDisabled}
               onClick={() => onTogglePopover("watchTogether")}
             >
               <UsersIcon size={19} />
@@ -336,6 +352,7 @@ export function PlayerHudOverlay({
                 data-testid="player-pip-button"
                 aria-label="Picture in Picture"
                 title="Picture in Picture"
+                disabled={transportDisabled}
                 onClick={onTogglePip}
               >
                 <PipIcon size={19} />

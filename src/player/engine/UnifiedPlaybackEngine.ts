@@ -206,6 +206,17 @@ export class UnifiedPlaybackEngine
         this.webgpu.load(request);
       } else {
         this.pendingWebGpuLoad = request;
+        this.emit("timeupdate", {
+          currentTime: Math.max(0, request.startSeconds),
+          bufferedEnd: 0,
+        });
+        this.emit("statechange", {
+          playing: false,
+          paused: request.paused,
+          ended: false,
+          ready: false,
+          buffering: !request.paused,
+        });
       }
     } else {
       this.webgpu.clear();

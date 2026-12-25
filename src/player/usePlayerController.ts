@@ -74,6 +74,7 @@ export function usePlayerController({
 
   const [shaderLoading, setShaderLoading] = useState(false);
   const [localToast, setLocalToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | undefined>(undefined);
   const [assStyling, setAssStyling] = useState(true);
   const [subtitleDelay, setSubtitleDelay] = useState(0);
   const [autoNext, setAutoNext] = useState(true);
@@ -107,19 +108,24 @@ export function usePlayerController({
 
   useEffect(() => {
     engine.connect();
-    return () => engine.destroy();
+    return () => {
+      window.clearTimeout(toastTimerRef.current);
+      engine.destroy();
+    };
   }, [engine]);
 
   const showTransientToast = useCallback(
     (msg: string) => {
-      if (onToast) onToast(msg);
-      else {
-        setLocalToast(msg);
-        window.setTimeout(
-          () => setLocalToast((p) => (p === msg ? null : p)),
-          3000,
-        );
+      if (onToast) {
+        onToast(msg);
+        return;
       }
+      setLocalToast(msg);
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(
+        () => setLocalToast((p) => (p === msg ? null : p)),
+        3000,
+      );
     },
     [onToast],
   );
@@ -225,6 +231,8 @@ export function usePlayerController({
       streamUrl: stream.streamUrl,
       container: stream.container,
       sizeBytes,
+      videoWidth: stream.width,
+      videoHeight: stream.height,
       startSeconds: source.initialState.time,
       paused: source.initialState.paused,
       playbackRate: source.initialState.rate,
@@ -299,8 +307,87 @@ export function usePlayerController({
     engine,
     ui.currentTime,
     effectivePlayback?.fontUrls,
-    { preferPlainText: !assStyling, delaySeconds: subtitleDelay },
+    {
+      preferPlainText: !assStyling,
+      delaySeconds: subtitleDelay,
+      sessionId: activeSessionId,
+      isSwitching: session.isSwitching,
+    },
   );
+
+  const isCaching =
+    session.cacheProgress?.state === "CACHE_STATE_QUEUED" ||
+    session.cacheProgress?.state === "CACHE_STATE_CACHING";
+  const hasBlockingState = Boolean(session.error || videoError || restart);
+  const awaitingStream =
+    !mediaReady ||
+    (session.loading && !isCaching) ||
+    (!source && !isCaching && !hasBlockingState);
+  const engineOpening =
+    Boolean(source && !restart) &&
+    !ui.ready &&
+    !ui.paused &&
+    !source!.initialState.paused &&
+    !hasBlockingState;
+  const isReopening = ui.diagnostics.recoveryStatus === "reopening";
+  const isInitialLoad =
+    (awaitingStream || engineOpening) &&
+    !hasBlockingState &&
+    ui.duration <= 0 &&
+    !isReopening;
+  const showSpinner =
+    (awaitingStream || engineOpening || ui.buffering) &&
+    !isCaching &&
+    !hasBlockingState;
+
+  const isPlayableNow = useCallback(() => {
+    if (!effectivePlayback || isCaching || restart) return false;
+    if (isReopening) return true;
+    return engine.kind === "webgpu"
+      ? engine.ready && ui.ready
+      : engine.ready || engine.duration > 0;
+  }, [
+    effectivePlayback,
+    isCaching,
+    restart,
+    isReopening,
+    engine,
+    ui.ready,
+    ui.duration,
+  ]);
+
+  const isSeekableNow = useCallback(() => {
+    if (!effectivePlayback || isCaching || restart) return false;
+    const dur = Math.max(ui.duration, engine.duration);
+    if (!(dur > 0)) return false;
+    return engine.kind !== "webgpu" || (engine.ready && ui.ready);
+  }, [effectivePlayback, isCaching, restart, engine, ui.duration, ui.ready]);
+
+  const canTogglePlay = isPlayableNow();
+  const canSeek = isSeekableNow();
+  const playDisabled = !canTogglePlay;
+
+  const hasCommittedOnceRef = useRef(false);
+  useEffect(() => {
+    hasCommittedOnceRef.current = false;
+  }, [canonicalMediaId, canonicalEpisodeId, launchId, startFromBeginning]);
+  if (source) hasCommittedOnceRef.current = true;
+
+  const initialResumeSeconds =
+    !startFromBeginning && (resumePositionSeconds ?? 0) > 10
+      ? resumePositionSeconds!
+      : 0;
+  const seededTime = source
+    ? source.initialState.time
+    : hasCommittedOnceRef.current
+      ? 0
+      : initialResumeSeconds;
+  const displayedTime =
+    seededTime > 0 &&
+    !restart &&
+    (!source || (!ui.ready && ui.currentTime === 0 && ui.duration <= 0))
+      ? seededTime
+      : ui.currentTime;
 
   const handleSelectSubtitle = useCallback(
     (trackId: string) => {
@@ -367,6 +454,15 @@ export function usePlayerController({
     streamUrl,
     engineMode,
     restart,
+    isCaching,
+    isInitialLoad,
+    showSpinner,
+    canTogglePlay,
+    canSeek,
+    isPlayableNow,
+    isSeekableNow,
+    playDisabled,
+    displayedTime,
     videoError,
     localToast,
     shaderPreset,

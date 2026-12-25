@@ -45,6 +45,8 @@ interface PlaybackTarget {
 interface Lease {
   sessionId?: string;
   acquisitionSessionId?: string;
+  preferredOptionId?: string;
+  acquireUncached?: boolean;
   controller: AbortController;
   playback?: ResolvePlaybackResponse;
   rawPlayback?: ResolvePlaybackResponse;
@@ -96,10 +98,13 @@ export function usePlaybackSession(
   const [cacheProgress, setCacheProgress] = useState<CacheProgress | null>(
     null,
   );
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(
+    () => Boolean(mediaReady && profileId && canonicalMediaId),
+  );
   const [error, setError] = useState<string | null>(null);
   const [hdrDisplaySupported, setHdrDisplaySupported] = useState(false);
   const controls = useRef<Controls | null>(null);
+  const switchingCountRef = useRef(0);
   const onFailoverRef = useRef(onFailover);
   onFailoverRef.current = onFailover;
 
@@ -192,20 +197,28 @@ export function usePlaybackSession(
       return stopping;
     }
 
+    let lastOption: string | undefined;
+    let lastAcquireUncached = false;
+
     function cancelAcquisition() {
       clearPoll();
       const requested = pending;
       pending = undefined;
       setCacheProgress(null);
       setLoading(false);
+      if (!active) {
+        lastOption = requested?.preferredOptionId;
+        lastAcquireUncached = Boolean(requested?.acquireUncached);
+        setRestart("Retry");
+      }
       void release(requested);
     }
 
-    let lastOption: string | undefined;
     function finish(action: "Replay" | "Retry") {
       if (!active) return;
       const snap = engine.captureSnapshot();
       lastOption = active.playback?.selectedOptionId;
+      lastAcquireUncached = false;
       pendingResume = { ...snap, time: 0, paused: false };
       void release(active);
       active = undefined;
@@ -217,6 +230,7 @@ export function usePlaybackSession(
       if (!active && !pending) return;
       const snap = engine.captureSnapshot();
       lastOption = active?.playback?.selectedOptionId;
+      lastAcquireUncached = false;
       pendingResume = { ...snap, paused: false };
       void stop();
       setRestart("Resume");
@@ -262,6 +276,7 @@ export function usePlaybackSession(
         return;
       }
       if (raw && stream && isMatroska(stream.container)) {
+        switchingCountRef.current += 1;
         void preparePlaybackStream(
           raw,
           (s, sig, onErr) => engine.prepareMseMatroska(s, sig, onErr),
@@ -292,6 +307,9 @@ export function usePlaybackSession(
             if (!current.controller.signal.aborted && active === current) {
               void resolve(current.playback?.selectedOptionId);
             }
+          })
+          .finally(() => {
+            switchingCountRef.current = Math.max(0, switchingCountRef.current - 1);
           });
         return;
       }
@@ -377,9 +395,12 @@ export function usePlaybackSession(
       }
       pendingResume = engine.captureSnapshot();
       failoverCount += 1;
-      const lease: Lease = { controller: new AbortController() };
+      const lease: Lease = {
+        controller: new AbortController(),
+      };
       pending = lease;
       const { signal } = lease.controller;
+      switchingCountRef.current += 1;
       try {
         const res = await client.playback.reportPlaybackFailure(
           {
@@ -401,6 +422,7 @@ export function usePlaybackSession(
         if (!signal.aborted && active !== lease) void release(lease);
         return false;
       } finally {
+        switchingCountRef.current = Math.max(0, switchingCountRef.current - 1);
         if (pending === lease) pending = undefined;
       }
     }
@@ -412,9 +434,17 @@ export function usePlaybackSession(
     ) {
       clearPoll();
       if (!acquisitionSessionId) void release(pending);
-      const lease: Lease = { controller: new AbortController() };
+      const lease: Lease = {
+        controller: new AbortController(),
+        acquisitionSessionId,
+        preferredOptionId,
+        acquireUncached,
+      };
       pending = lease;
       const { signal } = lease.controller;
+      const replacingActive = Boolean(active);
+      if (replacingActive) switchingCountRef.current += 1;
+      setRestart(null);
       setLoading(true);
       setError(null);
       try {
@@ -474,11 +504,20 @@ export function usePlaybackSession(
             err instanceof Error && sanitizeMediaErrorMessage(err.message);
           setError(detail || "Unable to resolve playback stream.");
           setCacheProgress(null);
-          if (active !== lease) pendingResume = null;
-          if (active?.failed) finish("Retry");
+          if (active && active !== lease) pendingResume = null;
+          if (active?.failed) {
+            finish("Retry");
+          } else if (!active) {
+            lastOption = preferredOptionId;
+            lastAcquireUncached = acquireUncached;
+            setRestart("Retry");
+          }
         }
       } finally {
-        if (active !== lease && !lease.acquisitionSessionId)
+        if (replacingActive) {
+          switchingCountRef.current = Math.max(0, switchingCountRef.current - 1);
+        }
+        if (active !== lease && !(pending === lease && pollTimer !== undefined))
           void release(lease);
         if (pending === lease && pollTimer === undefined) {
           pending = undefined;
@@ -506,7 +545,7 @@ export function usePlaybackSession(
         failoverCount = 0;
         webgpuFailed = false;
         excludedOptions.clear();
-        void resolve(lastOption);
+        void resolve(lastOption, lastAcquireUncached);
       },
     };
     window.addEventListener("pagehide", suspend);
@@ -547,8 +586,11 @@ export function usePlaybackSession(
     [],
   );
 
+  const isSwitching = useCallback(() => switchingCountRef.current > 0, []);
+
   return {
     isCurrent,
+    isSwitching,
     stop,
     cancelAcquisition: () => controls.current?.cancelAcquisition(),
     finish,

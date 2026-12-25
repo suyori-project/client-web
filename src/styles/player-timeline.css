@@ -89,6 +89,19 @@
   z-index: 3;
 }
 
+.timeline-disabled .timeline-range-input {
+  cursor: default;
+}
+
+.timeline-disabled .timeline-rail:hover .timeline-track-visual {
+  height: 4px;
+}
+
+.timeline-disabled .timeline-thumb {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0);
+}
+
 .chapter-marker {
   position: absolute;
   top: 50%;

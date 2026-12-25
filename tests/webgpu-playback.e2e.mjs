@@ -578,10 +578,15 @@ test(
 
     const externalOrigins = [];
     const consoleErrors = [];
+    const jassubWorkerUrls = [];
     page.on("request", (req) => {
-      const reqOrigin = new URL(req.url()).origin;
-      if (reqOrigin !== harness.origin && !req.url().startsWith("blob:") && !req.url().startsWith("data:")) {
-        externalOrigins.push(req.url());
+      const reqUrl = req.url();
+      const reqOrigin = new URL(reqUrl).origin;
+      if (reqOrigin !== harness.origin && !reqUrl.startsWith("blob:") && !reqUrl.startsWith("data:")) {
+        externalOrigins.push(reqUrl);
+      }
+      if (/\/assets\/jassubWorker-.*\.js$/.test(new URL(reqUrl).pathname)) {
+        jassubWorkerUrls.push(reqUrl);
       }
     });
     page.on("pageerror", (err) => consoleErrors.push(err.message));
@@ -658,8 +663,17 @@ test(
       `Expected WebGPU framesPresented to advance (${framesCount1} -> ${framesCount2})`,
     );
 
-    // Verify JASSUB ASS overlay canvas mounted for the embedded ASS + font track.
+    // Verify JASSUB ASS overlay canvas mounted with custom worker & object-fit: contain.
     await page.locator('[data-testid="ass-overlay"]').waitFor({ state: "attached", timeout: 10_000 });
+    const assStyle = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="ass-overlay"]');
+      return el ? getComputedStyle(el).objectFit : "missing";
+    });
+    assert.equal(assStyle, "contain", `Expected .ass-overlay object-fit: contain, got: ${assStyle}`);
+    assert.ok(
+      jassubWorkerUrls.length >= 1,
+      `Expected custom same-origin jassubWorker bundle to load, saw: ${jassubWorkerUrls.join(", ")}`,
+    );
 
     const shot2 = await page.screenshot();
     assert.ok(

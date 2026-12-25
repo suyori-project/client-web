@@ -12,6 +12,7 @@ export interface TimelineProps {
   duration: number;
   currentTime: number;
   bufferedEnd?: number;
+  disabled?: boolean;
   chapters?: ChapterMark[];
   segments?: MediaSegment[];
   trickplay?: TrickplaySheet;
@@ -24,6 +25,7 @@ export function PlayerTimeline({
   duration,
   currentTime,
   bufferedEnd = 0,
+  disabled = false,
   chapters,
   segments,
   trickplay,
@@ -33,6 +35,7 @@ export function PlayerTimeline({
 }: TimelineProps) {
   const [hover, setHover] = useState<number | null>(null);
   const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
+  const seekable = !disabled && safeDuration > 0;
 
   const marks = (chapters ?? [])
     .map((chapter, i) => ({
@@ -60,7 +63,7 @@ export function PlayerTimeline({
       : "0%";
 
   return (
-    <div className="timeline">
+    <div className={`timeline${seekable ? "" : " timeline-disabled"}`}>
       <div className="timeline-rail">
         <div className="timeline-track-visual" aria-hidden="true">
           <div
@@ -93,17 +96,28 @@ export function PlayerTimeline({
           className="timeline-range-input"
           data-testid="player-timeline"
           aria-label="Seek"
+          aria-disabled={!seekable || undefined}
           aria-valuetext={formatTimestamp(currentTime)}
+          disabled={!seekable}
           min="0"
           max={safeDuration || 1}
           step="0.1"
-          value={Math.min(currentTime, safeDuration || 1)}
-          onChange={(e) => onSeek(e.currentTarget.valueAsNumber)}
-          onPointerDown={() => onScrubStateChange?.(true)}
-          onPointerUp={() => onScrubStateChange?.(false)}
+          value={seekable ? Math.min(currentTime, safeDuration) : 0}
+          onChange={(e) => {
+            if (!seekable) return;
+            onSeek(e.currentTarget.valueAsNumber);
+          }}
+          onPointerDown={() => {
+            if (!seekable) return;
+            onScrubStateChange?.(true);
+          }}
+          onPointerUp={() => {
+            if (!seekable) return;
+            onScrubStateChange?.(false);
+          }}
           onPointerCancel={() => onScrubStateChange?.(false)}
           onPointerMove={(e) => {
-            if (!safeDuration) return;
+            if (!seekable) return;
             const box = e.currentTarget.getBoundingClientRect();
             if (box.width) {
               setHover(
@@ -119,7 +133,7 @@ export function PlayerTimeline({
             onScrubStateChange?.(false);
           }}
           onKeyUp={(e) => {
-            if (safeDuration) {
+            if (seekable) {
               setHover(e.currentTarget.valueAsNumber);
               onHoverStateChange?.(true);
             }
@@ -139,14 +153,16 @@ export function PlayerTimeline({
             style={{ left: pct(start) }}
             title={name}
             aria-label={`Seek to ${name}`}
+            disabled={!seekable}
             onClick={(e) => {
               e.stopPropagation();
+              if (!seekable) return;
               onSeek(start);
             }}
           />
         ))}
 
-        {hover !== null && safeDuration > 0 && (
+        {hover !== null && seekable && (
           <output
             className="timeline-preview"
             data-testid="timeline-preview"
