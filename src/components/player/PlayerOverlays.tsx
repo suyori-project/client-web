@@ -311,7 +311,7 @@ export function PlayerOverlays({
         </div>
       )}
 
-      {!following && playback?.segments && ready && duration > 0 && (
+      {!following && !isCaching && !restart && playback?.segments && ready && duration > 0 && (
         <SkipSegment
           key={activeSessionId}
           engine={engine}

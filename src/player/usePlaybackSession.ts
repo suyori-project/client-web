@@ -436,6 +436,7 @@ export function usePlaybackSession(
       if (!acquisitionSessionId) void release(pending);
       const lease: Lease = {
         controller: new AbortController(),
+        acquisitionSessionId,
         preferredOptionId,
         acquireUncached,
       };
@@ -443,6 +444,7 @@ export function usePlaybackSession(
       const { signal } = lease.controller;
       const replacingActive = Boolean(active);
       if (replacingActive) switchingCountRef.current += 1;
+      setRestart(null);
       setLoading(true);
       setError(null);
       try {
@@ -503,13 +505,19 @@ export function usePlaybackSession(
           setError(detail || "Unable to resolve playback stream.");
           setCacheProgress(null);
           if (active !== lease) pendingResume = null;
-          if (active?.failed) finish("Retry");
+          if (active?.failed) {
+            finish("Retry");
+          } else if (!active) {
+            lastOption = preferredOptionId;
+            lastAcquireUncached = acquireUncached;
+            setRestart("Retry");
+          }
         }
       } finally {
         if (replacingActive) {
           switchingCountRef.current = Math.max(0, switchingCountRef.current - 1);
         }
-        if (active !== lease && !lease.acquisitionSessionId)
+        if (active !== lease && !(pending === lease && pollTimer !== undefined))
           void release(lease);
         if (pending === lease && pollTimer === undefined) {
           pending = undefined;

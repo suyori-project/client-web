@@ -121,38 +121,27 @@ export function PlayerView({
   const { fullscreen, toggleFullscreen } = useFullscreen(stageRef, revealHud);
 
   const handleTogglePlay = useCallback(() => {
-    if (ctrl.restart) return;
-    if (
-      !engine.ready &&
-      engine.duration <= 0 &&
-      ui.diagnostics.recoveryStatus !== "reopening"
-    ) {
-      return;
-    }
+    if (!ctrl.isPlayableNow()) return;
     engine.togglePlay();
     revealHud();
-  }, [engine, ctrl.restart, ui.diagnostics.recoveryStatus, revealHud]);
+  }, [engine, ctrl.isPlayableNow, revealHud]);
 
   const handleSeek = useCallback(
     (time: number) => {
-      if (ctrl.restart || !(engine.duration > 0) || (engine.kind === "webgpu" && !engine.ready)) {
-        return;
-      }
+      if (!ctrl.isSeekableNow()) return;
       engine.seek(time);
       revealHud();
     },
-    [engine, ctrl.restart, revealHud],
+    [engine, ctrl.isSeekableNow, revealHud],
   );
 
   const handleSkipBy = useCallback(
     (delta: number) => {
-      if (ctrl.restart || !(engine.duration > 0) || (engine.kind === "webgpu" && !engine.ready)) {
-        return;
-      }
+      if (!ctrl.isSeekableNow()) return;
       engine.seek(engine.currentTime + delta);
       revealHud();
     },
-    [engine, ctrl.restart, revealHud],
+    [engine, ctrl.isSeekableNow, revealHud],
   );
 
   const handleChangeVolume = useCallback(
@@ -185,6 +174,7 @@ export function PlayerView({
     engine,
     playback: effectivePlayback,
     currentTime: ui.currentTime,
+    canSeek: ctrl.isSeekableNow,
     following,
     volume: ui.volume,
     muted: ui.muted,
@@ -285,8 +275,10 @@ export function PlayerView({
         playback={effectivePlayback}
         visible={hudVisible}
         playing={ui.playing}
-        playDisabled={ctrl.playDisabled}
-        currentTime={ui.currentTime}
+        playDisabled={!ctrl.canTogglePlay}
+        seekDisabled={!ctrl.canSeek}
+        watchTogetherDisabled={!ctrl.activeSessionId}
+        currentTime={ctrl.displayedTime}
         duration={ui.duration}
         bufferedEnd={ui.bufferedEnd}
         volume={ui.volume}

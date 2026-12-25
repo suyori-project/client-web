@@ -11,6 +11,7 @@ import type {
   EpisodeMetadata,
   ResolvePlaybackResponse,
 } from "../api/types.ts";
+import { App } from "../App.tsx";
 import { PlayerView } from "../components/PlayerView.tsx";
 import { PlayerHudOverlay } from "../components/player/PlayerHudOverlay.tsx";
 import * as assRenderer from "../player/assRenderer.ts";
@@ -94,6 +95,7 @@ function makeControlledWebGpuModule(
   let activeEvents: WebGpuPlayerEvents | null = null;
   let pauseCalls = 0;
   let playCalls = 0;
+  const seekCalls: number[] = [];
   const stats: WebGpuStats = {
     route: "webcodecs frame-pool, audio decoded-pcm",
     video: null,
@@ -128,7 +130,9 @@ function makeControlledWebGpuModule(
           pauseCalls += 1;
           events.onState("paused");
         },
-        seek: () => {},
+        seek: (ms) => {
+          seekCalls.push(ms);
+        },
         setVolume: () => {},
         setMuted: () => {},
         setRate: () => {},
@@ -158,6 +162,7 @@ function makeControlledWebGpuModule(
     getEvents: () => activeEvents,
     getPauseCalls: () => pauseCalls,
     getPlayCalls: () => playCalls,
+    getSeekCalls: () => seekCalls,
   };
 }
 
@@ -205,25 +210,97 @@ describe("Mobile & progressive playback polish", () => {
     expect(playbackCss).toMatch(/\.cinema-toast-stack\s*\{[^}]*display:\s*flex;/s);
     expect(playbackCss).toMatch(/\.cinema-toast-stack\s*\{[^}]*flex-direction:\s*column;/s);
     expect(playbackCss).toMatch(/\.cinema-toast-stack\s*\{[^}]*width:\s*max-content;/s);
-    expect(modalsCss).toContain(".toast-host.toast-host-player");
     expect(modalsCss).toMatch(/\.toast-host\s*\{[^}]*width:\s*max-content;/s);
-    expect(modalsCss).toMatch(
-      /\.toast-host\.toast-host-player\s*\{[^}]*top:\s*calc\(88px/s,
-    );
+    expect(modalsCss).not.toContain(".toast-host-player");
   });
 
-  it("renders ToastHost with player placement class when inside Cinema Player", async () => {
+  it("renders ToastHost cleanly for non-player app surfaces and suppresses it inside Cinema Player", async () => {
     await act(async () => {
-      root.render(
-        <ToastHost
-          toasts={[{ id: 1, text: "Switched stream" }]}
-          placement="player"
-        />,
-      );
+      root.render(<ToastHost toasts={[{ id: 1, text: "Marked as watched" }]} />);
     });
     const hostEl = host.querySelector('[data-testid="toast-host"]');
-    expect(hostEl?.className).toContain("toast-host-player");
-    expect(hostEl?.textContent).toContain("Switched stream");
+    expect(hostEl?.className).toBe("toast-host");
+    expect(hostEl?.textContent).toContain("Marked as watched");
+
+    // In full App, pre-player toasts from Title Details are hidden while player route is active.
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/GetCurrentUser")) {
+        return new Response(JSON.stringify({ user: { userId: "u1", displayName: "Viewer" } }), { status: 200 });
+      }
+      if (url.endsWith("/ListProfiles")) {
+        return new Response(JSON.stringify({ profiles: [{ profileId: "p1", userId: "u1", name: "Main", isDefault: true }] }), { status: 200 });
+      }
+      if (url.endsWith("/GetLayout")) {
+        return new Response(JSON.stringify({ shelves: [{ shelfId: "f", title: "Featured", placement: "home", items: [media] }] }), { status: 200 });
+      }
+      if (url.endsWith("/GetMedia")) {
+        return new Response(JSON.stringify({ media, episodes: [episode], relations: [] }), { status: 200 });
+      }
+      if (url.endsWith("/UpdateLibraryEntry")) {
+        return new Response(
+          JSON.stringify({
+            entry: {
+              profileId: "p1",
+              canonicalMediaId: "anime-m15",
+              status: "WATCH_STATUS_WATCHING",
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/ResolvePlayback")) {
+        return new Response(JSON.stringify(makePlayback("app-toast-suppress")), { status: 200 });
+      }
+      return new Response(JSON.stringify({ released: true }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    for (let i = 0; i < 4; i++) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="media-card"]')!.click();
+    });
+    for (let i = 0; i < 4; i++) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    // Trigger an active pre-player app toast on Title Details and confirm ToastHost renders it.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="detail-status-button"]')!.click();
+    });
+    await act(async () => {
+      host
+        .querySelector<HTMLButtonElement>('[data-testid="library-status-WATCH_STATUS_WATCHING"]')!
+        .click();
+    });
+    for (let i = 0; i < 4; i++) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    expect(host.querySelector('[data-testid="toast-host"]')?.textContent).toContain(
+      "Marked as",
+    );
+
+    // Entering Cinema Player while that pre-player toast is still live suppresses ToastHost completely.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="detail-play-button"]')!.click();
+    });
+    for (let i = 0; i < 4; i++) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    expect(host.querySelector('[data-testid="cinema-player"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="toast-host"]')).toBeNull();
   });
 
   it("renders --:-- instead of 00:00 in PlayerHudOverlay whenever duration <= 0 and disables scrubbing", async () => {
@@ -582,14 +659,19 @@ describe("Mobile & progressive playback polish", () => {
       );
     });
 
-    // Phase 1: Waiting for ResolvePlayback.
+    // Phase 1: Waiting for ResolvePlayback — pre-seeded resume position shows 13:27 / --:-- immediately
+    // with zero 00:00 / --:-- flash, and Watch Together is disabled until an active session exists.
     expect(host.querySelector('[data-testid="player-loading"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="player-time"]')?.textContent).toBe(
-      "00:00 / --:--",
+      "13:27 / --:--",
     );
     expect(host.querySelector('[data-testid="skip-segment"]')).toBeNull();
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-wt-button"]')
+        ?.disabled,
+    ).toBe(true);
 
-    // Phase 2: ResolvePlayback returns HTML5 stream; spinner stays active and HUD shows 13:27 / --:--.
+    // Phase 2: ResolvePlayback returns HTML5 stream; spinner stays active and HUD keeps 13:27 / --:--.
     await act(async () => {
       resolveDeferred.resolve(makePlayback("html5-resume"));
       await Promise.resolve();
@@ -599,6 +681,10 @@ describe("Mobile & progressive playback polish", () => {
       "13:27 / --:--",
     );
     expect(host.querySelector('[data-testid="skip-segment"]')).toBeNull();
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-wt-button"]')
+        ?.disabled,
+    ).toBe(false);
     expect(
       host.querySelector<HTMLButtonElement>('[data-testid="player-skip-back"]')
         ?.disabled,
@@ -1135,5 +1221,357 @@ describe("Mobile & progressive playback polish", () => {
       failoverDeferred.resolve({ playback: makePlayback("ass-switch-2") });
       await Promise.resolve();
     });
+  });
+
+  it("clears recovery overlay on Cancel -> Retry caching, restores Retry on failed retry, and stops acquisition mid-poll #2", async () => {
+    vi.useFakeTimers();
+    const poll2Deferred = makeDeferred<ResolvePlaybackResponse>();
+    const retryDeferred = makeDeferred<ResolvePlaybackResponse>();
+    const stopSpy = vi
+      .spyOn(client.playback, "stopPlaybackSession")
+      .mockResolvedValue({ released: true });
+    const resolveSpy = vi
+      .spyOn(client.playback, "resolvePlayback")
+      .mockResolvedValueOnce({
+        acquisitionSessionId: "acq-poll-1",
+        cacheProgress: {
+          state: "CACHE_STATE_CACHING",
+          progressPercent: 20,
+          retryAfterSeconds: 2,
+        },
+      })
+      .mockReturnValueOnce(poll2Deferred.promise)
+      .mockReturnValueOnce(retryDeferred.promise)
+      .mockRejectedValueOnce(new Error("cache server unavailable"));
+
+    await act(async () => {
+      root.render(
+        <PlayerView
+          client={client}
+          profileId="p1"
+          media={media}
+          episode={episode}
+          initialOptionId="opt-uncached"
+          initialAcquireUncached
+          resumePositionSeconds={807}
+        />,
+      );
+    });
+    expect(host.querySelector('[data-testid="cache-progress-pill"]')).not.toBeNull();
+
+    // Advance 2s so poll #2 starts (in flight before resolving) -> Cancel mid-poll #2 must still release acq-poll-1!
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(resolveSpy).toHaveBeenCalledTimes(2);
+    expect(resolveSpy.mock.calls[1]?.[0]).toMatchObject({
+      acquisitionSessionId: "acq-poll-1",
+    });
+
+    await act(async () => {
+      host
+        .querySelector('[data-testid="cache-progress-pill"] button')!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(stopSpy).toHaveBeenCalledWith({
+      profileId: "p1",
+      playbackSessionId: "acq-poll-1",
+    });
+    expect(host.querySelector(".cinema-recovery-overlay")).not.toBeNull();
+    expect(host.querySelector('[data-testid="player-loading"]')).toBeNull();
+
+    // Clicking Retry immediately clears recovery overlay & shows loading spinner while resolving.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-replay"]')!.click();
+    });
+    expect(host.querySelector(".cinema-recovery-overlay")).toBeNull();
+    expect(host.querySelector('[data-testid="player-loading"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="player-time"]')?.textContent).toBe(
+      "13:27 / --:--",
+    );
+
+    // When Retry resolves to CACHE_STATE_CACHING, cache pill renders unobstructed with NO recovery overlay!
+    await act(async () => {
+      retryDeferred.resolve({
+        acquisitionSessionId: "acq-poll-2",
+        cacheProgress: {
+          state: "CACHE_STATE_CACHING",
+          progressPercent: 55,
+          retryAfterSeconds: 5,
+        },
+      });
+      await Promise.resolve();
+    });
+    expect(host.querySelector(".cinema-recovery-overlay")).toBeNull();
+    expect(host.querySelector('[data-testid="player-loading"]')).toBeNull();
+    const pill2 = host.querySelector('[data-testid="cache-progress-pill"]');
+    expect(pill2).not.toBeNull();
+
+    // Cancel again -> Retry fails -> recovery overlay returns with error + Retry + Choose version.
+    await act(async () => {
+      pill2!.querySelector<HTMLButtonElement>("button")!.click();
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-replay"]')!.click();
+      await Promise.resolve();
+    });
+    expect(host.querySelector(".cinema-recovery-overlay")).not.toBeNull();
+    expect(host.querySelector('[data-testid="player-replay"]')?.textContent).toBe("Retry");
+    expect(host.textContent).toContain("Choose version");
+  });
+
+  it("does not double-render localToast when an external onToast callback is supplied", async () => {
+    const externalToast = vi.fn();
+    vi.spyOn(client.playback, "fetchSubtitle").mockResolvedValue({
+      format: "vtt",
+      payload: btoa("WEBVTT\n\n00:00:01.000 --> 00:00:05.000\nLine"),
+    });
+    vi.spyOn(client.playback, "resolvePlayback").mockResolvedValueOnce(
+      makePlayback("external-toast", {
+        subtitles: [{ trackId: "sub-1", language: "en", label: "English", format: "vtt" }],
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <PlayerView
+          client={client}
+          profileId="p1"
+          media={media}
+          episode={episode}
+          onToast={externalToast}
+        />,
+      );
+    });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true }));
+    });
+    expect(externalToast).toHaveBeenCalledWith("Subtitles off");
+    expect(host.querySelector('[data-testid="player-toast"]')).toBeNull();
+  });
+
+  it("enforces unified canTogglePlay and canSeek across caching, paused pre-metadata load, and WebGPU pre-ready durationchange", async () => {
+    // Part A: WebGPU emits onDuration before open() resolves -> Play, -10s, +10s, PiP, timeline, hotkeys all stay disabled/no-op!
+    const openDeferred = makeDeferred<WebGpuOpenResult>();
+    const controlled = makeControlledWebGpuModule(() => openDeferred.promise);
+    vi.spyOn(webgpuLoader, "loadWebGpuEngine").mockResolvedValue(controlled.mod);
+    const realProbed = await capabilities.probeBrowserCapabilities({ webgpuSupported: true });
+    vi.spyOn(capabilities, "probeBrowserCapabilities").mockResolvedValue(
+      structuredClone(realProbed),
+    );
+    vi.spyOn(client.playback, "resolvePlayback").mockResolvedValueOnce(
+      makePlayback("wg-pre-ready"),
+    );
+
+    await act(async () => {
+      root.render(
+        <PlayerView
+          client={client}
+          profileId="p1"
+          media={media}
+          episode={episode}
+          startFromBeginning
+          resumePositionSeconds={807}
+        />,
+      );
+    });
+    // startFromBeginning=true must show 00:00 / --:-- (not pre-seeded 13:27).
+    expect(host.querySelector('[data-testid="player-time"]')?.textContent).toBe(
+      "00:00 / --:--",
+    );
+
+    // Emit early durationchange while WebGPU open() is still pending (ready=false).
+    await act(async () => {
+      controlled.getEvents()?.onDuration(1_440_000);
+    });
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-play-toggle"]')?.disabled,
+    ).toBe(true);
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-skip-back"]')?.disabled,
+    ).toBe(true);
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-skip-forward"]')?.disabled,
+    ).toBe(true);
+    expect(
+      host.querySelector<HTMLInputElement>('[data-testid="player-timeline"]')?.disabled,
+    ).toBe(true);
+
+    // Space / K / ArrowRight / S must all be no-ops while !ready.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", bubbles: true }));
+    });
+    expect(controlled.getPauseCalls()).toBe(0);
+    expect(controlled.getSeekCalls()).toHaveLength(0);
+
+    // Resolving open() enables all transport controls cleanly.
+    await act(async () => {
+      openDeferred.resolve({
+        eligible: true,
+        audio: [],
+        audioOrdinal: 0,
+        width: 1920,
+        height: 1080,
+        durationMs: 1_440_000,
+        route: "webcodecs frame-pool, audio decoded-pcm",
+      });
+      await Promise.resolve();
+    });
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-play-toggle"]')?.disabled,
+    ).toBe(false);
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-skip-back"]')?.disabled,
+    ).toBe(false);
+    expect(
+      host.querySelector<HTMLInputElement>('[data-testid="player-timeline"]')?.disabled,
+    ).toBe(false);
+  });
+
+  it("blocks Play/Seek/Hotkeys during paused pre-metadata HTML5 load and during cache acquisition", async () => {
+    vi.useFakeTimers();
+    const resolveSpy = vi
+      .spyOn(client.playback, "resolvePlayback")
+      .mockResolvedValueOnce(makePlayback("paused-pre-meta-1"))
+      .mockResolvedValueOnce(makePlayback("paused-pre-meta-2"))
+      .mockResolvedValueOnce({
+        acquisitionSessionId: "acq-block-1",
+        cacheProgress: {
+          state: "CACHE_STATE_CACHING",
+          progressPercent: 10,
+          retryAfterSeconds: 5,
+        },
+      });
+    vi.spyOn(client.playback, "listPlaybackOptions").mockResolvedValue({
+      options: [
+        {
+          optionId: "opt-2",
+          releaseTitle: "Alt Release",
+          availability: "AVAILABILITY_STATE_INSTANT_CACHED",
+          videoCodec: "h264",
+          audioCodec: "aac",
+          height: 1080,
+        },
+        {
+          optionId: "opt-uncached",
+          releaseTitle: "Uncached Release",
+          availability: "AVAILABILITY_STATE_UNCACHED_DOWNLOAD_REQUIRED",
+          acquisitionAllowed: true,
+          videoCodec: "h264",
+          audioCodec: "aac",
+          height: 1080,
+        },
+      ],
+    });
+
+    await act(async () => {
+      root.render(
+        <PlayerView client={client} profileId="p1" media={media} episode={episode} />,
+      );
+    });
+    const video = host.querySelector<HTMLVideoElement>('[data-testid="player-video"]')!;
+    Object.defineProperties(video, {
+      duration: { configurable: true, writable: true, value: 1440 },
+      paused: { configurable: true, writable: true, value: true },
+    });
+    const playSpy = vi.spyOn(video, "play").mockResolvedValue();
+    await act(async () => {
+      video.dispatchEvent(new Event("loadedmetadata"));
+    });
+    playSpy.mockClear();
+
+    // Switch version while paused -> simulate new stream before metadata arrives (duration=NaN).
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-versions-button"]')!.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    Object.defineProperty(video, "duration", { configurable: true, writable: true, value: Number.NaN });
+    await act(async () => {
+      host.querySelectorAll<HTMLButtonElement>('[data-testid="stream-option-row"]')[0]!.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(resolveSpy).toHaveBeenCalledTimes(2);
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-play-toggle"]')?.disabled,
+    ).toBe(true);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+      host.querySelector<HTMLElement>('[data-testid="cinema-player"]')!.click();
+    });
+    expect(playSpy).not.toHaveBeenCalled();
+
+    // Now restore metadata -> switch to uncached version -> isCaching disables all transport + hotkeys!
+    Object.defineProperty(video, "duration", { configurable: true, writable: true, value: 1440 });
+    await act(async () => {
+      video.dispatchEvent(new Event("loadedmetadata"));
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-versions-button"]')!.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      host.querySelectorAll<HTMLButtonElement>('[data-testid="stream-option-row"]')[1]!.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[data-testid="cache-progress-pill"]')).not.toBeNull();
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-play-toggle"]')?.disabled,
+    ).toBe(true);
+    expect(
+      host.querySelector<HTMLInputElement>('[data-testid="player-timeline"]')?.disabled,
+    ).toBe(true);
+    playSpy.mockClear();
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", bubbles: true }));
+    });
+    expect(playSpy).not.toHaveBeenCalled();
+  });
+
+  it("auto-dismisses subtitleError notices after 4.5s and cleans up cleanly on unmount", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(client.playback, "fetchSubtitle").mockRejectedValueOnce(
+      new ConnectRpcError("internal", "boom", 500),
+    );
+    vi.spyOn(client.playback, "resolvePlayback").mockResolvedValueOnce(
+      makePlayback("sub-autodismiss", {
+        subtitles: [{ trackId: "sub-err", language: "en", label: "English", format: "vtt" }],
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <PlayerView client={client} profileId="p1" media={media} episode={episode} />,
+      );
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(
+      host.querySelector('[data-testid="subtitle-error-toast"]')?.textContent,
+    ).toBe("Unable to load the selected subtitle track.");
+
+    // Still visible just before 4.5s, then dismissed cleanly after 4.5s.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_000);
+    });
+    expect(host.querySelector('[data-testid="subtitle-error-toast"]')).not.toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(host.querySelector('[data-testid="subtitle-error-toast"]')).toBeNull();
   });
 });

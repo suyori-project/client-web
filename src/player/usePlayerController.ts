@@ -116,13 +116,16 @@ export function usePlayerController({
 
   const showTransientToast = useCallback(
     (msg: string) => {
+      if (onToast) {
+        onToast(msg);
+        return;
+      }
       setLocalToast(msg);
       window.clearTimeout(toastTimerRef.current);
       toastTimerRef.current = window.setTimeout(
         () => setLocalToast((p) => (p === msg ? null : p)),
         3000,
       );
-      onToast?.(msg);
     },
     [onToast],
   );
@@ -326,16 +329,65 @@ export function usePlayerController({
     !ui.paused &&
     !source!.initialState.paused &&
     !hasBlockingState;
+  const isReopening = ui.diagnostics.recoveryStatus === "reopening";
   const isInitialLoad =
     (awaitingStream || engineOpening) &&
     !hasBlockingState &&
     ui.duration <= 0 &&
-    ui.diagnostics.recoveryStatus !== "reopening";
+    !isReopening;
   const showSpinner =
     (awaitingStream || engineOpening || ui.buffering) &&
     !isCaching &&
     !hasBlockingState;
-  const playDisabled = !effectivePlayback || isCaching || isInitialLoad;
+
+  const isPlayableNow = useCallback(() => {
+    if (!effectivePlayback || isCaching || restart) return false;
+    if (isReopening) return true;
+    return engine.kind === "webgpu"
+      ? engine.ready && ui.ready
+      : engine.ready || engine.duration > 0;
+  }, [
+    effectivePlayback,
+    isCaching,
+    restart,
+    isReopening,
+    engine,
+    ui.ready,
+    ui.duration,
+  ]);
+
+  const isSeekableNow = useCallback(() => {
+    if (!effectivePlayback || isCaching || restart) return false;
+    const dur = Math.max(ui.duration, engine.duration);
+    if (!(dur > 0)) return false;
+    return engine.kind !== "webgpu" || (engine.ready && ui.ready);
+  }, [effectivePlayback, isCaching, restart, engine, ui.duration, ui.ready]);
+
+  const canTogglePlay = isPlayableNow();
+  const canSeek = isSeekableNow();
+  const playDisabled = !canTogglePlay;
+
+  const hasCommittedOnceRef = useRef(false);
+  useEffect(() => {
+    hasCommittedOnceRef.current = false;
+  }, [canonicalMediaId, canonicalEpisodeId, launchId, startFromBeginning]);
+  if (source) hasCommittedOnceRef.current = true;
+
+  const initialResumeSeconds =
+    !startFromBeginning && (resumePositionSeconds ?? 0) > 10
+      ? resumePositionSeconds!
+      : 0;
+  const seededTime = source
+    ? source.initialState.time
+    : hasCommittedOnceRef.current
+      ? 0
+      : initialResumeSeconds;
+  const displayedTime =
+    seededTime > 0 &&
+    !restart &&
+    (!source || (!ui.ready && ui.currentTime === 0 && ui.duration <= 0))
+      ? seededTime
+      : ui.currentTime;
 
   const handleSelectSubtitle = useCallback(
     (trackId: string) => {
@@ -405,7 +457,12 @@ export function usePlayerController({
     isCaching,
     isInitialLoad,
     showSpinner,
+    canTogglePlay,
+    canSeek,
+    isPlayableNow,
+    isSeekableNow,
     playDisabled,
+    displayedTime,
     videoError,
     localToast,
     shaderPreset,

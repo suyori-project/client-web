@@ -291,10 +291,6 @@
   pointer-events: none;
 }
 
-.toast-host.toast-host-player {
-  top: calc(88px + env(safe-area-inset-top, 0px));
-}
-
 .toast-pill {
   display: inline-flex;
   align-items: center;
@@ -322,10 +318,6 @@
 }
 
 @media (max-width: 767px) {
-  .toast-host.toast-host-player {
-    top: calc(78px + env(safe-area-inset-top, 0px));
-  }
-
   .modal-backdrop {
     align-items: flex-end;
     padding: 0;

@@ -25,6 +25,7 @@ import {
 } from "./subtitles.ts";
 
 const SUBTITLE_RPC_MAX_RETRIES = 5;
+const SUBTITLE_ERROR_DISMISS_MS = 4_500;
 
 export function isSuppressedSubtitleError(
   err: unknown,
@@ -117,6 +118,15 @@ export function useSubtitleTrack(
   const [subtitleError, setSubtitleError] = useState<string | null>(null);
   const [assActive, setAssActive] = useState(false);
   const [pgsActive, setPgsActive] = useState(false);
+
+  useEffect(() => {
+    if (!subtitleError) return;
+    const timer = window.setTimeout(
+      () => setSubtitleError(null),
+      SUBTITLE_ERROR_DISMISS_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [subtitleError]);
 
   // Render embedded PGS bitmap subtitles directly to a transparent canvas overlay.
   useEffect(() => {

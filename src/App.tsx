@@ -480,7 +480,7 @@ function Viewer({
         />
       )}
 
-      <ToastHost toasts={toasts} placement={isPlayer ? "player" : "default"} />
+      {!isPlayer && <ToastHost toasts={toasts} />}
     </div>
   );
 }

@@ -46,6 +46,8 @@ export interface PlayerHudOverlayProps {
   visible: boolean;
   playing: boolean;
   playDisabled?: boolean;
+  seekDisabled?: boolean;
+  watchTogetherDisabled?: boolean;
   currentTime: number;
   duration: number;
   bufferedEnd: number;
@@ -79,6 +81,8 @@ export function PlayerHudOverlay({
   visible,
   playing,
   playDisabled = false,
+  seekDisabled,
+  watchTogetherDisabled = false,
   currentTime,
   duration,
   bufferedEnd,
@@ -112,7 +116,7 @@ export function PlayerHudOverlay({
   }, []);
 
   const hasDuration = Number.isFinite(duration) && duration > 0;
-  const transportDisabled = !hasDuration || playDisabled;
+  const transportDisabled = seekDisabled ?? (!hasDuration || playDisabled);
   const remaining = hasDuration ? Math.max(0, duration - currentTime) : 0;
   const endsAt = remaining > 0 ? formatEndClock(remaining) : "";
 
@@ -191,6 +195,7 @@ export function PlayerHudOverlay({
           duration={duration}
           currentTime={currentTime}
           bufferedEnd={bufferedEnd}
+          disabled={transportDisabled}
           chapters={playback?.chapters}
           segments={playback?.segments}
           trickplay={playback?.trickplay}
@@ -322,6 +327,7 @@ export function PlayerHudOverlay({
               aria-label="Watch Together"
               aria-expanded={activePopover === "watchTogether"}
               title="Watch Together"
+              disabled={watchTogetherDisabled}
               onClick={() => onTogglePopover("watchTogether")}
             >
               <UsersIcon size={19} />

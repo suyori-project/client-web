@@ -12,6 +12,7 @@ export interface TimelineProps {
   duration: number;
   currentTime: number;
   bufferedEnd?: number;
+  disabled?: boolean;
   chapters?: ChapterMark[];
   segments?: MediaSegment[];
   trickplay?: TrickplaySheet;
@@ -24,6 +25,7 @@ export function PlayerTimeline({
   duration,
   currentTime,
   bufferedEnd = 0,
+  disabled = false,
   chapters,
   segments,
   trickplay,
@@ -33,7 +35,7 @@ export function PlayerTimeline({
 }: TimelineProps) {
   const [hover, setHover] = useState<number | null>(null);
   const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
-  const seekable = safeDuration > 0;
+  const seekable = !disabled && safeDuration > 0;
 
   const marks = (chapters ?? [])
     .map((chapter, i) => ({
@@ -151,8 +153,10 @@ export function PlayerTimeline({
             style={{ left: pct(start) }}
             title={name}
             aria-label={`Seek to ${name}`}
+            disabled={!seekable}
             onClick={(e) => {
               e.stopPropagation();
+              if (!seekable) return;
               onSeek(start);
             }}
           />
