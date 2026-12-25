@@ -94,6 +94,20 @@ export class WebGpuPresentationTracker {
     }
   }
 
+  /**
+   * Rolls the monotonic frame offset and rebases player-local counters when
+   * WebGPU-Player resets its internal presenter session in place (e.g. setAudio).
+   */
+  rebaseInPlaceSession(hidden: boolean): void {
+    this.framesOffset += this.lastPlayerFrames;
+    this.lastPlayerFrames = 0;
+    this.watchdog.reset(null, 0);
+    this.watchdog.setHidden(hidden, null);
+    if (this.pendingSeek.active) {
+      this.pendingSeek.rebaseAfterReopen(0, hidden);
+    }
+  }
+
   startSeek(
     targetSec: number,
     stats: WebGpuStats | null,

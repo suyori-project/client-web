@@ -60,6 +60,8 @@ export class WebGpuPlaybackEngine
   private statsVisible = false;
   private fellBack = false;
   private reopening = false;
+  private switchingAudio = false;
+  private audioSwitchSeq = 0;
   private desiredPaused = false;
   private visibilityAttached = false;
 
@@ -93,12 +95,18 @@ export class WebGpuPlaybackEngine
   get currentTime() { return this._currentTime; }
   get duration() { return this._duration; }
   get bufferedEnd() { return this._bufferedEnd; }
-  get playing() { return this._state === "playing" && !this.reopening; }
+  get playing() { return this._state === "playing" && !this.reopening && !this.switchingAudio; }
   get paused() { return this._state === "paused" || this._state === "ended"; }
   get ended() { return this._state === "ended"; }
   get ready() { return this._ready; }
   get buffering() {
-    return this._state === "loading" || this._state === "waiting" || this.reopening || this.tracker.seeking;
+    return (
+      this._state === "loading" ||
+      this._state === "waiting" ||
+      this.reopening ||
+      this.switchingAudio ||
+      this.tracker.seeking
+    );
   }
   get playbackRate() { return this._playbackRate; }
   get volume() { return this._volume; }
@@ -267,17 +275,36 @@ export class WebGpuPlaybackEngine
   selectAudioTrack(id: string): void {
     const player = this.player;
     const ordinal = Number(id);
-    if (!player || !Number.isInteger(ordinal)) return;
-    this.tracker.resetWatchdog(player.stats());
-    void player.setAudio(ordinal).then((res) => {
-      if (res.eligible && this.player === player) {
+    if (!player || !this._ready || this.reopening || !Number.isInteger(ordinal)) return;
+    const seq = ++this.audioSwitchSeq;
+    this.switchingAudio = true;
+    this.tracker.rebaseInPlaceSession(this.isDocumentHidden());
+    this.emitState();
+    void player
+      .setAudio(ordinal)
+      .then((res) => {
+        if (this.player !== player || this.fellBack || seq !== this.audioSwitchSeq) return;
+        this.switchingAudio = false;
+        if (!res.eligible) {
+          this.triggerFallback(res.reason || "webgpu-audio-switch-failed");
+          return;
+        }
         this._audioTracks = mapWebGpuAudioTracks(res.audio, res.audioOrdinal);
         this._route = res.route;
         this.tracker.setRoute(res.route);
         this.emit("trackschange", { audioTracks: this._audioTracks });
+        this.emitState();
         this.refreshStats();
-      }
-    }).catch(() => {});
+        const s = player.stats();
+        if (s) this.observePlayerStats(s);
+      })
+      .catch((err) => {
+        if (this.player !== player || this.fellBack || seq !== this.audioSwitchSeq) return;
+        this.switchingAudio = false;
+        this.triggerFallback(
+          err instanceof Error ? err.message : "webgpu-audio-switch-failed",
+        );
+      });
   }
 
   async togglePip(): Promise<void> {}
@@ -351,7 +378,7 @@ export class WebGpuPlaybackEngine
       },
       isCurrentPlayer: (p) => this.player === p,
       onState: (next) => {
-        if (!this._ready || this.reopening) return;
+        if (!this._ready || this.reopening || this.switchingAudio) return;
         this._state = next;
         if (next === "paused") this.desiredPaused = true;
         else if (next === "playing") this.desiredPaused = false;
@@ -366,7 +393,7 @@ export class WebGpuPlaybackEngine
         if (next === "ended") this.emit("ended", undefined);
       },
       onTime: (ms) => {
-        if (!this._ready || this.reopening) return;
+        if (!this._ready || this.reopening || this.switchingAudio) return;
         const s = this.player?.stats();
         if (s) this.observePlayerStats(s);
         if (this.tracker.seeking) {
@@ -413,9 +440,6 @@ export class WebGpuPlaybackEngine
 
         const wantPaused = this.desiredPaused;
         this._state = wantPaused ? "paused" : "playing";
-        if (isReopen || wantPaused !== request.paused) {
-          applyPostReopenControls(opened.player, request.paused, wantPaused, this._volume, this._muted, this._playbackRate);
-        }
 
         const soughtElsewhere =
           this.tracker.seeking && Math.abs(this.tracker.seekTargetSec - request.startSeconds) > 0.25;
@@ -424,6 +448,10 @@ export class WebGpuPlaybackEngine
           opened.player.seek(this.tracker.seekTargetMs);
         } else {
           this.tracker.prepareSessionBaseline(preOpenFrames, hidden);
+        }
+
+        if (isReopen || wantPaused !== request.paused) {
+          applyPostReopenControls(opened.player, request.paused, wantPaused, this._volume, this._muted, this._playbackRate);
         }
 
         this.emit("trackschange", { audioTracks: this._audioTracks });
@@ -471,7 +499,7 @@ export class WebGpuPlaybackEngine
 
   private pollHealthAndStats(): void {
     const player = this.player;
-    if (!player || !this._ready || this.reopening || this.fellBack) return;
+    if (!player || !this._ready || this.reopening || this.switchingAudio || this.fellBack) return;
     const current = player.stats();
     if (!current) return;
     this.observePlayerStats(current);
@@ -530,6 +558,8 @@ export class WebGpuPlaybackEngine
   }
 
   private teardownSession(): void {
+    this.audioSwitchSeq += 1;
+    this.switchingAudio = false;
     this.openController?.abort();
     this.openController = null;
     this.shaderController?.abort();

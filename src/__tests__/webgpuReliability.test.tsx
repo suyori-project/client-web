@@ -1120,6 +1120,228 @@ describe("M14 WebGPU playback reliability: presentation-aware seeking, stall wat
     engine.destroy();
   });
 
+  it("rebases frame counters across setAudio track switches after 60s without false stall/rewind and falls back on ineligible/failed setAudio", async () => {
+    vi.useFakeTimers();
+    let setAudioMode: "reset-ok" | "ineligible" | "reject" = "reset-ok";
+    const instances: Array<{
+      events: WebGpuPlayerEvents;
+      stats: WebGpuStats;
+      presentFrame: (ms: number) => void;
+    }> = [];
+
+    const audioMod: WebGpuEmbeddedModule = {
+      isEmbeddedPlayerSupported: () => true,
+      warmUp: async () => {},
+      createEmbeddedPlayer: (_surface, events) => {
+        const audioTracks = [
+          { ordinal: 0, codec: "aac", channels: 2, language: "jpn", title: "Japanese", isDefault: true },
+          { ordinal: 1, codec: "dts", channels: 6, language: "eng", title: "English", isDefault: false },
+        ];
+        const rec = {
+          events,
+          stats: {
+            route: "webcodecs frame-pool, audio decoded-pcm",
+            video: null,
+            audio: null,
+            dolbyVisionProfile: null,
+            toneMapped: false,
+            audioOutputLayout: "stereo",
+            audioObjects: null,
+            audioUnderflows: 0,
+            framesPresented: 0,
+            framesDropped: 0,
+            passes: [],
+            framesLate: 0,
+            videoAheadMs: 2_000,
+            audioAheadMs: 1_000,
+            clockMs: 0,
+            presentedMs: null as number | null,
+          } satisfies WebGpuStats,
+          presentFrame(ms: number) {
+            rec.stats = {
+              ...rec.stats,
+              framesPresented: rec.stats.framesPresented + 1,
+              presentedMs: ms,
+              clockMs: ms,
+            };
+            events.onTime(ms);
+          },
+        };
+        const player: WebGpuEmbeddedPlayer = {
+          open: async (req) => {
+            rec.stats.clockMs = req.startMs;
+            return {
+              eligible: true,
+              audio: audioTracks,
+              audioOrdinal: 0,
+              width: 1920,
+              height: 1080,
+              durationMs: 1_440_000,
+              route: rec.stats.route,
+            };
+          },
+          play: () => events.onState("playing"),
+          pause: () => events.onState("paused"),
+          seek: (ms) => { rec.stats.clockMs = ms; },
+          setVolume: () => {},
+          setMuted: () => {},
+          setRate: () => {},
+          setPasses: async () => ({ activePasses: [] }),
+          setHDROutput: async () => {},
+          pictureStream: () => null,
+          setPictureInPicture: () => {},
+          setAudio: async (ordinal) => {
+            // Mirror real EmbeddedPlayer.js: tearing down old route resets presenter frame counter to 0.
+            rec.stats.framesPresented = 0;
+            rec.stats.presentedMs = null;
+            if (setAudioMode === "ineligible") {
+              return { eligible: false, reason: "unsupported-audio-codec" };
+            }
+            if (setAudioMode === "reject") {
+              throw new Error("audio-pipeline-init-failed");
+            }
+            return {
+              eligible: true,
+              audio: audioTracks,
+              audioOrdinal: ordinal,
+              width: 1920,
+              height: 1080,
+              durationMs: 1_440_000,
+              route: rec.stats.route,
+            };
+          },
+          presentedMs: () => rec.stats.presentedMs,
+          stats: () => ({ ...rec.stats }),
+          destroy: () => {},
+        };
+        instances.push(rec);
+        return player;
+      },
+    };
+
+    // Part A: Full PlayerView with 60s (1440 frames) of playback -> switch audio -> 12s more playback.
+    const progressCalls: ReportPlaybackProgressRequest[] = [];
+    vi.spyOn(webgpuLoader, "loadWebGpuEngine").mockResolvedValue(audioMod);
+    const realProbed = await capabilities.probeBrowserCapabilities({ webgpuSupported: true });
+    vi.spyOn(capabilities, "probeBrowserCapabilities").mockResolvedValue(structuredClone(realProbed));
+    vi.spyOn(client.playback, "resolvePlayback").mockResolvedValue(makePlayback());
+
+    await act(async () => {
+      root.render(
+        <PlayerView
+          client={client}
+          profileId="p1"
+          media={media}
+          episode={episode}
+          onProgress={(ev) => progressCalls.push(ev)}
+        />,
+      );
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    const inst = instances[0]!;
+    // Simulate 60s @ 24fps (1440 frames presented).
+    await act(async () => {
+      inst.stats.framesPresented = 1_439;
+      inst.presentFrame(60_000);
+    });
+    expect(progressCalls).toHaveLength(1);
+    expect(progressCalls[0]!.positionSeconds).toBe(60);
+
+    // Switch audio track to English: EmbeddedPlayer resets framesPresented from 1440 back to 0!
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-tracks-button"]')!.click();
+    });
+    const audioTab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+      (b) => b.textContent === "Audio",
+    )!;
+    await act(async () => audioTab.click());
+    const engBtn = Array.from(host.querySelectorAll<HTMLButtonElement>(".popover-item")).find(
+      (b) => b.textContent?.includes("English"),
+    )!;
+    await act(async () => {
+      engBtn.click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // Advance 12s (> 8s watchdog) with post-switch frames counting from 1..12 (all << 1440!).
+    for (let sec = 1; sec <= 12; sec += 1) {
+      await act(async () => {
+        inst.presentFrame((60 + sec) * 1000);
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+    }
+
+    // Zero false stall, zero reopen, zero rewind, zero fallback, and heartbeat saved 70s cleanly!
+    expect(instances).toHaveLength(1);
+    expect(host.querySelector('[data-testid="cinema-player"]')?.getAttribute("data-engine")).toBe("webgpu");
+    expect(progressCalls).toHaveLength(2);
+    expect(progressCalls[1]!.positionSeconds).toBe(70);
+
+    // Part B: setAudio returning { eligible: false } triggers clean state-preserving fallback.
+    const stage = document.createElement("div");
+    const video = document.createElement("video");
+    stage.appendChild(video);
+    const onFallback1 = vi.fn();
+    const eng1 = new WebGpuPlaybackEngine({
+      onFallback: onFallback1,
+      loadEngineModule: async () => audioMod,
+    });
+    eng1.bindSurface(stage, video);
+    eng1.load({
+      streamUrl: "https://media.example.org/a1.mp4",
+      container: "mp4",
+      startSeconds: 50,
+      paused: false,
+      playbackRate: 1,
+      volume: 1,
+      muted: false,
+      shaderPreset: "off",
+      hdrOutput: false,
+      hdrDisplaySupported: false,
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    setAudioMode = "ineligible";
+    eng1.selectAudioTrack("1");
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(onFallback1).toHaveBeenCalledWith(
+      "unsupported-audio-codec",
+      expect.objectContaining({ time: 50, paused: false }),
+    );
+    eng1.destroy();
+
+    // Part C: setAudio rejecting triggers clean state-preserving fallback.
+    const onFallback2 = vi.fn();
+    const eng2 = new WebGpuPlaybackEngine({
+      onFallback: onFallback2,
+      loadEngineModule: async () => audioMod,
+    });
+    eng2.bindSurface(stage, video);
+    eng2.load({
+      streamUrl: "https://media.example.org/a2.mp4",
+      container: "mp4",
+      startSeconds: 75,
+      paused: true,
+      playbackRate: 1.25,
+      volume: 0.9,
+      muted: false,
+      shaderPreset: "off",
+      hdrOutput: false,
+      hdrDisplaySupported: false,
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    setAudioMode = "reject";
+    eng2.selectAudioTrack("1");
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(onFallback2).toHaveBeenCalledWith(
+      "audio-pipeline-init-failed",
+      expect.objectContaining({ time: 75, paused: true, rate: 1.25 }),
+    );
+    eng2.destroy();
+  });
+
   it("parses active WebGPU decoder backend strings cleanly for diagnostics", () => {
     expect(parseWebGpuDecoderBackend("webcodecs frame-pool, audio decoded-pcm")).toBe("webcodecs");
     expect(parseWebGpuDecoderBackend("gpu frame-pool gpu-package, audio decoded-pcm")).toBe(
