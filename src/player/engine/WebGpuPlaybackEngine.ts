@@ -41,8 +41,8 @@ export interface WebGpuEngineCallbacks {
 
 /**
  * WebGPU-Player playback engine behind the shared PlaybackEngine contract.
- * Enforces presentation-aware seeking, oscillation-proof stall detection,
- * single bounded session reopen, and state-preserving MSE/HTML5 fallback.
+ * Enforces presentation-aware seeking, visibility-aware oscillation-proof stall
+ * detection, single bounded session reopen, and state-preserving MSE/HTML5 fallback.
  */
 export class WebGpuPlaybackEngine
   extends TypedEmitter<PlaybackEngineEventMap>
@@ -60,6 +60,10 @@ export class WebGpuPlaybackEngine
   private statsVisible = false;
   private fellBack = false;
   private reopening = false;
+  private switchingAudio = false;
+  private audioSwitchSeq = 0;
+  private desiredPaused = false;
+  private visibilityAttached = false;
 
   private _state: WebGpuPlayerState = "loading";
   private _ready = false;
@@ -91,12 +95,18 @@ export class WebGpuPlaybackEngine
   get currentTime() { return this._currentTime; }
   get duration() { return this._duration; }
   get bufferedEnd() { return this._bufferedEnd; }
-  get playing() { return this._state === "playing" && !this.reopening; }
+  get playing() { return this._state === "playing" && !this.reopening && !this.switchingAudio; }
   get paused() { return this._state === "paused" || this._state === "ended"; }
   get ended() { return this._state === "ended"; }
   get ready() { return this._ready; }
   get buffering() {
-    return this._state === "loading" || this._state === "waiting" || this.reopening || this.tracker.seeking;
+    return (
+      this._state === "loading" ||
+      this._state === "waiting" ||
+      this.reopening ||
+      this.switchingAudio ||
+      this.tracker.seeking
+    );
   }
   get playbackRate() { return this._playbackRate; }
   get volume() { return this._volume; }
@@ -126,7 +136,9 @@ export class WebGpuPlaybackEngine
     this.teardownSession();
     this.fellBack = false;
     this.reopening = false;
-    this.tracker.resetForLoad();
+    this.desiredPaused = request.paused;
+    this.tracker.resetForLoad(this.isDocumentHidden());
+    this.attachVisibilityListener();
     this.lastLoadRequest = { ...request };
     this._state = request.paused ? "paused" : "loading";
     this._ready = false;
@@ -148,8 +160,10 @@ export class WebGpuPlaybackEngine
   }
 
   clear(): void {
+    this.detachVisibilityListener();
     this.teardownSession();
     this.reopening = false;
+    this.desiredPaused = true;
     this.lastLoadRequest = null;
     this.tracker.clearSeek();
     this._state = "paused";
@@ -190,13 +204,24 @@ export class WebGpuPlaybackEngine
   }
 
   async play(): Promise<void> {
-    if (this.paused) this.tracker.resetWatchdog(this.player?.stats() ?? null);
-    if (this.reopening) { this._state = "loading"; return; }
+    const wasPaused = this.paused;
+    this.desiredPaused = false;
+    if (wasPaused) this.tracker.resetWatchdog(this.player?.stats() ?? null);
+    if (this.reopening || !this._ready) {
+      this._state = "loading";
+      this.emitState();
+      return;
+    }
     this.player?.play();
   }
 
   pause(): void {
-    if (this.reopening) { this._state = "paused"; return; }
+    this.desiredPaused = true;
+    if (this.reopening || !this._ready) {
+      this._state = "paused";
+      this.emitState();
+      return;
+    }
     this.player?.pause();
   }
 
@@ -213,11 +238,16 @@ export class WebGpuPlaybackEngine
     if (!this.player && !this.reopening) return;
     const clamped = Math.max(0, this._duration > 0 ? Math.min(this._duration, seconds) : seconds);
     this._currentTime = clamped;
-    this.tracker.startSeek(clamped, this.player?.stats() ?? null, this.player?.presentedMs() ?? null);
+    this.tracker.startSeek(
+      clamped,
+      this.player?.stats() ?? null,
+      this.player?.presentedMs() ?? null,
+      this.isDocumentHidden(),
+    );
     this.emit("seeking", { currentTime: clamped });
     this.emit("timeupdate", { currentTime: clamped, bufferedEnd: this._bufferedEnd });
     this.emitState();
-    if (this.player && !this.reopening) {
+    if (this.player && this._ready && !this.reopening) {
       this.player.seek(Math.round(clamped * 1000));
       this.restartPollTimer();
     }
@@ -245,17 +275,36 @@ export class WebGpuPlaybackEngine
   selectAudioTrack(id: string): void {
     const player = this.player;
     const ordinal = Number(id);
-    if (!player || !Number.isInteger(ordinal)) return;
-    this.tracker.resetWatchdog(player.stats());
-    void player.setAudio(ordinal).then((res) => {
-      if (res.eligible && this.player === player) {
+    if (!player || !this._ready || this.reopening || !Number.isInteger(ordinal)) return;
+    const seq = ++this.audioSwitchSeq;
+    this.switchingAudio = true;
+    this.tracker.rebaseInPlaceSession(this.isDocumentHidden());
+    this.emitState();
+    void player
+      .setAudio(ordinal)
+      .then((res) => {
+        if (this.player !== player || this.fellBack || seq !== this.audioSwitchSeq) return;
+        this.switchingAudio = false;
+        if (!res.eligible) {
+          this.triggerFallback(res.reason || "webgpu-audio-switch-failed");
+          return;
+        }
         this._audioTracks = mapWebGpuAudioTracks(res.audio, res.audioOrdinal);
         this._route = res.route;
         this.tracker.setRoute(res.route);
         this.emit("trackschange", { audioTracks: this._audioTracks });
+        this.emitState();
         this.refreshStats();
-      }
-    }).catch(() => {});
+        const s = player.stats();
+        if (s) this.observePlayerStats(s);
+      })
+      .catch((err) => {
+        if (this.player !== player || this.fellBack || seq !== this.audioSwitchSeq) return;
+        this.switchingAudio = false;
+        this.triggerFallback(
+          err instanceof Error ? err.message : "webgpu-audio-switch-failed",
+        );
+      });
   }
 
   async togglePip(): Promise<void> {}
@@ -263,7 +312,7 @@ export class WebGpuPlaybackEngine
   captureSnapshot(): PlaybackSnapshot {
     return {
       time: this.tracker.seeking ? this.tracker.seekTargetSec : this._currentTime,
-      paused: this.paused,
+      paused: this.reopening || !this._ready ? this.desiredPaused : this.paused,
       rate: this._playbackRate,
       volume: this._volume,
       muted: this._muted,
@@ -286,29 +335,65 @@ export class WebGpuPlaybackEngine
   subscribeNativeTextCues(): () => void { return () => {}; }
 
   destroy(): void {
+    this.detachVisibilityListener();
     this.teardownSession();
     this.clearListeners();
     this.stageEl = null;
     this.videoEl = null;
   }
 
+  private isDocumentHidden(): boolean {
+    return typeof document !== "undefined" && document.visibilityState === "hidden";
+  }
+
+  private readonly handleVisibilityChange = (): void => {
+    if (this.fellBack) return;
+    this.tracker.setHidden(this.isDocumentHidden(), this.player?.stats() ?? null);
+  };
+
+  private attachVisibilityListener(): void {
+    if (this.visibilityAttached || typeof document === "undefined") return;
+    document.addEventListener("visibilitychange", this.handleVisibilityChange);
+    this.visibilityAttached = true;
+  }
+
+  private detachVisibilityListener(): void {
+    if (!this.visibilityAttached || typeof document === "undefined") return;
+    document.removeEventListener("visibilitychange", this.handleVisibilityChange);
+    this.visibilityAttached = false;
+  }
+
   private openSession(request: EngineLoadRequest, isReopen: boolean): void {
     if (!this.stageEl || !this.videoEl) return;
     const controller = new AbortController();
     this.openController = controller;
+    let preOpenFrames = 0;
+
     void openWebGpuSession(this.stageEl, this.videoEl, request, this._appliedHdrOutput, controller.signal, {
       loadEngineModule: this.callbacks.loadEngineModule,
       onExtrasLoaded: this.callbacks.onExtrasLoaded,
-      onPlayerCreated: (p) => { this.player = p; },
+      onPlayerCreated: (p) => {
+        this.player = p;
+        preOpenFrames = p.stats()?.framesPresented ?? 0;
+      },
       isCurrentPlayer: (p) => this.player === p,
       onState: (next) => {
+        if (!this._ready || this.reopening || this.switchingAudio) return;
         this._state = next;
-        const s = this.player?.stats();
-        if (s) this.observePlayerStats(s);
+        if (next === "paused") this.desiredPaused = true;
+        else if (next === "playing") this.desiredPaused = false;
+        if (next === "ended") {
+          this.tracker.clearSeek();
+          this.restartPollTimer();
+        } else {
+          const s = this.player?.stats();
+          if (s) this.observePlayerStats(s);
+        }
         this.emitState();
         if (next === "ended") this.emit("ended", undefined);
       },
       onTime: (ms) => {
+        if (!this._ready || this.reopening || this.switchingAudio) return;
         const s = this.player?.stats();
         if (s) this.observePlayerStats(s);
         if (this.tracker.seeking) {
@@ -346,25 +431,37 @@ export class WebGpuPlaybackEngine
           this._duration = opened.durationSec;
           this.emit("durationchange", { duration: this._duration });
         }
+        const hidden = this.isDocumentHidden();
         this.reopening = false;
         this._ready = true;
         this._route = opened.route;
         this._audioTracks = opened.audioTracks;
         this.tracker.setRoute(opened.route);
 
-        const wantPaused = isReopen ? this._state === "paused" : request.paused;
+        const wantPaused = this.desiredPaused;
         this._state = wantPaused ? "paused" : "playing";
-        if (isReopen) {
+
+        const soughtElsewhere =
+          this.tracker.seeking && Math.abs(this.tracker.seekTargetSec - request.startSeconds) > 0.25;
+        if (soughtElsewhere) {
+          this.tracker.startSeek(this.tracker.seekTargetSec, opened.player.stats(), opened.player.presentedMs(), hidden);
+          opened.player.seek(this.tracker.seekTargetMs);
+        } else {
+          this.tracker.prepareSessionBaseline(preOpenFrames, hidden);
+        }
+
+        if (isReopen || wantPaused !== request.paused) {
           applyPostReopenControls(opened.player, request.paused, wantPaused, this._volume, this._muted, this._playbackRate);
         }
-        if (this.tracker.seeking && Math.abs(this.tracker.seekTargetSec - request.startSeconds) > 0.25) {
-          opened.player.seek(this.tracker.seekTargetMs);
-        }
-        this.tracker.onSessionOpened(opened.player.stats(), opened.player.presentedMs());
+
         this.emit("trackschange", { audioTracks: this._audioTracks });
         this.emitState();
         this.refreshStats();
         this.restartPollTimer();
+        if (!soughtElsewhere) {
+          const initialStats = opened.player.stats();
+          if (initialStats) this.observePlayerStats(initialStats);
+        }
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
@@ -374,16 +471,23 @@ export class WebGpuPlaybackEngine
   }
 
   private observePlayerStats(stats: WebGpuStats): void {
-    const update = this.tracker.observe(stats, this.player?.presentedMs() ?? null, this._playbackRate);
+    const update = this.tracker.observe(
+      stats,
+      this.player?.presentedMs() ?? null,
+      this._playbackRate,
+      this._duration,
+    );
     if (update.diagnosticsChanged) this.emitStatsChange();
-    if (update.presented) this.emit("presentation", this.tracker.presentation);
     if (update.seekResolvedSec !== null) {
       this._currentTime = update.seekResolvedSec;
       this.restartPollTimer();
       this.emit("timeupdate", { currentTime: this._currentTime, bufferedEnd: this._bufferedEnd });
       this.emitState();
+      if (update.presented) this.emit("presentation", this.tracker.presentation);
       this.emit("seeked", { currentTime: this._currentTime, paused: this.paused, ended: this.ended });
+      return;
     }
+    if (update.presented) this.emit("presentation", this.tracker.presentation);
   }
 
   private restartPollTimer(): void {
@@ -395,12 +499,12 @@ export class WebGpuPlaybackEngine
 
   private pollHealthAndStats(): void {
     const player = this.player;
-    if (!player || !this._ready || this.reopening || this.fellBack) return;
+    if (!player || !this._ready || this.reopening || this.switchingAudio || this.fellBack) return;
     const current = player.stats();
     if (!current) return;
     this.observePlayerStats(current);
     if (current.videoAheadMs != null) this._bufferedEnd = this._currentTime + current.videoAheadMs / 1000;
-    const stallReason = this.tracker.checkStall(current, this.paused, this.ended);
+    const stallReason = this.tracker.checkStall(current, this.paused, this.ended, this.isDocumentHidden());
     if (stallReason) { this.handleStallOrRecovery(stallReason); return; }
     this._stats = current;
     if (this.statsVisible) this.emitStatsChange();
@@ -409,8 +513,10 @@ export class WebGpuPlaybackEngine
   private handleStallOrRecovery(reason: string): void {
     const targetSec = this.tracker.recoveryTargetSeconds(this.lastLoadRequest?.startSeconds, this._currentTime);
     if (this.tracker.reopenAttempts < MAX_REOPEN_ATTEMPTS && this.lastLoadRequest && this.stageEl && this.videoEl) {
+      const snapshot = this.captureSnapshot();
+      this.desiredPaused = snapshot.paused;
       const reopenRequest = buildWebGpuReopenRequest(
-        this.lastLoadRequest, targetSec, this.captureSnapshot(),
+        this.lastLoadRequest, targetSec, snapshot,
         this._appliedShaderPreset, this._appliedHdrOutput, this._hdrDisplaySupported,
       );
       this._currentTime = targetSec;
@@ -442,6 +548,7 @@ export class WebGpuPlaybackEngine
     const snapshot = this.captureSnapshot();
     this.tracker.markFallback(reason, this._route);
     this.reopening = false;
+    this.detachVisibilityListener();
     this.teardownSession();
     this._ready = false;
     this._route = null;
@@ -451,6 +558,8 @@ export class WebGpuPlaybackEngine
   }
 
   private teardownSession(): void {
+    this.audioSwitchSeq += 1;
+    this.switchingAudio = false;
     this.openController?.abort();
     this.openController = null;
     this.shaderController?.abort();

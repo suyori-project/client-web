@@ -17,8 +17,9 @@ export interface ObservedPresentationUpdate {
 
 /**
  * Cohesive presentation, seek-completion, and bounded-recovery state machine
- * for WebGpuPlaybackEngine. Keeps frame counts monotonic across a clean reopen
- * and ensures zero-frame stalls never advance confirmed presented progress.
+ * for WebGpuPlaybackEngine. Keeps frame counts monotonic across a clean reopen,
+ * suspends stall deadlines while the tab is hidden, and ignores stale pre-seek
+ * frames so they never mutate confirmed progress or recovery state.
  */
 export class WebGpuPresentationTracker {
   private readonly watchdog: FramePresentationWatchdog;
@@ -39,26 +40,11 @@ export class WebGpuPresentationTracker {
     this.watchdog = new FramePresentationWatchdog(stallWatchdogMs);
   }
 
-  get seeking(): boolean {
-    return this.pendingSeek.active;
-  }
-
-  get seekTargetSec(): number {
-    return this.pendingSeek.targetSec;
-  }
-
-  get seekTargetMs(): number {
-    return this.pendingSeek.targetMs;
-  }
-
-  get reopenAttempts(): number {
-    return this._reopenAttempts;
-  }
-
-  get diagnostics(): PlaybackRecoveryDiagnostics {
-    return { ...this._diagnostics };
-  }
-
+  get seeking(): boolean { return this.pendingSeek.active; }
+  get seekTargetSec(): number { return this.pendingSeek.targetSec; }
+  get seekTargetMs(): number { return this.pendingSeek.targetMs; }
+  get reopenAttempts(): number { return this._reopenAttempts; }
+  get diagnostics(): PlaybackRecoveryDiagnostics { return { ...this._diagnostics }; }
   get presentation(): PresentationProgress {
     return {
       hasPresented: this._hasPresented,
@@ -68,7 +54,7 @@ export class WebGpuPresentationTracker {
     };
   }
 
-  resetForLoad(): void {
+  resetForLoad(hidden = false): void {
     this.pendingSeek.clear();
     this.framesOffset = 0;
     this.lastPlayerFrames = 0;
@@ -76,24 +62,49 @@ export class WebGpuPresentationTracker {
     this.confirmedTimeSec = null;
     this._reopenAttempts = 0;
     this._diagnostics = { ...EMPTY_RECOVERY_DIAGNOSTICS };
+    this.watchdog.reset(null, 0);
+    this.watchdog.setHidden(hidden, null);
+    this.pendingSeek.setHidden(hidden);
   }
 
   resetWatchdog(stats: WebGpuStats | null): void {
     this.watchdog.reset(stats);
   }
 
+  setHidden(hidden: boolean, stats: WebGpuStats | null): void {
+    this.watchdog.setHidden(hidden, stats);
+    this.pendingSeek.setHidden(hidden);
+  }
+
   setRoute(route: string): void {
     this._diagnostics = { ...this._diagnostics, lastWebGpuRoute: route };
   }
 
-  onSessionOpened(
-    stats: WebGpuStats | null,
-    presentedMs: number | null,
-  ): void {
-    this.lastPlayerFrames = stats?.framesPresented ?? 0;
-    this.watchdog.reset(stats);
+  /**
+   * Establishes the pre-open frame baseline right before `observe` runs on a
+   * newly opened player so Frame #1 presented during `open()`/`setAudio()` is
+   * never swallowed on paused loads or paused post-seek reopens.
+   */
+  prepareSessionBaseline(preOpenFrames: number, hidden: boolean): void {
+    this.lastPlayerFrames = preOpenFrames;
+    this.watchdog.reset(null, preOpenFrames);
+    this.watchdog.setHidden(hidden, null);
     if (this.pendingSeek.active) {
-      this.pendingSeek.rebaseAfterReopen(stats, presentedMs);
+      this.pendingSeek.rebaseAfterReopen(preOpenFrames, hidden);
+    }
+  }
+
+  /**
+   * Rolls the monotonic frame offset and rebases player-local counters when
+   * WebGPU-Player resets its internal presenter session in place (e.g. setAudio).
+   */
+  rebaseInPlaceSession(hidden: boolean): void {
+    this.framesOffset += this.lastPlayerFrames;
+    this.lastPlayerFrames = 0;
+    this.watchdog.reset(null, 0);
+    this.watchdog.setHidden(hidden, null);
+    if (this.pendingSeek.active) {
+      this.pendingSeek.rebaseAfterReopen(0, hidden);
     }
   }
 
@@ -101,9 +112,11 @@ export class WebGpuPresentationTracker {
     targetSec: number,
     stats: WebGpuStats | null,
     presentedMs: number | null,
+    hidden = false,
   ): void {
-    this.pendingSeek.start(targetSec, stats, presentedMs);
+    this.pendingSeek.start(targetSec, stats, presentedMs, hidden);
     this.watchdog.reset(stats);
+    this.watchdog.setHidden(hidden, stats);
   }
 
   clearSeek(): void {
@@ -114,11 +127,26 @@ export class WebGpuPresentationTracker {
     stats: WebGpuStats,
     fallbackPresentedMs: number | null,
     playbackRate: number,
+    durationSec = 0,
   ): ObservedPresentationUpdate {
     let presented = false;
     let diagnosticsChanged = false;
     let seekResolvedSec: number | null = null;
     const presentedMs = stats.presentedMs ?? fallbackPresentedMs;
+
+    if (this.pendingSeek.active) {
+      const check = this.pendingSeek.isSatisfied(
+        stats,
+        presentedMs,
+        playbackRate,
+        durationSec,
+      );
+      if (!check.satisfied) {
+        return { presented: false, seekResolvedSec: null, diagnosticsChanged: false };
+      }
+      seekResolvedSec = check.presentedSec ?? this.pendingSeek.targetSec;
+      this.pendingSeek.clear();
+    }
 
     if (stats.framesPresented > this.lastPlayerFrames) {
       this.lastPlayerFrames = stats.framesPresented;
@@ -141,31 +169,24 @@ export class WebGpuPresentationTracker {
       }
     }
 
-    if (this.pendingSeek.active) {
-      const check = this.pendingSeek.isSatisfied(
-        stats,
-        presentedMs,
-        playbackRate,
-      );
-      if (check.satisfied) {
-        seekResolvedSec = check.presentedSec ?? this.pendingSeek.targetSec;
-        this.pendingSeek.clear();
-      }
-    }
-
     return { presented, seekResolvedSec, diagnosticsChanged };
   }
 
-  checkStall(stats: WebGpuStats, paused: boolean, ended: boolean): string | null {
-    const expectingFrames = (!paused && !ended) || this.pendingSeek.active;
-    const stalled =
-      this.watchdog.check(stats, expectingFrames) ||
-      (this.pendingSeek.active &&
-        this.pendingSeek.isTimedOut(this.stallWatchdogMs));
-    if (!stalled) return null;
-    return this.pendingSeek.active
-      ? "webgpu-post-seek-stalled"
-      : "webgpu-presentation-stalled";
+  checkStall(
+    stats: WebGpuStats,
+    paused: boolean,
+    ended: boolean,
+    hidden: boolean,
+  ): string | null {
+    if (hidden) return null;
+    if (this.pendingSeek.active) {
+      return this.pendingSeek.isTimedOut(this.stallWatchdogMs)
+        ? "webgpu-post-seek-stalled"
+        : null;
+    }
+    return this.watchdog.check(stats, !paused && !ended)
+      ? "webgpu-presentation-stalled"
+      : null;
   }
 
   recoveryTargetSeconds(

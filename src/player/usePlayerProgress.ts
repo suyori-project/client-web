@@ -33,9 +33,13 @@ export function usePlayerProgress({
   onProgress,
 }: UsePlayerProgressOptions) {
   const lastReportedFramesRef = useRef(-1);
+  const lastReportedPausedRef = useRef<boolean | null>(null);
 
   const report = useCallback(
-    (paused: boolean, options?: { requireFrameAdvance?: boolean }): boolean => {
+    (
+      paused: boolean,
+      options?: { requireFrameAdvance?: boolean; dedupeSameFrame?: boolean },
+    ): boolean => {
       if (
         !activeSessionId ||
         !isCurrentSession(activeSessionId) ||
@@ -65,7 +69,17 @@ export function usePlayerProgress({
         return false;
       }
 
+      if (
+        options?.dedupeSameFrame &&
+        presentation.requiresFrameAdvance &&
+        presentation.framesPresented === lastReportedFramesRef.current &&
+        lastReportedPausedRef.current === paused
+      ) {
+        return false;
+      }
+
       lastReportedFramesRef.current = presentation.framesPresented;
+      lastReportedPausedRef.current = paused;
       onProgress?.({
         profileId,
         canonicalMediaId,
@@ -95,6 +109,7 @@ export function usePlayerProgress({
 
   useEffect(() => {
     lastReportedFramesRef.current = -1;
+    lastReportedPausedRef.current = null;
     if (!activeSessionId) return;
     let prevPaused = engine.paused;
     let hasReportedStart = false;
@@ -135,7 +150,7 @@ export function usePlayerProgress({
 
     const unsubSeeked = engine.on("seeked", ({ paused, ended }) => {
       if (!ended) {
-        if (reportRef.current(paused) && !paused) {
+        if (reportRef.current(paused, { dedupeSameFrame: true }) && !paused) {
           hasReportedStart = true;
         }
       }
