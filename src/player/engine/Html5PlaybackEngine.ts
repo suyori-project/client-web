@@ -67,9 +67,16 @@ export class Html5PlaybackEngine
   }
   get bufferedEnd(): number { return this.video ? computeBufferedEnd(this.video) : this._bufferedEnd; }
   get playing(): boolean { return this.video ? this._playing && !this.video.paused && !this.video.ended : this._playing; }
-  get paused(): boolean { return this.video ? this.video.paused : !this._playing; }
+  get paused(): boolean {
+    if (!this._ready && this.pendingStart) return this.pendingStart.paused;
+    return this.video ? this.video.paused : !this._playing;
+  }
   get ended(): boolean { return this.video ? this.video.ended : false; }
-  get ready(): boolean { return this.video ? this._ready || this.video.readyState > 0 : this._ready; }
+  get ready(): boolean {
+    if (this._ready) return true;
+    if (this.pendingStart) return false;
+    return this.video ? this.video.readyState > 0 : false;
+  }
   get buffering(): boolean { return this._buffering; }
   get playbackRate(): number {
     const el = this.video;
@@ -126,7 +133,9 @@ export class Html5PlaybackEngine
         this.emit("durationchange", { duration: dur });
         this._audioTracks = readHtml5AudioTracks(videoEl);
         this.emit("trackschange", { audioTracks: this._audioTracks });
+        const wasPausedStart = Boolean(this.pendingStart?.paused);
         this.applyPendingStart(videoEl, dur);
+        if (wasPausedStart) this._buffering = false;
         this.emitState();
       },
       onDurationChange: (dur) => {
@@ -191,11 +200,11 @@ export class Html5PlaybackEngine
     this._volume = Math.min(1, Math.max(0, request.volume));
     this._muted = request.muted;
     this._playbackRate = request.playbackRate;
-    this._buffering = false;
+    this._buffering = !request.paused;
     this._playing = false;
     this._ready = false;
     this._duration = 0;
-    this._currentTime = request.startSeconds;
+    this._currentTime = Math.max(0, request.startSeconds);
     this._bufferedEnd = 0;
     this._audioTracks = [];
     this._hasPresented = false;
@@ -211,6 +220,11 @@ export class Html5PlaybackEngine
       this.video.muted = this._muted;
       this.video.playbackRate = this._playbackRate;
     }
+    this.emit("timeupdate", {
+      currentTime: this._currentTime,
+      bufferedEnd: this._bufferedEnd,
+    });
+    this.emitState();
   }
 
   clear(): void {
@@ -248,6 +262,7 @@ export class Html5PlaybackEngine
   togglePlay(): void {
     const el = this.video;
     if (!el) return;
+    if (!this.ready && this.duration <= 0) return;
     if (el.paused) void el.play().catch(() => {});
     else el.pause();
   }
@@ -362,7 +377,12 @@ export class Html5PlaybackEngine
     if (pending.paused) {
       if (!el.paused) el.pause();
     } else if (el.paused) {
-      void el.play().catch(() => {});
+      void el.play().catch(() => {
+        if (this.video === el && el.paused) {
+          this._buffering = false;
+          this.emitState();
+        }
+      });
     }
   }
 

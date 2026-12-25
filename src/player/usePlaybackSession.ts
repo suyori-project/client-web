@@ -96,10 +96,13 @@ export function usePlaybackSession(
   const [cacheProgress, setCacheProgress] = useState<CacheProgress | null>(
     null,
   );
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(
+    () => Boolean(mediaReady && profileId && canonicalMediaId),
+  );
   const [error, setError] = useState<string | null>(null);
   const [hdrDisplaySupported, setHdrDisplaySupported] = useState(false);
   const controls = useRef<Controls | null>(null);
+  const switchingCountRef = useRef(0);
   const onFailoverRef = useRef(onFailover);
   onFailoverRef.current = onFailover;
 
@@ -262,6 +265,7 @@ export function usePlaybackSession(
         return;
       }
       if (raw && stream && isMatroska(stream.container)) {
+        switchingCountRef.current += 1;
         void preparePlaybackStream(
           raw,
           (s, sig, onErr) => engine.prepareMseMatroska(s, sig, onErr),
@@ -292,6 +296,9 @@ export function usePlaybackSession(
             if (!current.controller.signal.aborted && active === current) {
               void resolve(current.playback?.selectedOptionId);
             }
+          })
+          .finally(() => {
+            switchingCountRef.current = Math.max(0, switchingCountRef.current - 1);
           });
         return;
       }
@@ -380,6 +387,7 @@ export function usePlaybackSession(
       const lease: Lease = { controller: new AbortController() };
       pending = lease;
       const { signal } = lease.controller;
+      switchingCountRef.current += 1;
       try {
         const res = await client.playback.reportPlaybackFailure(
           {
@@ -401,6 +409,7 @@ export function usePlaybackSession(
         if (!signal.aborted && active !== lease) void release(lease);
         return false;
       } finally {
+        switchingCountRef.current = Math.max(0, switchingCountRef.current - 1);
         if (pending === lease) pending = undefined;
       }
     }
@@ -415,6 +424,8 @@ export function usePlaybackSession(
       const lease: Lease = { controller: new AbortController() };
       pending = lease;
       const { signal } = lease.controller;
+      const replacingActive = Boolean(active);
+      if (replacingActive) switchingCountRef.current += 1;
       setLoading(true);
       setError(null);
       try {
@@ -478,6 +489,9 @@ export function usePlaybackSession(
           if (active?.failed) finish("Retry");
         }
       } finally {
+        if (replacingActive) {
+          switchingCountRef.current = Math.max(0, switchingCountRef.current - 1);
+        }
         if (active !== lease && !lease.acquisitionSessionId)
           void release(lease);
         if (pending === lease && pollTimer === undefined) {
@@ -547,8 +561,11 @@ export function usePlaybackSession(
     [],
   );
 
+  const isSwitching = useCallback(() => switchingCountRef.current > 0, []);
+
   return {
     isCurrent,
+    isSwitching,
     stop,
     cancelAcquisition: () => controls.current?.cancelAcquisition(),
     finish,

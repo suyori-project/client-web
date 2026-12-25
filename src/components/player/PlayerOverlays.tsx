@@ -49,7 +49,9 @@ export interface PlayerOverlaysProps {
   hdrDisplaySupported?: boolean;
   hdrOutput?: boolean;
   mediaReady: boolean;
+  ready?: boolean;
   buffering: boolean;
+  showSpinner?: boolean;
   isCaching: boolean;
   restart: string | null;
   videoError: string | null;
@@ -127,7 +129,9 @@ export function PlayerOverlays({
   hdrDisplaySupported = false,
   hdrOutput = true,
   mediaReady,
+  ready = false,
   buffering,
+  showSpinner,
   isCaching,
   restart,
   videoError,
@@ -179,6 +183,12 @@ export function PlayerOverlays({
 }: PlayerOverlaysProps) {
   const { selectedSubtitleId, setSelectedSubtitleId } = session;
   const playback = effectivePlayback;
+  const spinnerVisible =
+    showSpinner ??
+    ((!mediaReady || (session.loading && !isCaching) || buffering) &&
+      !session.error &&
+      !videoError &&
+      !restart);
 
   return (
     <>
@@ -192,21 +202,18 @@ export function PlayerOverlays({
         </div>
       )}
 
-      {(!mediaReady || (session.loading && !isCaching) || buffering) &&
-        !session.error &&
-        !videoError &&
-        !restart && (
-          <div
-            className="cinema-center-status"
-            role="status"
-            data-testid="player-loading"
-          >
-            <div className="cinema-spinner" aria-hidden="true" />
-            <span className="sr-only">
-              {!mediaReady ? "Loading episodes..." : "Loading stream..."}
-            </span>
-          </div>
-        )}
+      {spinnerVisible && (
+        <div
+          className="cinema-center-status"
+          role="status"
+          data-testid="player-loading"
+        >
+          <div className="cinema-spinner" aria-hidden="true" />
+          <span className="sr-only">
+            {!mediaReady ? "Loading episodes..." : "Loading stream..."}
+          </span>
+        </div>
+      )}
 
       {isCaching && (
         <div
@@ -281,22 +288,30 @@ export function PlayerOverlays({
         </div>
       )}
 
-      {subtitleError && (
-        <div className="cinema-inline-toast" role="status">
-          {subtitleError}
-        </div>
-      )}
-      {localToast && (
-        <div
-          className="cinema-inline-toast"
-          role="status"
-          data-testid="player-toast"
-        >
-          {localToast}
+      {(subtitleError || localToast) && (
+        <div className="cinema-toast-stack" data-testid="cinema-toast-stack">
+          {subtitleError && (
+            <div
+              className="cinema-inline-toast"
+              role="status"
+              data-testid="subtitle-error-toast"
+            >
+              {subtitleError}
+            </div>
+          )}
+          {localToast && (
+            <div
+              className="cinema-inline-toast"
+              role="status"
+              data-testid="player-toast"
+            >
+              {localToast}
+            </div>
+          )}
         </div>
       )}
 
-      {!following && playback?.segments && (
+      {!following && playback?.segments && ready && duration > 0 && (
         <SkipSegment
           key={activeSessionId}
           engine={engine}

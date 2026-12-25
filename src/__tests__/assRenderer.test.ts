@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mountAss } from "../player/assRenderer.ts";
+import { patchOffscreenCanvasGetContext } from "../player/jassubContextPatch.ts";
 import { EmbeddedTrack } from "../player/matroska/embedded.ts";
 import { element, join } from "../player/matroska/ebml.ts";
 
@@ -94,6 +95,7 @@ describe("styled subtitle renderer lifetime", () => {
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
         subContent: embedded.header,
+        workerUrl: expect.stringMatching(/^https:\/\/media\.example\.org\//),
         fonts: [font, expect.stringContaining(".woff2")],
       }),
     );
@@ -173,5 +175,95 @@ describe("styled subtitle renderer lifetime", () => {
     expect(destroy).toHaveBeenCalledOnce();
     expect(terminate).toHaveBeenCalledOnce();
     expect(setVideo).not.toHaveBeenCalled();
+  });
+
+  it("initializes overlay canvas dimensions to the video aspect ratio and passes a same-origin workerUrl", async () => {
+    await mountAss(video, "[Script Info]", [], controller.signal, vi.fn());
+    const opts = create.mock.calls[0]![0] as {
+      canvas: HTMLCanvasElement;
+      workerUrl: string;
+    };
+    expect(opts.canvas.className).toBe("ass-overlay");
+    expect(opts.canvas.width).toBe(640);
+    expect(opts.canvas.height).toBe(360);
+    expect(opts.workerUrl).toMatch(/^https:\/\/media\.example\.org\//);
+    expect(opts.workerUrl).not.toMatch(/^data:/);
+    expect(opts.workerUrl).not.toContain("node_modules");
+  });
+});
+
+describe("JASSUB OffscreenCanvas desynchronized patch", () => {
+  it("forces desynchronized: false on WebGL2/WebGL1/2D contexts while preserving alpha and premultipliedAlpha", () => {
+    const calls: Array<{ contextId: string; options: unknown; self: unknown }> = [];
+    const fakeProto = {
+      getContext(
+        this: unknown,
+        contextId: string,
+        options?: Record<string, unknown>,
+      ) {
+        calls.push({ contextId, options, self: this });
+        return { kind: contextId };
+      },
+    };
+
+    expect(patchOffscreenCanvasGetContext(fakeProto)).toBe(true);
+    // Idempotent: second patch is a no-op.
+    expect(patchOffscreenCanvasGetContext(fakeProto)).toBe(false);
+
+    const instance = Object.create(fakeProto) as typeof fakeProto;
+    const gl2Opts = {
+      alpha: true,
+      premultipliedAlpha: true,
+      antialias: false,
+      depth: false,
+      preserveDrawingBuffer: false,
+      stencil: false,
+      desynchronized: true,
+      powerPreference: "default",
+    };
+    const ctx2 = instance.getContext("webgl2", gl2Opts);
+    expect(ctx2).toEqual({ kind: "webgl2" });
+    // Caller's options object must not be mutated.
+    expect(gl2Opts.desynchronized).toBe(true);
+    expect(calls[0]).toEqual({
+      contextId: "webgl2",
+      self: instance,
+      options: {
+        alpha: true,
+        premultipliedAlpha: true,
+        antialias: false,
+        depth: false,
+        preserveDrawingBuffer: false,
+        stencil: false,
+        desynchronized: false,
+        powerPreference: "default",
+      },
+    });
+
+    instance.getContext("webgl", {
+      alpha: true,
+      premultipliedAlpha: true,
+      desynchronized: true,
+    });
+    expect(calls[1]?.options).toEqual({
+      alpha: true,
+      premultipliedAlpha: true,
+      desynchronized: false,
+    });
+
+    instance.getContext("2d", { alpha: true, desynchronized: true, willReadFrequently: false });
+    expect(calls[2]?.options).toEqual({
+      alpha: true,
+      desynchronized: false,
+      willReadFrequently: false,
+    });
+
+    // Omitted options on 2d/webgl still force desynchronized: false.
+    instance.getContext("2d");
+    expect(calls[3]?.options).toEqual({ desynchronized: false });
+
+    // Unrelated context types without desynchronized pass through untouched.
+    instance.getContext("webgpu");
+    expect(calls[4]?.options).toBeUndefined();
   });
 });

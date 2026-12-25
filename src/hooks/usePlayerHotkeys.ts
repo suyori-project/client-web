@@ -181,7 +181,7 @@ export function usePlayerHotkeys({
         onToggleSubtitles();
       } else if (lower === "s") {
         const seg = findActiveSegment(playback?.segments, currentTime);
-        if (seg && !following) {
+        if (seg && !following && engine.duration > 0) {
           event.preventDefault();
           seekPastSegment(engine, seg);
           onRevealHud();

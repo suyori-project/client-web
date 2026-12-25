@@ -24,12 +24,19 @@ export interface ConnectClientOptions {
 export class ConnectRpcError extends Error {
   readonly code: string;
   readonly httpStatus: number;
+  readonly retryAfter?: string | null;
 
-  constructor(code: string, message: string, httpStatus: number) {
+  constructor(
+    code: string,
+    message: string,
+    httpStatus: number,
+    retryAfter?: string | null,
+  ) {
     super(message);
     this.name = "ConnectRpcError";
     this.code = code;
     this.httpStatus = httpStatus;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -128,6 +135,7 @@ export class SuyoriConnectClient {
             "unknown",
             `HTTP ${response.status}: ${text.slice(0, 200)}`,
             response.status,
+            response.headers.get("retry-after"),
           );
         }
         throw new ConnectRpcError(
@@ -145,6 +153,7 @@ export class SuyoriConnectClient {
         errBody.message ??
           `ConnectRPC request failed with HTTP ${response.status}`,
         response.status,
+        response.headers.get("retry-after"),
       );
     }
 

@@ -35,6 +35,7 @@
   inset: 0;
   width: 100%;
   height: 100%;
+  object-fit: contain;
   pointer-events: none;
   z-index: 2;
 }
@@ -192,9 +193,14 @@
   transition: background var(--suyori-motion-fast) var(--suyori-ease);
 }
 
-.hud-icon-btn:hover,
+.hud-icon-btn:hover:not(:disabled),
 .hud-icon-btn.active {
   background: var(--suyori-action-secondary-bg-hover);
+}
+
+.hud-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .hud-icon-btn-sm {
@@ -316,12 +322,22 @@
   text-align: center;
 }
 
-.cinema-inline-toast {
+.cinema-toast-stack {
   position: absolute;
-  top: 72px;
+  top: calc(88px + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 18;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: min(calc(100vw - 32px), 440px);
+  pointer-events: none;
+}
+
+.cinema-inline-toast {
+  max-width: 100%;
   padding: 8px 16px;
   border-radius: var(--suyori-radius-full);
   border: 1px solid var(--suyori-border-default);
@@ -330,6 +346,8 @@
   color: var(--suyori-text-primary);
   font-size: 13px;
   font-weight: 500;
+  line-height: 1.35;
+  text-align: center;
   pointer-events: none;
 }
 
@@ -343,7 +361,11 @@
 
 @media (max-width: 767px) {
   .cinema-hud-top {
-    padding: 12px 14px;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 14px 12px;
+  }
+
+  .cinema-toast-stack {
+    top: calc(78px + env(safe-area-inset-top, 0px));
   }
 
   .cinema-hud-bottom {

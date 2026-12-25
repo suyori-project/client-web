@@ -283,14 +283,22 @@
   transform: translateX(-50%);
   z-index: 200;
   display: grid;
+  justify-items: center;
   gap: 8px;
+  max-width: min(calc(100vw - 32px), 440px);
   pointer-events: none;
+}
+
+.toast-host.toast-host-player {
+  top: calc(88px + env(safe-area-inset-top, 0px));
 }
 
 .toast-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
+  max-width: 100%;
   padding: 10px 18px;
   border-radius: var(--suyori-radius-full);
   background: var(--suyori-surface-frosted);
@@ -300,6 +308,8 @@
   color: var(--suyori-text-primary);
   font-size: 13px;
   font-weight: 500;
+  line-height: 1.35;
+  text-align: center;
   pointer-events: auto;
 }
 
@@ -310,6 +320,10 @@
 }
 
 @media (max-width: 767px) {
+  .toast-host.toast-host-player {
+    top: calc(78px + env(safe-area-inset-top, 0px));
+  }
+
   .modal-backdrop {
     align-items: flex-end;
     padding: 0;

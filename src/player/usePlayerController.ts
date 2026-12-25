@@ -225,6 +225,8 @@ export function usePlayerController({
       streamUrl: stream.streamUrl,
       container: stream.container,
       sizeBytes,
+      videoWidth: stream.width,
+      videoHeight: stream.height,
       startSeconds: source.initialState.time,
       paused: source.initialState.paused,
       playbackRate: source.initialState.rate,
@@ -299,8 +301,38 @@ export function usePlayerController({
     engine,
     ui.currentTime,
     effectivePlayback?.fontUrls,
-    { preferPlainText: !assStyling, delaySeconds: subtitleDelay },
+    {
+      preferPlainText: !assStyling,
+      delaySeconds: subtitleDelay,
+      sessionId: activeSessionId,
+      isSwitching: session.isSwitching,
+    },
   );
+
+  const isCaching =
+    session.cacheProgress?.state === "CACHE_STATE_QUEUED" ||
+    session.cacheProgress?.state === "CACHE_STATE_CACHING";
+  const hasBlockingState = Boolean(session.error || videoError || restart);
+  const awaitingStream =
+    !mediaReady ||
+    (session.loading && !isCaching) ||
+    (!source && !isCaching && !hasBlockingState);
+  const engineOpening =
+    Boolean(source && !restart) &&
+    !ui.ready &&
+    !ui.paused &&
+    !source!.initialState.paused &&
+    !hasBlockingState;
+  const isInitialLoad =
+    (awaitingStream || engineOpening) &&
+    !hasBlockingState &&
+    ui.duration <= 0 &&
+    ui.diagnostics.recoveryStatus !== "reopening";
+  const showSpinner =
+    (awaitingStream || engineOpening || ui.buffering) &&
+    !isCaching &&
+    !hasBlockingState;
+  const playDisabled = !effectivePlayback || isCaching || isInitialLoad;
 
   const handleSelectSubtitle = useCallback(
     (trackId: string) => {
@@ -367,6 +399,10 @@ export function usePlayerController({
     streamUrl,
     engineMode,
     restart,
+    isCaching,
+    isInitialLoad,
+    showSpinner,
+    playDisabled,
     videoError,
     localToast,
     shaderPreset,

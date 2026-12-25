@@ -122,9 +122,16 @@ export function PlayerView({
 
   const handleTogglePlay = useCallback(() => {
     if (ctrl.restart) return;
+    if (
+      !engine.ready &&
+      engine.duration <= 0 &&
+      ui.diagnostics.recoveryStatus !== "reopening"
+    ) {
+      return;
+    }
     engine.togglePlay();
     revealHud();
-  }, [engine, ctrl.restart, revealHud]);
+  }, [engine, ctrl.restart, ui.diagnostics.recoveryStatus, revealHud]);
 
   const handleSeek = useCallback(
     (time: number) => {
@@ -211,9 +218,6 @@ export function PlayerView({
     ui.duration > 0 &&
     (inOutro ||
       (!activeSegment && ui.duration >= 60 && ui.duration - ui.currentTime <= 30));
-  const isCaching =
-    session.cacheProgress?.state === "CACHE_STATE_QUEUED" ||
-    session.cacheProgress?.state === "CACHE_STATE_CACHING";
 
   const handleSelectOption = (
     option: RankedStreamOption,
@@ -275,6 +279,7 @@ export function PlayerView({
         playback={effectivePlayback}
         visible={hudVisible}
         playing={ui.playing}
+        playDisabled={ctrl.playDisabled}
         currentTime={ui.currentTime}
         duration={ui.duration}
         bufferedEnd={ui.bufferedEnd}
@@ -330,8 +335,10 @@ export function PlayerView({
         hdrDisplaySupported={session.hdrDisplaySupported}
         hdrOutput={ctrl.hdrOutput}
         mediaReady={mediaReady}
+        ready={ui.ready}
         buffering={ui.buffering}
-        isCaching={isCaching}
+        showSpinner={ctrl.showSpinner}
+        isCaching={ctrl.isCaching}
         restart={ctrl.restart}
         videoError={ctrl.videoError}
         subtitleError={subtitles.subtitleError}

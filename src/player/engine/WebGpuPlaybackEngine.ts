@@ -154,10 +154,15 @@ export class WebGpuPlaybackEngine
     this._hdrDisplaySupported = request.hdrDisplaySupported;
     this._appliedShaderPreset = request.shaderPreset;
     this._appliedHdrOutput = request.hdrOutput && request.hdrDisplaySupported;
+    this._videoSize =
+      request.videoWidth && request.videoHeight
+        ? { width: request.videoWidth, height: request.videoHeight }
+        : { width: 1920, height: 1080 };
     this.emit("timeupdate", {
       currentTime: this._currentTime,
       bufferedEnd: this._bufferedEnd,
     });
+    this.emitState();
     if (this.stageEl && this.videoEl) {
       this.openSession({ ...request, volume: this._volume, muted: this._muted }, false);
     }
@@ -231,6 +236,7 @@ export class WebGpuPlaybackEngine
 
   togglePlay(): void {
     if (!this.player && !this.reopening) return;
+    if (!this._ready && !this.reopening) return;
     if (this._state === "playing" || this._state === "waiting" || this._state === "loading") {
       this.pause();
     } else {

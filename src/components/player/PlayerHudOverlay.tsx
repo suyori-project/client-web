@@ -45,6 +45,7 @@ export interface PlayerHudOverlayProps {
   playback: ResolvePlaybackResponse | null;
   visible: boolean;
   playing: boolean;
+  playDisabled?: boolean;
   currentTime: number;
   duration: number;
   bufferedEnd: number;
@@ -77,6 +78,7 @@ export function PlayerHudOverlay({
   playback,
   visible,
   playing,
+  playDisabled = false,
   currentTime,
   duration,
   bufferedEnd,
@@ -109,7 +111,8 @@ export function PlayerHudOverlay({
     return () => window.clearInterval(timer);
   }, []);
 
-  const remaining = duration > 0 ? Math.max(0, duration - currentTime) : 0;
+  const hasDuration = Number.isFinite(duration) && duration > 0;
+  const remaining = hasDuration ? Math.max(0, duration - currentTime) : 0;
   const endsAt = remaining > 0 ? formatEndClock(remaining) : "";
 
   const seriesTitle = primaryTitle(media);
@@ -202,6 +205,8 @@ export function PlayerHudOverlay({
               className="hud-icon-btn hud-play-btn"
               data-testid="player-play-toggle"
               aria-label={playing ? "Pause" : "Play"}
+              aria-busy={playDisabled || undefined}
+              disabled={playDisabled}
               onClick={onTogglePlay}
             >
               {playing ? <PauseIcon size={22} /> : <PlayIcon size={22} />}
@@ -268,7 +273,9 @@ export function PlayerHudOverlay({
                 {formatTime(currentTime)}
               </span>
               <span className="hud-time-sep"> / </span>
-              <span className="hud-time-total">{formatTime(duration)}</span>
+              <span className="hud-time-total">
+                {hasDuration ? formatTime(duration) : "--:--"}
+              </span>
             </span>
           </div>
 
