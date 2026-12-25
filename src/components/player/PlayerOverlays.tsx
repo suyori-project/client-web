@@ -8,7 +8,10 @@ import type {
   WatchTogetherRoom,
 } from "../../api/types.ts";
 import type { RendererMode } from "../../player/capabilities.ts";
-import type { PlaybackEngine } from "../../player/engine/types.ts";
+import type {
+  PlaybackEngine,
+  PlaybackRecoveryDiagnostics,
+} from "../../player/engine/types.ts";
 import type { usePlaybackSession } from "../../player/usePlaybackSession.ts";
 import type { ShaderPresetId, WebGpuStats } from "../../player/webgpu/types.ts";
 import { SkipSegment } from "../SkipSegment.tsx";
@@ -40,6 +43,7 @@ export interface PlayerOverlaysProps {
   engineMode?: RendererMode;
   webgpuRoute?: string | null;
   webgpuStats?: WebGpuStats | null;
+  recoveryDiagnostics?: PlaybackRecoveryDiagnostics;
   shaderPreset?: ShaderPresetId;
   shaderLoading?: boolean;
   hdrDisplaySupported?: boolean;
@@ -117,6 +121,7 @@ export function PlayerOverlays({
   engineMode = "html5",
   webgpuRoute,
   webgpuStats,
+  recoveryDiagnostics,
   shaderPreset = "off",
   shaderLoading = false,
   hdrDisplaySupported = false,
@@ -390,6 +395,7 @@ export function PlayerOverlays({
           engineMode={engineMode}
           webgpuRoute={webgpuRoute}
           webgpuStats={webgpuStats}
+          recoveryDiagnostics={recoveryDiagnostics}
           shaderPreset={shaderPreset}
           demuxed={session.demuxed}
           assActive={assActive}

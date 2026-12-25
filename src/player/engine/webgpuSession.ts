@@ -28,6 +28,7 @@ export interface WebGpuOpenCallbacks {
   onTime: (ms: number) => void;
   onDuration: (ms: number | null) => void;
   onFallback: (reason: string, atMs?: number) => void;
+  onError?: (message: string) => void;
 }
 
 export interface WebGpuOpenedInfo {
@@ -36,6 +37,49 @@ export interface WebGpuOpenedInfo {
   audioTracks: BrowserAudioTrack[];
   durationSec: number | null;
   videoSize: { width: number; height: number } | null;
+}
+
+export function buildWebGpuReopenRequest(
+  base: EngineLoadRequest,
+  targetSeconds: number,
+  snapshot: {
+    paused: boolean;
+    rate: number;
+    volume: number;
+    muted: boolean;
+    audioTrack?: EngineLoadRequest["preferredAudioTrack"];
+  },
+  shaderPreset: EngineLoadRequest["shaderPreset"],
+  hdrOutput: boolean,
+  hdrDisplaySupported: boolean,
+): EngineLoadRequest {
+  return {
+    ...base,
+    startSeconds: Math.max(0, targetSeconds),
+    paused: snapshot.paused,
+    playbackRate: snapshot.rate,
+    volume: snapshot.volume,
+    muted: snapshot.muted,
+    preferredAudioTrack: snapshot.audioTrack,
+    shaderPreset,
+    hdrOutput,
+    hdrDisplaySupported,
+  };
+}
+
+export function applyPostReopenControls(
+  player: WebGpuEmbeddedPlayer,
+  requestPaused: boolean,
+  wantPaused: boolean,
+  volume: number,
+  muted: boolean,
+  playbackRate: number,
+): void {
+  player.setVolume(volume);
+  player.setMuted(muted);
+  player.setRate(playbackRate);
+  if (wantPaused && !requestPaused) player.pause();
+  else if (!wantPaused && requestPaused) player.play();
 }
 
 /**
@@ -97,7 +141,8 @@ export async function openWebGpuSession(
       },
       onError: (message) => {
         if (!signal.aborted && cb.isCurrentPlayer(player)) {
-          cb.onFallback(message);
+          if (cb.onError) cb.onError(message);
+          else cb.onFallback(message);
         }
       },
       onSubtitleBlocks: (blocks) => {

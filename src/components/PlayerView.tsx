@@ -324,6 +324,7 @@ export function PlayerView({
         engineMode={ctrl.engineMode}
         webgpuRoute={ui.route}
         webgpuStats={ui.stats}
+        recoveryDiagnostics={ui.diagnostics}
         shaderPreset={ctrl.shaderPreset}
         shaderLoading={ctrl.shaderLoading}
         hdrDisplaySupported={session.hdrDisplaySupported}

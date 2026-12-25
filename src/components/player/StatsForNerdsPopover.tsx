@@ -1,5 +1,7 @@
 import type { ResolvePlaybackResponse } from "../../api/types.ts";
 import type { RendererMode } from "../../player/capabilities.ts";
+import type { PlaybackRecoveryDiagnostics } from "../../player/engine/types.ts";
+import { parseWebGpuDecoderBackend } from "../../player/engine/webgpuHelpers.ts";
 import { formatDeliveryModeLabel } from "../../player/sessionHelpers.ts";
 import { sanitizeMediaErrorMessage as safe } from "../../player/videoError.ts";
 import { getShaderPresetLabel } from "../../player/webgpu/loader.ts";
@@ -11,6 +13,7 @@ export interface StatsForNerdsPopoverProps {
   engineMode?: RendererMode;
   webgpuRoute?: string | null;
   webgpuStats?: WebGpuStats | null;
+  recoveryDiagnostics?: PlaybackRecoveryDiagnostics;
   shaderPreset?: ShaderPresetId;
   demuxed: boolean;
   assActive: boolean;
@@ -22,11 +25,32 @@ export interface StatsForNerdsPopoverProps {
   onClose: () => void;
 }
 
+function formatRecoverySummary(
+  diag?: PlaybackRecoveryDiagnostics,
+): string | null {
+  if (!diag) return null;
+  if (diag.fallbackReason) {
+    const reopens =
+      diag.reopenAttempts > 0
+        ? ` · ${diag.reopenAttempts} reopen${diag.reopenAttempts === 1 ? "" : "s"}`
+        : "";
+    return `Fallback (${safe(diag.fallbackReason)}${reopens})`;
+  }
+  if (diag.recoveryStatus === "reopening" && diag.lastRecoveryReason) {
+    return `Reopening (${safe(diag.lastRecoveryReason)})`;
+  }
+  if (diag.recoveryStatus === "recovered" && diag.lastRecoveryReason) {
+    return `Recovered after ${diag.reopenAttempts} reopen (${safe(diag.lastRecoveryReason)})`;
+  }
+  return null;
+}
+
 export function StatsForNerdsPopover({
   playback,
   engineMode = "html5",
   webgpuRoute,
   webgpuStats,
+  recoveryDiagnostics,
   shaderPreset = "off",
   demuxed,
   assActive,
@@ -39,6 +63,16 @@ export function StatsForNerdsPopover({
 }: StatsForNerdsPopoverProps) {
   const stream = playback?.primaryStream;
   const trace = playback?.trace;
+
+  const activeWebGpuRoute =
+    webgpuRoute ?? webgpuStats?.route ?? recoveryDiagnostics?.lastWebGpuRoute ?? null;
+  const webgpuBackend = parseWebGpuDecoderBackend(activeWebGpuRoute);
+  const decoderBackend =
+    engineMode === "webgpu"
+      ? (webgpuBackend ?? "webgpu")
+      : demuxed
+        ? "MSE (Matroska)"
+        : "HTML5 native";
 
   const subtitleSuffix = assActive ? " + JASSUB" : pgsActive ? " + PGS" : "";
   const rendererLabel =
@@ -87,10 +121,16 @@ export function StatsForNerdsPopover({
     .filter(Boolean)
     .join(" · ");
 
-  const bufferDisplay =
+  const videoAheadMs =
     engineMode === "webgpu" && webgpuStats?.videoAheadMs != null
-      ? `${(webgpuStats.videoAheadMs / 1000).toFixed(1)}s video`
+      ? Math.round(webgpuStats.videoAheadMs)
+      : null;
+  const bufferDisplay =
+    videoAheadMs != null
+      ? `${(videoAheadMs / 1000).toFixed(1)}s video (${videoAheadMs} ms)`
       : `${bufferedAheadSeconds.toFixed(1)}s ahead`;
+
+  const recoverySummary = formatRecoverySummary(recoveryDiagnostics);
 
   return (
     <aside
@@ -115,6 +155,20 @@ export function StatsForNerdsPopover({
       <dl className="stats-grid tabular">
         <dt>Renderer</dt>
         <dd data-testid="stats-renderer">{rendererLabel}</dd>
+        <dt>Decoder</dt>
+        <dd data-testid="stats-decoder-backend">{decoderBackend}</dd>
+        {activeWebGpuRoute && (
+          <>
+            <dt>{engineMode === "webgpu" ? "Route" : "Prev Route"}</dt>
+            <dd data-testid="stats-webgpu-route">{activeWebGpuRoute}</dd>
+          </>
+        )}
+        {recoverySummary && (
+          <>
+            <dt>Recovery</dt>
+            <dd data-testid="stats-recovery">{recoverySummary}</dd>
+          </>
+        )}
         <dt>Delivery</dt>
         <dd>{formatDeliveryModeLabel(stream?.deliveryMode)}</dd>
         <dt>Video</dt>
@@ -136,14 +190,15 @@ export function StatsForNerdsPopover({
                 <dt>Frames</dt>
                 <dd data-testid="stats-frames">
                   {webgpuStats.framesPresented} presented ·{" "}
-                  {webgpuStats.framesDropped} dropped
+                  {webgpuStats.framesDropped} dropped ·{" "}
+                  {webgpuStats.framesLate} late
                 </dd>
               </>
             )}
           </>
         )}
         <dt>Buffer</dt>
-        <dd>{bufferDisplay}</dd>
+        <dd data-testid="stats-buffer">{bufferDisplay}</dd>
         <dt>Position</dt>
         <dd>
           {currentTime.toFixed(1)}s / {duration.toFixed(1)}s ({playbackRate}×)
