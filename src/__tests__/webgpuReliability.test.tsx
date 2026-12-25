@@ -731,6 +731,395 @@ describe("M14 WebGPU playback reliability: presentation-aware seeking, stall wat
     );
   });
 
+  it("suspends stall and seek deadlines while document is hidden and resumes cleanly on return to visible", async () => {
+    vi.useFakeTimers();
+    let visibility: DocumentVisibilityState = "visible";
+    const visSpy = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockImplementation(() => visibility);
+    const setVisibility = (next: DocumentVisibilityState) => {
+      visibility = next;
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+
+    const fake = makeSimulatedWebGpuModule();
+    const onFallback = vi.fn();
+    const stage = document.createElement("div");
+    const video = document.createElement("video");
+    stage.appendChild(video);
+
+    const engine = new WebGpuPlaybackEngine({
+      onFallback,
+      loadEngineModule: async () => fake.mod,
+      stallWatchdogMs: 8_000,
+    });
+    const seekedEvents: number[] = [];
+    engine.on("seeked", ({ currentTime }) => seekedEvents.push(currentTime));
+
+    engine.bindSurface(stage, video);
+    engine.load({
+      streamUrl: "https://media.example.org/bg.mp4",
+      container: "mp4",
+      startSeconds: 0,
+      paused: false,
+      playbackRate: 1,
+      volume: 1,
+      muted: false,
+      shaderPreset: "off",
+      hdrOutput: false,
+      hdrDisplaySupported: false,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    const inst = fake.instances[0]!;
+    inst.presentFrame(10_000);
+
+    // Hide tab for 20s (> 2x 8s stall watchdog) while audio clock advances and rAF video pauses.
+    setVisibility("hidden");
+    for (let sec = 1; sec <= 20; sec += 1) {
+      inst.advanceClockOnly((10 + sec) * 1000);
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(fake.instances).toHaveLength(1);
+    expect(onFallback).not.toHaveBeenCalled();
+    expect(engine.diagnostics.reopenAttempts).toBe(0);
+
+    // Return to visible: watchdog re-anchors cleanly; resuming frames at 30.1s causes zero rewind/stall.
+    setVisibility("visible");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(fake.instances).toHaveLength(1);
+    inst.presentFrame(30_100);
+    expect(engine.presentation.presentedTimeSeconds).toBe(30.1);
+    expect(engine.diagnostics.reopenAttempts).toBe(0);
+
+    // Seek to 120s, hide tab for 15s while audio advances to 135s, then return visible.
+    engine.seek(120);
+    expect(engine.buffering).toBe(true);
+    setVisibility("hidden");
+    for (let sec = 1; sec <= 15; sec += 1) {
+      inst.advanceClockOnly((120 + sec) * 1000);
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(fake.instances).toHaveLength(1);
+    expect(onFallback).not.toHaveBeenCalled();
+
+    setVisibility("visible");
+    // Returning visible presents video at 135.2s (15.2s past 120s seek target) -> satisfies seek cleanly!
+    inst.presentFrame(135_200);
+    expect(engine.buffering).toBe(false);
+    expect(seekedEvents).toEqual([135.2]);
+    expect(fake.instances).toHaveLength(1);
+    expect(onFallback).not.toHaveBeenCalled();
+
+    // If video genuinely freezes AFTER becoming visible for >= 8s, watchdog still fires on schedule.
+    await vi.advanceTimersByTimeAsync(8_500);
+    expect(fake.instances).toHaveLength(2);
+
+    visSpy.mockRestore();
+    engine.destroy();
+  });
+
+  it("handles Frame #1 presented before open() resolves on paused loads/reopens and preserves user pause during reopen", async () => {
+    vi.useFakeTimers();
+    const progressCalls: ReportPlaybackProgressRequest[] = [];
+    let emitFrameDuringOpen = false;
+    let openCount = 0;
+    let resolveOpenGate: (() => void) | null = null;
+    const pauseCalls: number[] = [];
+    const playCalls: number[] = [];
+
+    const instances: Array<{
+      events: WebGpuPlayerEvents;
+      stats: WebGpuStats;
+      openRequests: WebGpuOpenRequest[];
+    }> = [];
+
+    const raceMod: WebGpuEmbeddedModule = {
+      isEmbeddedPlayerSupported: () => true,
+      warmUp: async () => {},
+      createEmbeddedPlayer: (_surface, events) => {
+        const idx = instances.length;
+        pauseCalls[idx] = 0;
+        playCalls[idx] = 0;
+        const rec = {
+          events,
+          openRequests: [] as WebGpuOpenRequest[],
+          stats: {
+            route: "webcodecs frame-pool, audio decoded-pcm",
+            video: null,
+            audio: null,
+            dolbyVisionProfile: null,
+            toneMapped: false,
+            audioOutputLayout: "stereo",
+            audioObjects: null,
+            audioUnderflows: 0,
+            framesPresented: 0,
+            framesDropped: 0,
+            passes: [],
+            framesLate: 0,
+            videoAheadMs: 1_500,
+            audioAheadMs: 1_000,
+            clockMs: 0,
+            presentedMs: null as number | null,
+          } satisfies WebGpuStats,
+        };
+        const player: WebGpuEmbeddedPlayer = {
+          open: async (req) => {
+            openCount += 1;
+            rec.openRequests.push(req);
+            // Simulate EmbeddedPlayer emitting intermediate loading/playing events before open() resolves.
+            events.onState("loading");
+            events.onState("playing");
+            if (openCount === 2 && resolveOpenGate === null) {
+              await new Promise<void>((r) => {
+                resolveOpenGate = r;
+              });
+            }
+            if (emitFrameDuringOpen) {
+              rec.stats.framesPresented += 1;
+              rec.stats.presentedMs = req.startMs;
+              rec.stats.clockMs = req.startMs;
+              events.onTime(req.startMs);
+            }
+            return {
+              eligible: true,
+              audio: [
+                { ordinal: 0, codec: "aac", channels: 2, language: "jpn", title: "Japanese", isDefault: true },
+              ],
+              audioOrdinal: 0,
+              width: 1920,
+              height: 1080,
+              durationMs: 1_440_000,
+              route: rec.stats.route,
+            };
+          },
+          play: () => {
+            playCalls[idx] = (playCalls[idx] ?? 0) + 1;
+            events.onState("playing");
+          },
+          pause: () => {
+            pauseCalls[idx] = (pauseCalls[idx] ?? 0) + 1;
+            events.onState("paused");
+          },
+          seek: (ms) => {
+            rec.stats.clockMs = ms;
+          },
+          setVolume: () => {},
+          setMuted: () => {},
+          setRate: () => {},
+          setPasses: async () => ({ activePasses: [] }),
+          setHDROutput: async () => {},
+          pictureStream: () => null,
+          setPictureInPicture: () => {},
+          setAudio: async (ordinal) => ({
+            eligible: true,
+            audio: [
+              { ordinal: 0, codec: "aac", channels: 2, language: "jpn", title: "Japanese", isDefault: true },
+            ],
+            audioOrdinal: ordinal,
+            width: 1920,
+            height: 1080,
+            durationMs: 1_440_000,
+            route: rec.stats.route,
+          }),
+          presentedMs: () => rec.stats.presentedMs,
+          stats: () => ({ ...rec.stats }),
+          destroy: () => {},
+        };
+        instances.push(rec);
+        return player;
+      },
+    };
+
+    // Part A: Paused post-seek reopen where Frame #1 presents BEFORE open() resolves,
+    // plus user calling pause() while reopen is in flight (must NOT be clobbered by onState("playing")).
+    vi.spyOn(webgpuLoader, "loadWebGpuEngine").mockResolvedValue(raceMod);
+    const realProbed = await capabilities.probeBrowserCapabilities({ webgpuSupported: true });
+    vi.spyOn(capabilities, "probeBrowserCapabilities").mockResolvedValue(structuredClone(realProbed));
+    vi.spyOn(client.playback, "resolvePlayback").mockResolvedValue(makePlayback());
+
+    await act(async () => {
+      root.render(
+        <PlayerView
+          client={client}
+          profileId="p1"
+          media={media}
+          episode={episode}
+          onProgress={(ev) => progressCalls.push(ev)}
+        />,
+      );
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // Seek to 240s; instance 0 stalls for 8s -> triggers reopen (instance 1) which blocks on resolveOpenGate.
+    const timeline = host.querySelector<HTMLInputElement>('[data-testid="player-timeline"]')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(timeline, "240");
+      timeline.dispatchEvent(new Event("input", { bubbles: true }));
+      timeline.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8_500);
+    });
+    expect(instances).toHaveLength(2);
+
+    // User clicks Pause WHILE reopening (after EmbeddedPlayer already fired intermediate onState("playing")).
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-play-toggle"]')!.click();
+    });
+
+    // Now Frame #1 presents DURING open() right before open() resolves!
+    emitFrameDuringOpen = true;
+    await act(async () => {
+      resolveOpenGate?.();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // 1. User pause during reopen was preserved (pause() invoked on reopened player, not playing).
+    expect(pauseCalls[1]).toBe(1);
+    // 2. Frame #1 presented before open() resolved was NOT swallowed: buffering cleared, seeked fired after ready=true,
+    //    and usePlayerProgress persisted the paused post-seek position (240s) exactly once!
+    expect(host.querySelector('[data-testid="player-loading"]')).toBeNull();
+    expect(progressCalls).toHaveLength(1);
+    expect(progressCalls[0]).toMatchObject({ positionSeconds: 240, paused: true });
+
+    // 3. Staying paused for 15s must NOT trigger a false post-seek stall fallback!
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(host.querySelector('[data-testid="cinema-player"]')?.getAttribute("data-engine")).toBe("webgpu");
+    expect(instances).toHaveLength(2);
+
+    // Part B: Direct paused initial load where Frame #1 presents before open() resolves is NOT swallowed.
+    const stage = document.createElement("div");
+    const video = document.createElement("video");
+    stage.appendChild(video);
+    const onFallback = vi.fn();
+    const pausedEngine = new WebGpuPlaybackEngine({
+      onFallback,
+      loadEngineModule: async () => raceMod,
+      stallWatchdogMs: 5_000,
+    });
+    pausedEngine.bindSurface(stage, video);
+    pausedEngine.load({
+      streamUrl: "https://media.example.org/paused-load.mp4",
+      container: "mp4",
+      startSeconds: 120,
+      paused: true,
+      playbackRate: 1,
+      volume: 1,
+      muted: false,
+      shaderPreset: "off",
+      hdrOutput: false,
+      hdrDisplaySupported: false,
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(pausedEngine.ready).toBe(true);
+    expect(pausedEngine.paused).toBe(true);
+    expect(pausedEngine.presentation.hasPresented).toBe(true);
+    expect(pausedEngine.presentation.presentedTimeSeconds).toBe(120);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(onFallback).not.toHaveBeenCalled();
+    pausedEngine.destroy();
+  });
+
+  it("resolves PendingSeekTracker on VFR overshoot > 2.5s and ended without mutating confirmed state on stale pre-seek frames", async () => {
+    vi.useFakeTimers();
+    const fake = makeSimulatedWebGpuModule();
+    const onFallback = vi.fn();
+    const stage = document.createElement("div");
+    const video = document.createElement("video");
+    stage.appendChild(video);
+
+    const engine = new WebGpuPlaybackEngine({
+      onFallback,
+      loadEngineModule: async () => fake.mod,
+      stallWatchdogMs: 5_000,
+    });
+    const seekedEvents: number[] = [];
+    const presentationEvents: number[] = [];
+    engine.on("seeked", ({ currentTime }) => seekedEvents.push(currentTime));
+    engine.on("presentation", (p) => {
+      if (p.presentedTimeSeconds !== null) presentationEvents.push(p.presentedTimeSeconds);
+    });
+
+    engine.bindSurface(stage, video);
+    engine.load({
+      streamUrl: "https://media.example.org/vfr.mp4",
+      container: "mp4",
+      startSeconds: 0,
+      paused: false,
+      playbackRate: 1,
+      volume: 1,
+      muted: false,
+      shaderPreset: "off",
+      hdrOutput: false,
+      hdrDisplaySupported: false,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    const inst = fake.instances[0]!;
+    inst.presentFrame(10_000);
+    expect(presentationEvents).toEqual([10]);
+
+    // Forward seek 10s -> 120s: stale pre-seek frame at 10.04s must NOT mutate confirmedTimeSec or emit presentation!
+    engine.seek(120);
+    inst.presentFrame(10_040);
+    expect(seekedEvents).toHaveLength(0);
+    expect(engine.presentation.presentedTimeSeconds).toBe(10);
+    expect(presentationEvents).toEqual([10]);
+
+    // First post-seek frame lands 4.5s ahead of target (VFR still hold at 124.5s) -> MUST satisfy, not wedge!
+    inst.presentFrame(124_500);
+    expect(engine.buffering).toBe(false);
+    expect(seekedEvents).toEqual([124.5]);
+    expect(engine.presentation.presentedTimeSeconds).toBe(124.5);
+
+    // Backward seek 124.5s -> 10s: stale pre-seek frame at 124.54s is REJECTED; VFR overshoot at 14.2s is ACCEPTED!
+    engine.seek(10);
+    inst.presentFrame(124_540);
+    expect(seekedEvents).toEqual([124.5]);
+    expect(engine.buffering).toBe(true);
+    expect(engine.presentation.presentedTimeSeconds).toBe(124.5);
+
+    inst.presentFrame(14_200);
+    expect(engine.buffering).toBe(false);
+    expect(seekedEvents).toEqual([124.5, 14.2]);
+
+    // Stale pre-seek frame during post-seek reopen must NOT flip recoveryStatus to "recovered"!
+    engine.seek(400);
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(fake.instances).toHaveLength(2);
+    expect(engine.diagnostics.recoveryStatus).toBe("reopening");
+    const inst2 = fake.instances[1]!;
+    inst2.presentFrame(14_240);
+    expect(engine.diagnostics.recoveryStatus).toBe("reopening");
+    expect(engine.buffering).toBe(true);
+    inst2.presentFrame(400_050);
+    expect(engine.diagnostics.recoveryStatus).toBe("recovered");
+    expect(engine.buffering).toBe(false);
+
+    // Seek near EOF transitioning straight to "ended" clears pendingSeek so buffering is false when ended!
+    engine.seek(1440);
+    expect(engine.buffering).toBe(true);
+    inst2.events.onState("ended");
+    expect(engine.ended).toBe(true);
+    expect(engine.buffering).toBe(false);
+
+    // Even after waiting past stallWatchdogMs while ended, zero reopen/fallback triggers.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fake.instances).toHaveLength(2);
+    expect(onFallback).not.toHaveBeenCalled();
+    engine.destroy();
+  });
+
   it("parses active WebGPU decoder backend strings cleanly for diagnostics", () => {
     expect(parseWebGpuDecoderBackend("webcodecs frame-pool, audio decoded-pcm")).toBe("webcodecs");
     expect(parseWebGpuDecoderBackend("gpu frame-pool gpu-package, audio decoded-pcm")).toBe(
