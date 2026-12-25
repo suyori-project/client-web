@@ -45,6 +45,8 @@ interface PlaybackTarget {
 interface Lease {
   sessionId?: string;
   acquisitionSessionId?: string;
+  preferredOptionId?: string;
+  acquireUncached?: boolean;
   controller: AbortController;
   playback?: ResolvePlaybackResponse;
   rawPlayback?: ResolvePlaybackResponse;
@@ -195,20 +197,28 @@ export function usePlaybackSession(
       return stopping;
     }
 
+    let lastOption: string | undefined;
+    let lastAcquireUncached = false;
+
     function cancelAcquisition() {
       clearPoll();
       const requested = pending;
       pending = undefined;
       setCacheProgress(null);
       setLoading(false);
+      if (!active) {
+        lastOption = requested?.preferredOptionId;
+        lastAcquireUncached = Boolean(requested?.acquireUncached);
+        setRestart("Retry");
+      }
       void release(requested);
     }
 
-    let lastOption: string | undefined;
     function finish(action: "Replay" | "Retry") {
       if (!active) return;
       const snap = engine.captureSnapshot();
       lastOption = active.playback?.selectedOptionId;
+      lastAcquireUncached = false;
       pendingResume = { ...snap, time: 0, paused: false };
       void release(active);
       active = undefined;
@@ -220,6 +230,7 @@ export function usePlaybackSession(
       if (!active && !pending) return;
       const snap = engine.captureSnapshot();
       lastOption = active?.playback?.selectedOptionId;
+      lastAcquireUncached = false;
       pendingResume = { ...snap, paused: false };
       void stop();
       setRestart("Resume");
@@ -384,7 +395,9 @@ export function usePlaybackSession(
       }
       pendingResume = engine.captureSnapshot();
       failoverCount += 1;
-      const lease: Lease = { controller: new AbortController() };
+      const lease: Lease = {
+        controller: new AbortController(),
+      };
       pending = lease;
       const { signal } = lease.controller;
       switchingCountRef.current += 1;
@@ -421,7 +434,11 @@ export function usePlaybackSession(
     ) {
       clearPoll();
       if (!acquisitionSessionId) void release(pending);
-      const lease: Lease = { controller: new AbortController() };
+      const lease: Lease = {
+        controller: new AbortController(),
+        preferredOptionId,
+        acquireUncached,
+      };
       pending = lease;
       const { signal } = lease.controller;
       const replacingActive = Boolean(active);
@@ -520,7 +537,7 @@ export function usePlaybackSession(
         failoverCount = 0;
         webgpuFailed = false;
         excludedOptions.clear();
-        void resolve(lastOption);
+        void resolve(lastOption, lastAcquireUncached);
       },
     };
     window.addEventListener("pagehide", suspend);

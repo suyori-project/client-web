@@ -275,7 +275,7 @@ export function PlayerOverlays({
                 {restart}
               </button>
             )}
-            {(session.error || videoError) && (
+            {(session.error || videoError || restart === "Retry") && (
               <button
                 type="button"
                 className="action-pill action-pill-secondary"

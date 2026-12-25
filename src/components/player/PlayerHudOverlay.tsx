@@ -112,6 +112,7 @@ export function PlayerHudOverlay({
   }, []);
 
   const hasDuration = Number.isFinite(duration) && duration > 0;
+  const transportDisabled = !hasDuration || playDisabled;
   const remaining = hasDuration ? Math.max(0, duration - currentTime) : 0;
   const endsAt = remaining > 0 ? formatEndClock(remaining) : "";
 
@@ -217,6 +218,7 @@ export function PlayerHudOverlay({
               className="hud-icon-btn hud-desktop-only"
               data-testid="player-skip-back"
               aria-label="Skip back 10 seconds"
+              disabled={transportDisabled}
               onClick={() => onSkipBy(-10)}
             >
               <SkipBack10Icon size={20} />
@@ -227,6 +229,7 @@ export function PlayerHudOverlay({
               className="hud-icon-btn hud-desktop-only"
               data-testid="player-skip-forward"
               aria-label="Skip forward 10 seconds"
+              disabled={transportDisabled}
               onClick={() => onSkipBy(10)}
             >
               <SkipForward10Icon size={20} />
@@ -343,6 +346,7 @@ export function PlayerHudOverlay({
                 data-testid="player-pip-button"
                 aria-label="Picture in Picture"
                 title="Picture in Picture"
+                disabled={transportDisabled}
                 onClick={onTogglePip}
               >
                 <PipIcon size={19} />

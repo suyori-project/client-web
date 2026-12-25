@@ -13,6 +13,7 @@ import type {
 } from "../api/types.ts";
 import { PlayerView } from "../components/PlayerView.tsx";
 import { PlayerHudOverlay } from "../components/player/PlayerHudOverlay.tsx";
+import * as assRenderer from "../player/assRenderer.ts";
 import * as capabilities from "../player/capabilities.ts";
 import { Html5PlaybackEngine } from "../player/engine/Html5PlaybackEngine.ts";
 import { WebGpuPlaybackEngine } from "../player/engine/WebGpuPlaybackEngine.ts";
@@ -201,7 +202,11 @@ describe("Mobile & progressive playback polish", () => {
 
     expect(playbackCss).toContain(".cinema-toast-stack");
     expect(playbackCss).toMatch(/\.cinema-toast-stack\s*\{[^}]*top:\s*calc\(88px/s);
+    expect(playbackCss).toMatch(/\.cinema-toast-stack\s*\{[^}]*display:\s*flex;/s);
+    expect(playbackCss).toMatch(/\.cinema-toast-stack\s*\{[^}]*flex-direction:\s*column;/s);
+    expect(playbackCss).toMatch(/\.cinema-toast-stack\s*\{[^}]*width:\s*max-content;/s);
     expect(modalsCss).toContain(".toast-host.toast-host-player");
+    expect(modalsCss).toMatch(/\.toast-host\s*\{[^}]*width:\s*max-content;/s);
     expect(modalsCss).toMatch(
       /\.toast-host\.toast-host-player\s*\{[^}]*top:\s*calc\(88px/s,
     );
@@ -239,7 +244,7 @@ describe("Mobile & progressive playback polish", () => {
             volume={1}
             muted={false}
             fullscreen={false}
-            pipSupported={false}
+            pipSupported={true}
             activePopover={null}
             onTogglePlay={vi.fn()}
             onSeek={onSeek}
@@ -265,6 +270,18 @@ describe("Mobile & progressive playback polish", () => {
     expect(host.querySelector(".hud-time-total")?.textContent).toBe("--:--");
     expect(
       host.querySelector<HTMLButtonElement>('[data-testid="player-play-toggle"]')
+        ?.disabled,
+    ).toBe(true);
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-skip-back"]')
+        ?.disabled,
+    ).toBe(true);
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-skip-forward"]')
+        ?.disabled,
+    ).toBe(true);
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-pip-button"]')
         ?.disabled,
     ).toBe(true);
     const timeline = host.querySelector<HTMLInputElement>(
@@ -295,6 +312,18 @@ describe("Mobile & progressive playback polish", () => {
     );
     expect(
       host.querySelector<HTMLInputElement>('[data-testid="player-timeline"]')
+        ?.disabled,
+    ).toBe(false);
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-skip-back"]')
+        ?.disabled,
+    ).toBe(false);
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-skip-forward"]')
+        ?.disabled,
+    ).toBe(false);
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-pip-button"]')
         ?.disabled,
     ).toBe(false);
   });
@@ -570,6 +599,39 @@ describe("Mobile & progressive playback polish", () => {
       "13:27 / --:--",
     );
     expect(host.querySelector('[data-testid="skip-segment"]')).toBeNull();
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-skip-back"]')
+        ?.disabled,
+    ).toBe(true);
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-skip-forward"]')
+        ?.disabled,
+    ).toBe(true);
+
+    // Pressing ArrowLeft/ArrowRight/J/L/S or double-tapping mobile edges before duration loads
+    // must be no-ops that preserve the 13:27 / --:-- resume position.
+    const prevInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    try {
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", bubbles: true }));
+        const stage = host.querySelector<HTMLElement>('[data-testid="cinema-player"]')!;
+        vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+          x: 0, y: 0, left: 0, top: 0, right: 390, bottom: 844, width: 390, height: 844, toJSON: () => ({}),
+        });
+        stage.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 40, clientY: 400 }));
+        stage.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 350, clientY: 400 }));
+      });
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: prevInnerWidth });
+    }
+    expect(host.querySelector('[data-testid="player-time"]')?.textContent).toBe(
+      "13:27 / --:--",
+    );
 
     const video = host.querySelector<HTMLVideoElement>('[data-testid="player-video"]')!;
     Object.defineProperties(video, {
@@ -882,5 +944,196 @@ describe("Mobile & progressive playback polish", () => {
     expect(
       host.querySelector('[data-testid="subtitle-error-toast"]')?.textContent,
     ).toBe("Unable to load the selected subtitle track.");
+  });
+
+  it("stacks simultaneous subtitle error and player toast cleanly inside one unified .cinema-toast-stack", async () => {
+    vi.spyOn(client.playback, "fetchSubtitle").mockRejectedValueOnce(
+      new ConnectRpcError("internal", "boom", 500),
+    );
+    vi.spyOn(client.playback, "resolvePlayback").mockResolvedValueOnce(
+      makePlayback("stack-toast", {
+        subtitles: [
+          { trackId: "sub-fail", language: "en", label: "English", format: "vtt" },
+        ],
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <PlayerView
+          client={client}
+          profileId="p1"
+          media={media}
+          episode={episode}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(
+      host.querySelector('[data-testid="subtitle-error-toast"]')?.textContent,
+    ).toBe("Unable to load the selected subtitle track.");
+
+    // Trigger a simultaneous transient player toast via 'c' shortcut while subtitleError is visible
+    // (selecting a second time keeps subtitleError? Wait: toggling off clears selectedTrack; use
+    // WatchTogether or failover toast so BOTH notices remain mounted simultaneously!).
+    const failoverPlayback = makePlayback("stack-toast-2", {
+      subtitles: [
+        { trackId: "sub-fail-2", language: "en", label: "English", format: "vtt" },
+      ],
+    });
+    vi.spyOn(client.playback, "fetchSubtitle").mockRejectedValueOnce(
+      new ConnectRpcError("internal", "boom2", 500),
+    );
+    vi.spyOn(client.playback, "reportPlaybackFailure").mockResolvedValueOnce({
+      playback: failoverPlayback,
+    });
+    const video = host.querySelector<HTMLVideoElement>('[data-testid="player-video"]')!;
+    Object.defineProperty(video, "error", {
+      configurable: true,
+      value: { code: 3, message: "decode error" },
+    });
+    await act(async () => {
+      video.dispatchEvent(new Event("error"));
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const stack = host.querySelector('[data-testid="cinema-toast-stack"]');
+    expect(stack).not.toBeNull();
+    const subToast = stack!.querySelector('[data-testid="subtitle-error-toast"]');
+    const playerToast = stack!.querySelector('[data-testid="player-toast"]');
+    expect(subToast?.textContent).toBe("Unable to load the selected subtitle track.");
+    expect(playerToast?.textContent).toBe("Switched stream");
+    expect(stack!.children).toHaveLength(2);
+  });
+
+  it("exits to clean Retry / Choose version recovery without an endless spinner when cancelling cache acquisition", async () => {
+    vi.useFakeTimers();
+    const resolveSpy = vi
+      .spyOn(client.playback, "resolvePlayback")
+      .mockResolvedValueOnce({
+        acquisitionSessionId: "acq-cancel-1",
+        cacheProgress: {
+          state: "CACHE_STATE_CACHING",
+          progressPercent: 35,
+          retryAfterSeconds: 5,
+        },
+      })
+      .mockResolvedValueOnce(makePlayback("after-cancel-retry"));
+
+    await act(async () => {
+      root.render(
+        <PlayerView
+          client={client}
+          profileId="p1"
+          media={media}
+          episode={episode}
+          initialOptionId="opt-uncached"
+          initialAcquireUncached
+        />,
+      );
+    });
+
+    const pill = host.querySelector('[data-testid="cache-progress-pill"]');
+    expect(pill).not.toBeNull();
+
+    // Clicking Cancel must clear cacheProgress AND show recovery controls with ZERO infinite spinner.
+    await act(async () => {
+      pill!.querySelector<HTMLButtonElement>("button")!.click();
+    });
+    expect(host.querySelector('[data-testid="cache-progress-pill"]')).toBeNull();
+    expect(host.querySelector('[data-testid="player-loading"]')).toBeNull();
+    const retryBtn = host.querySelector<HTMLButtonElement>('[data-testid="player-replay"]');
+    expect(retryBtn?.textContent).toBe("Retry");
+    expect(host.textContent).toContain("Choose version");
+
+    // Clicking Retry starts a fresh resolve with the remembered option/uncached preference.
+    await act(async () => {
+      retryBtn!.click();
+    });
+    expect(resolveSpy).toHaveBeenCalledTimes(2);
+    expect(resolveSpy.mock.calls[1]?.[0]).toMatchObject({
+      preferredOptionId: "opt-uncached",
+      acquireUncached: true,
+    });
+  });
+
+  it("suppresses async ASS worker onFailure fallback toast during an active stream switch", async () => {
+    let capturedOnFailure: (() => void) | undefined;
+    vi.spyOn(assRenderer, "mountAss").mockImplementation(
+      async (_target, _raw, _fonts, _signal, onFailure) => {
+        capturedOnFailure = onFailure;
+      },
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          "[Script Info]\n[Events]\nDialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,Hi",
+          { status: 200 },
+        ),
+      ),
+    );
+    const failoverDeferred = makeDeferred<{ playback: ResolvePlaybackResponse }>();
+    vi.spyOn(client.playback, "resolvePlayback").mockResolvedValueOnce(
+      makePlayback("ass-switch", {
+        subtitles: [
+          {
+            trackId: "sub-ass-1",
+            language: "en",
+            label: "English ASS",
+            format: "ass",
+            url: "https://media.example.org/media/subtitles/track.ass",
+          },
+        ],
+      }),
+    );
+    vi.spyOn(client.playback, "reportPlaybackFailure").mockReturnValueOnce(
+      failoverDeferred.promise,
+    );
+
+    await act(async () => {
+      root.render(
+        <PlayerView
+          client={client}
+          profileId="p1"
+          media={media}
+          episode={episode}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(capturedOnFailure).toBeTypeOf("function");
+
+    // Begin an active failover switch before the worker asynchronously reports failure.
+    const video = host.querySelector<HTMLVideoElement>('[data-testid="player-video"]')!;
+    Object.defineProperty(video, "error", {
+      configurable: true,
+      value: { code: 3, message: "decode error" },
+    });
+    await act(async () => {
+      video.dispatchEvent(new Event("error"));
+    });
+
+    // Stale async worker failure during active failover switch must NOT flash fallback toast!
+    await act(async () => {
+      capturedOnFailure?.();
+    });
+    expect(host.querySelector('[data-testid="subtitle-error-toast"]')).toBeNull();
+    expect(host.textContent).not.toContain("Styled subtitles unavailable");
+
+    // Clean up deferred promise so teardown completes cleanly.
+    await act(async () => {
+      failoverDeferred.resolve({ playback: makePlayback("ass-switch-2") });
+      await Promise.resolve();
+    });
   });
 });

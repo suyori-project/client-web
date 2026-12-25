@@ -74,6 +74,7 @@ export function usePlayerController({
 
   const [shaderLoading, setShaderLoading] = useState(false);
   const [localToast, setLocalToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | undefined>(undefined);
   const [assStyling, setAssStyling] = useState(true);
   const [subtitleDelay, setSubtitleDelay] = useState(0);
   const [autoNext, setAutoNext] = useState(true);
@@ -107,19 +108,21 @@ export function usePlayerController({
 
   useEffect(() => {
     engine.connect();
-    return () => engine.destroy();
+    return () => {
+      window.clearTimeout(toastTimerRef.current);
+      engine.destroy();
+    };
   }, [engine]);
 
   const showTransientToast = useCallback(
     (msg: string) => {
-      if (onToast) onToast(msg);
-      else {
-        setLocalToast(msg);
-        window.setTimeout(
-          () => setLocalToast((p) => (p === msg ? null : p)),
-          3000,
-        );
-      }
+      setLocalToast(msg);
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(
+        () => setLocalToast((p) => (p === msg ? null : p)),
+        3000,
+      );
+      onToast?.(msg);
     },
     [onToast],
   );

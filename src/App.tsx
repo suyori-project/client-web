@@ -429,7 +429,6 @@ function Viewer({
             onProgress={playback.recordProgress}
             onSelectEpisode={(ep) => void playback.startPlayback(selectedMedia, ep)}
             onBack={() => setRoute("detail")}
-            onToast={pushToast}
           />
         )}
 

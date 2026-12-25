@@ -135,18 +135,24 @@ export function PlayerView({
 
   const handleSeek = useCallback(
     (time: number) => {
+      if (ctrl.restart || !(engine.duration > 0) || (engine.kind === "webgpu" && !engine.ready)) {
+        return;
+      }
       engine.seek(time);
       revealHud();
     },
-    [engine, revealHud],
+    [engine, ctrl.restart, revealHud],
   );
 
   const handleSkipBy = useCallback(
     (delta: number) => {
+      if (ctrl.restart || !(engine.duration > 0) || (engine.kind === "webgpu" && !engine.ready)) {
+        return;
+      }
       engine.seek(engine.currentTime + delta);
       revealHud();
     },
-    [engine, revealHud],
+    [engine, ctrl.restart, revealHud],
   );
 
   const handleChangeVolume = useCallback(

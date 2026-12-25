@@ -240,7 +240,7 @@ export function useSubtitleTrack(
           /^\[Script Info\]/im.test(rawText))
       ) {
         const fallback = () => {
-          if (isStale() || createdBlobUrl) return;
+          if (isStale() || createdBlobUrl || isSwitchingRef.current?.()) return;
           setAssActive(false);
           setSubtitleError("Styled subtitles unavailable. Showing plain text.");
           native();
