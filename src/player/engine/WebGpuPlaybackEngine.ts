@@ -154,6 +154,10 @@ export class WebGpuPlaybackEngine
     this._hdrDisplaySupported = request.hdrDisplaySupported;
     this._appliedShaderPreset = request.shaderPreset;
     this._appliedHdrOutput = request.hdrOutput && request.hdrDisplaySupported;
+    this.emit("timeupdate", {
+      currentTime: this._currentTime,
+      bufferedEnd: this._bufferedEnd,
+    });
     if (this.stageEl && this.videoEl) {
       this.openSession({ ...request, volume: this._volume, muted: this._muted }, false);
     }
@@ -277,8 +281,12 @@ export class WebGpuPlaybackEngine
     const ordinal = Number(id);
     if (!player || !this._ready || this.reopening || !Number.isInteger(ordinal)) return;
     const seq = ++this.audioSwitchSeq;
+    const preSwitchStats = player.stats();
+    const preSwitchFrames = preSwitchStats?.framesPresented ?? 0;
+    const preSwitchPresentedMs = preSwitchStats?.presentedMs ?? player.presentedMs() ?? null;
     this.switchingAudio = true;
     this.tracker.rebaseInPlaceSession(this.isDocumentHidden());
+    const baselineTotalFrames = this.tracker.presentation.framesPresented;
     this.emitState();
     void player
       .setAudio(ordinal)
@@ -296,7 +304,15 @@ export class WebGpuPlaybackEngine
         this.emitState();
         this.refreshStats();
         const s = player.stats();
-        if (s) this.observePlayerStats(s);
+        const obs = s ? this.observePlayerStats(s) : null;
+        if (!this.tracker.seeking && !obs?.seekResolved) {
+          const postSwitchPresentedMs = s?.presentedMs ?? player.presentedMs() ?? null;
+          const statsChangedDuringSwitch =
+            s !== null &&
+            (s.framesPresented !== preSwitchFrames ||
+              postSwitchPresentedMs !== preSwitchPresentedMs);
+          this.syncTimeAfterReady(s, baselineTotalFrames, statsChangedDuringSwitch);
+        }
       })
       .catch((err) => {
         if (this.player !== player || this.fellBack || seq !== this.audioSwitchSeq) return;
@@ -449,10 +465,13 @@ export class WebGpuPlaybackEngine
         } else {
           this.tracker.prepareSessionBaseline(preOpenFrames, hidden);
         }
+        const baselineTotalFrames = this.tracker.presentation.framesPresented;
 
+        const wasSeekingBeforeControls = this.tracker.seeking;
         if (isReopen || wantPaused !== request.paused) {
           applyPostReopenControls(opened.player, request.paused, wantPaused, this._volume, this._muted, this._playbackRate);
         }
+        const seekResolvedDuringControls = wasSeekingBeforeControls && !this.tracker.seeking;
 
         this.emit("trackschange", { audioTracks: this._audioTracks });
         this.emitState();
@@ -460,7 +479,10 @@ export class WebGpuPlaybackEngine
         this.restartPollTimer();
         if (!soughtElsewhere) {
           const initialStats = opened.player.stats();
-          if (initialStats) this.observePlayerStats(initialStats);
+          const obs = initialStats ? this.observePlayerStats(initialStats) : null;
+          if (!this.tracker.seeking && !obs?.seekResolved && !seekResolvedDuringControls) {
+            this.syncTimeAfterReady(initialStats, baselineTotalFrames);
+          }
         }
       })
       .catch((err) => {
@@ -470,7 +492,9 @@ export class WebGpuPlaybackEngine
       });
   }
 
-  private observePlayerStats(stats: WebGpuStats): void {
+  private observePlayerStats(
+    stats: WebGpuStats,
+  ): { presented: boolean; seekResolved: boolean } {
     const update = this.tracker.observe(
       stats,
       this.player?.presentedMs() ?? null,
@@ -480,14 +504,43 @@ export class WebGpuPlaybackEngine
     if (update.diagnosticsChanged) this.emitStatsChange();
     if (update.seekResolvedSec !== null) {
       this._currentTime = update.seekResolvedSec;
+      this.updateBufferedEnd(stats);
       this.restartPollTimer();
       this.emit("timeupdate", { currentTime: this._currentTime, bufferedEnd: this._bufferedEnd });
       this.emitState();
       if (update.presented) this.emit("presentation", this.tracker.presentation);
       this.emit("seeked", { currentTime: this._currentTime, paused: this.paused, ended: this.ended });
-      return;
+      return { presented: update.presented, seekResolved: true };
     }
     if (update.presented) this.emit("presentation", this.tracker.presentation);
+    return { presented: update.presented, seekResolved: false };
+  }
+
+  private updateBufferedEnd(stats: WebGpuStats | null): void {
+    if (stats?.videoAheadMs != null && Number.isFinite(stats.videoAheadMs)) {
+      this._bufferedEnd = this._currentTime + Math.max(0, stats.videoAheadMs) / 1000;
+    }
+  }
+
+  private syncTimeAfterReady(
+    stats: WebGpuStats | null,
+    baselineTotalFrames: number,
+    allowPresentedTimeSync = true,
+  ): void {
+    const presented = this.tracker.presentation;
+    if (
+      allowPresentedTimeSync &&
+      presented.framesPresented > baselineTotalFrames &&
+      presented.presentedTimeSeconds !== null &&
+      Number.isFinite(presented.presentedTimeSeconds)
+    ) {
+      this._currentTime = presented.presentedTimeSeconds;
+    }
+    this.updateBufferedEnd(stats);
+    this.emit("timeupdate", {
+      currentTime: this._currentTime,
+      bufferedEnd: this._bufferedEnd,
+    });
   }
 
   private restartPollTimer(): void {
@@ -502,8 +555,20 @@ export class WebGpuPlaybackEngine
     if (!player || !this._ready || this.reopening || this.switchingAudio || this.fellBack) return;
     const current = player.stats();
     if (!current) return;
-    this.observePlayerStats(current);
-    if (current.videoAheadMs != null) this._bufferedEnd = this._currentTime + current.videoAheadMs / 1000;
+    const obs = this.observePlayerStats(current);
+    if (
+      !obs.seekResolved &&
+      obs.presented &&
+      this.paused &&
+      !this.tracker.seeking &&
+      this.tracker.presentation.presentedTimeSeconds !== null
+    ) {
+      this._currentTime = this.tracker.presentation.presentedTimeSeconds;
+      this.updateBufferedEnd(current);
+      this.emit("timeupdate", { currentTime: this._currentTime, bufferedEnd: this._bufferedEnd });
+    } else {
+      this.updateBufferedEnd(current);
+    }
     const stallReason = this.tracker.checkStall(current, this.paused, this.ended, this.isDocumentHidden());
     if (stallReason) { this.handleStallOrRecovery(stallReason); return; }
     this._stats = current;
