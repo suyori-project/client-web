@@ -5,6 +5,7 @@ import type { PlaybackEngine } from "../../player/engine/types.ts";
 import { connectLiveRoom } from "../../player/liveRoom.ts";
 import { XIcon } from "../../ui/Icons.tsx";
 import { CopyIcon } from "../../ui/PlayerIcons.tsx";
+import { PopoverScrollBody } from "./PopoverScrollBody.tsx";
 
 export interface WatchTogetherPopoverProps {
   open: boolean;
@@ -139,7 +140,7 @@ export function WatchTogetherPopover({
         </button>
       </div>
 
-      <div className="player-popover-body">
+      <PopoverScrollBody contentKey={room?.roomId ?? "lobby"}>
         {!room ? (
           <div className="wt-popover-stack">
             <button
@@ -232,7 +233,7 @@ export function WatchTogetherPopover({
             {status}
           </p>
         )}
-      </div>
+      </PopoverScrollBody>
     </div>
   );
 }

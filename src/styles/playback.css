@@ -58,8 +58,14 @@
   top: 0;
   left: 0;
   right: 0;
-  height: 112px;
-  background: var(--suyori-scrim-player-top);
+  height: 148px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--suyori-canvas-black) 92%, transparent) 0%,
+    color-mix(in srgb, var(--suyori-canvas-black) 78%, transparent) 34%,
+    color-mix(in srgb, var(--suyori-canvas-black) 36%, transparent) 68%,
+    transparent 100%
+  );
   pointer-events: none;
 }
 
@@ -297,9 +303,9 @@
 .cinema-gesture-backdrop img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  opacity: 0.36;
-  filter: saturate(0.85);
+  object-fit: contain;
+  opacity: 0.64;
+  filter: saturate(0.92);
 }
 
 .cinema-gesture-backdrop::after {
@@ -308,8 +314,8 @@
   inset: 0;
   background: radial-gradient(
     circle at 50% 50%,
-    color-mix(in srgb, var(--suyori-canvas-base) 22%, transparent) 0%,
-    color-mix(in srgb, var(--suyori-canvas-base) 80%, transparent) 100%
+    color-mix(in srgb, var(--suyori-canvas-black) 16%, transparent) 0%,
+    color-mix(in srgb, var(--suyori-canvas-black) 55%, transparent) 100%
   );
 }
 
@@ -421,25 +427,21 @@
 .cinema-seek-ripple-left {
   left: 0;
   background: radial-gradient(
-    circle at 20% 50%,
+    ellipse 95% 40% at 0% 50%,
     color-mix(in srgb, var(--suyori-text-primary) 20%, transparent) 0%,
-    color-mix(in srgb, var(--suyori-text-primary) 8%, transparent) 52%,
-    transparent 76%
+    color-mix(in srgb, var(--suyori-text-primary) 8%, transparent) 42%,
+    transparent 70%
   );
-  border-top-right-radius: 50% 60%;
-  border-bottom-right-radius: 50% 60%;
 }
 
 .cinema-seek-ripple-right {
   right: 0;
   background: radial-gradient(
-    circle at 80% 50%,
+    ellipse 95% 40% at 100% 50%,
     color-mix(in srgb, var(--suyori-text-primary) 20%, transparent) 0%,
-    color-mix(in srgb, var(--suyori-text-primary) 8%, transparent) 52%,
-    transparent 76%
+    color-mix(in srgb, var(--suyori-text-primary) 8%, transparent) 42%,
+    transparent 70%
   );
-  border-top-left-radius: 50% 60%;
-  border-bottom-left-radius: 50% 60%;
 }
 
 .cinema-seek-ripple-badge {

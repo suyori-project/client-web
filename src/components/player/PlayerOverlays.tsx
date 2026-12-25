@@ -206,7 +206,7 @@ export function PlayerOverlays({
     !versionsOpen &&
     !externalModalOpen;
   const gestureBackdropUrl =
-    showTapToPlay && !ready
+    showTapToPlay && (!ready || currentTime <= 0)
       ? episode?.stillUrl ||
         media.metadata?.backdropUrl ||
         media.metadata?.artwork?.[0]?.url ||
