@@ -80,6 +80,7 @@ export interface PlayerOverlaysProps {
   versionsOpen: boolean;
   externalModalOpen?: boolean;
   showStats: boolean;
+  watchTogetherDisabled?: boolean;
   onChangePlaybackRate: (rate: number) => void;
   onChangeShaderPreset?: (preset: ShaderPresetId) => void;
   onToggleHdrOutput?: (enabled: boolean) => void;
@@ -160,6 +161,7 @@ export function PlayerOverlays({
   versionsOpen,
   externalModalOpen = false,
   showStats,
+  watchTogetherDisabled = false,
   onChangePlaybackRate,
   onChangeShaderPreset,
   onToggleHdrOutput,
@@ -384,6 +386,7 @@ export function PlayerOverlays({
           subtitleDelay={subtitleDelay}
           onChangeSubtitleDelay={onChangeSubtitleDelay}
           showStats={showStats}
+          watchTogetherDisabled={watchTogetherDisabled}
           onToggleStats={onToggleStats}
           onOpenWatchTogether={onOpenWatchTogether}
           onClose={onClosePopover}

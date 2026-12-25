@@ -672,6 +672,7 @@ describe("Mobile & progressive playback polish", () => {
     ).toBe(true);
 
     // Phase 2: ResolvePlayback returns HTML5 stream; spinner stays active and HUD keeps 13:27 / --:--.
+    // Watch Together remains disabled on both desktop HUD and mobile settings menu until playable.
     await act(async () => {
       resolveDeferred.resolve(makePlayback("html5-resume"));
       await Promise.resolve();
@@ -684,7 +685,22 @@ describe("Mobile & progressive playback polish", () => {
     expect(
       host.querySelector<HTMLButtonElement>('[data-testid="player-wt-button"]')
         ?.disabled,
-    ).toBe(false);
+    ).toBe(true);
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-settings-button"]')!.click();
+    });
+    const settingsWt = host.querySelector<HTMLButtonElement>(
+      '[data-testid="settings-watch-together"]',
+    )!;
+    expect(settingsWt.disabled).toBe(true);
+    await act(async () => {
+      settingsWt.click();
+    });
+    expect(host.querySelector('[data-testid="watch-together-popover"]')).toBeNull();
+    // Close settings popover before continuing.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-settings-button"]')!.click();
+    });
     expect(
       host.querySelector<HTMLButtonElement>('[data-testid="player-skip-back"]')
         ?.disabled,
@@ -726,7 +742,8 @@ describe("Mobile & progressive playback polish", () => {
     });
     const playSpy = vi.spyOn(video, "play").mockResolvedValue();
 
-    // Phase 3: loadedmetadata sets duration -> 13:27 / 24:00, keeps spinner until canplay/playing.
+    // Phase 3: loadedmetadata sets duration -> 13:27 / 24:00, keeps spinner until canplay/playing,
+    // and enables Watch Together cleanly without any phantom popover queued from earlier taps.
     await act(async () => {
       video.dispatchEvent(new Event("loadedmetadata"));
     });
@@ -735,6 +752,11 @@ describe("Mobile & progressive playback polish", () => {
     expect(host.querySelector('[data-testid="player-time"]')?.textContent).toBe(
       "13:27 / 24:00",
     );
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-wt-button"]')
+        ?.disabled,
+    ).toBe(false);
+    expect(host.querySelector('[data-testid="watch-together-popover"]')).toBeNull();
     // Once ready with duration > 0 at 13:27 (807s inside [800, 890]), Skip Intro renders cleanly.
     expect(host.querySelector('[data-testid="skip-segment"]')?.textContent).toContain(
       "Skip Intro",
@@ -1529,8 +1551,20 @@ describe("Mobile & progressive playback polish", () => {
       host.querySelector<HTMLButtonElement>('[data-testid="player-play-toggle"]')?.disabled,
     ).toBe(true);
     expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="player-wt-button"]')?.disabled,
+    ).toBe(true);
+    expect(
       host.querySelector<HTMLInputElement>('[data-testid="player-timeline"]')?.disabled,
     ).toBe(true);
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-settings-button"]')!.click();
+    });
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="settings-watch-together"]')?.disabled,
+    ).toBe(true);
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-settings-button"]')!.click();
+    });
     playSpy.mockClear();
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
@@ -1573,5 +1607,53 @@ describe("Mobile & progressive playback polish", () => {
       await vi.advanceTimersByTimeAsync(600);
     });
     expect(host.querySelector('[data-testid="subtitle-error-toast"]')).toBeNull();
+  });
+
+  it("preserves saved resume position when initial ResolvePlayback fails and user clicks Retry", async () => {
+    const resolveSpy = vi
+      .spyOn(client.playback, "resolvePlayback")
+      .mockRejectedValueOnce(new Error("temporary upstream error"))
+      .mockResolvedValueOnce(makePlayback("retry-resume-ok"));
+
+    await act(async () => {
+      root.render(
+        <PlayerView
+          client={client}
+          profileId="p1"
+          media={media}
+          episode={episode}
+          resumePositionSeconds={807}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const retryBtn = host.querySelector<HTMLButtonElement>('[data-testid="player-replay"]');
+    expect(retryBtn?.textContent).toBe("Retry");
+
+    await act(async () => {
+      retryBtn!.click();
+      await Promise.resolve();
+    });
+    expect(resolveSpy).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[data-testid="player-time"]')?.textContent).toBe(
+      "13:27 / --:--",
+    );
+
+    const video = host.querySelector<HTMLVideoElement>('[data-testid="player-video"]')!;
+    Object.defineProperties(video, {
+      duration: { configurable: true, value: 1440 },
+      paused: { configurable: true, writable: true, value: true },
+    });
+    vi.spyOn(video, "play").mockResolvedValue();
+    await act(async () => {
+      video.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(video.currentTime).toBe(807);
+    expect(host.querySelector('[data-testid="player-time"]')?.textContent).toBe(
+      "13:27 / 24:00",
+    );
   });
 });

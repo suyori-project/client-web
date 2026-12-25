@@ -77,9 +77,14 @@
   cursor: pointer;
 }
 
-.popover-item:hover {
+.popover-item:hover:not(:disabled) {
   background: var(--suyori-surface-interactive);
   color: var(--suyori-text-primary);
+}
+
+.popover-item:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .popover-item.active {

@@ -210,10 +210,13 @@ export function PlayerView({
   const showUpNext =
     Boolean(nextEpisode && onSelectEpisode) &&
     !ctrl.upNextDismissed &&
+    !ctrl.isCaching &&
     !ctrl.restart &&
     ui.duration > 0 &&
     (inOutro ||
       (!activeSegment && ui.duration >= 60 && ui.duration - ui.currentTime <= 30));
+  const watchTogetherDisabled =
+    !room && (!ctrl.activeSessionId || ctrl.isCaching || !ctrl.canTogglePlay);
 
   const handleSelectOption = (
     option: RankedStreamOption,
@@ -277,7 +280,7 @@ export function PlayerView({
         playing={ui.playing}
         playDisabled={!ctrl.canTogglePlay}
         seekDisabled={!ctrl.canSeek}
-        watchTogetherDisabled={!ctrl.activeSessionId}
+        watchTogetherDisabled={watchTogetherDisabled}
         currentTime={ctrl.displayedTime}
         duration={ui.duration}
         bufferedEnd={ui.bufferedEnd}
@@ -302,9 +305,10 @@ export function PlayerView({
           setActivePopover(null);
           setVersionsOpen(true);
         }}
-        onTogglePopover={(pop) =>
-          setActivePopover((p) => (p === pop ? null : pop))
-        }
+        onTogglePopover={(pop) => {
+          if (pop === "watchTogether" && watchTogetherDisabled) return;
+          setActivePopover((p) => (p === pop ? null : pop));
+        }}
         onTogglePip={() => void engine.togglePip()}
         onToggleFullscreen={toggleFullscreen}
         onScrubStateChange={setScrubbing}
@@ -364,6 +368,7 @@ export function PlayerView({
         versionsOpen={versionsOpen}
         externalModalOpen={externalModalOpen}
         showStats={showStats}
+        watchTogetherDisabled={watchTogetherDisabled}
         onChangePlaybackRate={ui.setPlaybackRate}
         onChangeShaderPreset={ctrl.changeShaderPreset}
         onToggleHdrOutput={ctrl.toggleHdrOutput}
@@ -379,7 +384,9 @@ export function PlayerView({
         onCloseVersions={() => setVersionsOpen(false)}
         onSelectOption={handleSelectOption}
         onClosePopover={() => setActivePopover(null)}
-        onOpenWatchTogether={() => setActivePopover("watchTogether")}
+        onOpenWatchTogether={() => {
+          if (!watchTogetherDisabled) setActivePopover("watchTogether");
+        }}
         onToggleStats={() => setShowStats((prev) => !prev)}
         onCloseStats={() => setShowStats(false)}
         onRoomChange={handleRoomChange}

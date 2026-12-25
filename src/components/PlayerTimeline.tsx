@@ -162,7 +162,7 @@ export function PlayerTimeline({
           />
         ))}
 
-        {hover !== null && safeDuration > 0 && (
+        {hover !== null && seekable && (
           <output
             className="timeline-preview"
             data-testid="timeline-preview"

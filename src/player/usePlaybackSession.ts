@@ -504,7 +504,7 @@ export function usePlaybackSession(
             err instanceof Error && sanitizeMediaErrorMessage(err.message);
           setError(detail || "Unable to resolve playback stream.");
           setCacheProgress(null);
-          if (active !== lease) pendingResume = null;
+          if (active && active !== lease) pendingResume = null;
           if (active?.failed) {
             finish("Retry");
           } else if (!active) {
