@@ -38,6 +38,7 @@ interface PendingStart {
   paused: boolean;
   playbackRate: number;
   preferredAudioTrack?: AudioTrackPreference;
+  controlsApplied?: boolean;
 }
 
 const STARTUP_IDLE_TIMEOUT_MS = 2_500;
@@ -167,7 +168,7 @@ export class Html5PlaybackEngine
       isActive: () => this.active,
       onTimeUpdate: (currentTime, bufferedEnd) => {
         this._bufferedEnd = bufferedEnd;
-        if (this.hasUnappliedResumeStart(el) && currentTime === 0) {
+        if (this.hasUnappliedResumeStart(el) && currentTime < 1) {
           this.emit("timeupdate", {
             currentTime: this.pendingStart!.startSeconds,
             bufferedEnd,
@@ -183,6 +184,9 @@ export class Html5PlaybackEngine
       },
       onDurationChange: (dur) => {
         this._duration = dur;
+        if (this.pendingStart && this.pendingStart.startSeconds > 0 && dur > 0) {
+          this.applyPendingStart(el, dur);
+        }
         this.emit("durationchange", { duration: dur });
       },
       onWaiting: () => {
@@ -193,8 +197,16 @@ export class Html5PlaybackEngine
         this.clearStartupIdleTimer();
         this._ready = true;
         this._buffering = false;
+        if (this.pendingStart && this.pendingStart.startSeconds > 0) {
+          this.applyPendingStart(el, this.duration);
+        }
         if (!el.paused && !el.ended) this._needsUserGesture = false;
-        if (el.readyState >= 2) this._hasPresented = true;
+        if (
+          el.readyState >= 2 &&
+          (!this.pendingStart || this.pendingStart.startSeconds <= 0)
+        ) {
+          this._hasPresented = true;
+        }
         this.emitState();
       },
       onPlay: (playing) => {
@@ -209,10 +221,17 @@ export class Html5PlaybackEngine
         this._playing = true;
         this._buffering = false;
         this._needsUserGesture = false;
-        this._hasPresented = true;
-        this._framesPresented += 1;
-        this.emitState();
-        this.emit("presentation", this.presentation);
+        if (this.pendingStart && this.pendingStart.startSeconds > 0) {
+          this.applyPendingStart(el, this.duration);
+        }
+        if (!this.pendingStart || this.pendingStart.startSeconds <= 0) {
+          this._hasPresented = true;
+          this._framesPresented += 1;
+          this.emitState();
+          this.emit("presentation", this.presentation);
+        } else {
+          this.emitState();
+        }
       },
       onPause: () => {
         this._playing = false;
@@ -406,6 +425,7 @@ export class Html5PlaybackEngine
   }
 
   seek(seconds: number): void {
+    this.pendingStart = null;
     const el = this.video;
     if (!el) return;
     const max = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : this._duration;
@@ -565,6 +585,9 @@ export class Html5PlaybackEngine
             return;
           }
           this._duration = dur;
+          if (this.pendingStart && this.pendingStart.startSeconds > 0 && dur > 0) {
+            this.applyPendingStart(el, dur);
+          }
           this.emit("durationchange", { duration: dur });
         },
         onAudioTracks: (tracks) => {
@@ -598,11 +621,12 @@ export class Html5PlaybackEngine
   }
 
   private hasUnappliedResumeStart(el: HTMLVideoElement | null): boolean {
-    if (this._ready || !this.pendingStart || this.pendingStart.startSeconds <= 0) {
+    if (!this.pendingStart || this.pendingStart.startSeconds <= 0) {
       return false;
     }
     const elTime = el && Number.isFinite(el.currentTime) ? el.currentTime : 0;
-    return elTime === 0;
+    if (!this._ready) return elTime === 0;
+    return !this._hasPresented && elTime < 1;
   }
 
   private clearStartupIdleTimer(): void {
@@ -716,25 +740,36 @@ export class Html5PlaybackEngine
   private applyPendingStart(el: HTMLVideoElement, dur: number): void {
     const pending = this.pendingStart;
     if (!pending) return;
-    this.pendingStart = null;
 
-    el.playbackRate = pending.playbackRate;
-    this._playbackRate = pending.playbackRate;
+    if (!pending.controlsApplied) {
+      el.playbackRate = pending.playbackRate;
+      this._playbackRate = pending.playbackRate;
 
-    if (pending.preferredAudioTrack && this._audioTracks.length > 0) {
-      const matched = matchAudioTrack(this._audioTracks, pending.preferredAudioTrack);
-      if (matched && !matched.enabled) this.selectAudioTrack(matched.id);
+      if (pending.preferredAudioTrack && this._audioTracks.length > 0) {
+        const matched = matchAudioTrack(this._audioTracks, pending.preferredAudioTrack);
+        if (matched && !matched.enabled) this.selectAudioTrack(matched.id);
+      }
     }
 
+    let seekApplied = true;
     if (pending.startSeconds > 0) {
-      const target = dur > 0 ? Math.min(pending.startSeconds, dur) : pending.startSeconds;
+      const effectiveDur =
+        Number.isFinite(dur) && dur > 0
+          ? dur
+          : Number.isFinite(el.duration) && el.duration > 0
+            ? el.duration
+            : this._duration;
+      const target =
+        effectiveDur > 0
+          ? Math.min(pending.startSeconds, effectiveDur)
+          : pending.startSeconds;
       const alreadyNearTarget =
         this.hlsManagedMse &&
         Number.isFinite(el.currentTime) &&
         Math.abs(el.currentTime - target) <= 1.5;
       if (alreadyNearTarget) {
         this._currentTime = el.currentTime;
-      } else if (dur > 0) {
+      } else if (effectiveDur > 0) {
         el.currentTime = target;
         this._currentTime = el.currentTime;
       } else if (el.seekable && el.seekable.length > 0) {
@@ -742,17 +777,28 @@ export class Html5PlaybackEngine
         if (Number.isFinite(seekableEnd) && seekableEnd >= pending.startSeconds) {
           el.currentTime = pending.startSeconds;
           this._currentTime = el.currentTime;
+        } else {
+          seekApplied = false;
         }
+      } else {
+        seekApplied = false;
       }
     } else if (pending.startSeconds === 0 && el.currentTime !== 0) {
       el.currentTime = 0;
       this._currentTime = 0;
     }
 
-    if (pending.paused) {
-      if (!el.paused) el.pause();
-    } else if (el.paused) {
-      this.invokeElementPlay(el, this.loadSeq);
+    if (!pending.controlsApplied) {
+      pending.controlsApplied = true;
+      if (pending.paused) {
+        if (!el.paused) el.pause();
+      } else if (el.paused) {
+        this.invokeElementPlay(el, this.loadSeq);
+      }
+    }
+
+    if (seekApplied) {
+      this.pendingStart = null;
     }
   }
 

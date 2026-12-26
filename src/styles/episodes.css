@@ -10,6 +10,8 @@
 
 .episodes-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 14px;
 }
 
@@ -187,6 +189,8 @@
 
 .related-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 12px;
 }
 
@@ -202,8 +206,16 @@
   padding: 0 0 6px;
   display: flex;
   gap: 16px;
+  min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.related-rail > li {
+  flex: 0 0 280px;
+  width: 280px;
+  min-width: 0;
 }
 
 .related-rail::-webkit-scrollbar {
@@ -211,7 +223,7 @@
 }
 
 .relation-card {
-  flex: 0 0 280px;
+  width: 100%;
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr);
   align-items: center;
@@ -279,7 +291,7 @@
 }
 
 @media (max-width: 767px) {
-  .episode-grid { grid-template-columns: 1fr; gap: 8px; }
+  .episode-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .episode-card { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 6px; }
   .episode-main-btn { grid-template-columns: 120px minmax(0, 1fr); gap: 10px; }
   .episode-still { width: 120px; }

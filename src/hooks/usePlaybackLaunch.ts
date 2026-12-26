@@ -7,6 +7,7 @@ import type {
 } from "../api/types.ts";
 import type { AppRoute } from "./useAppRoutes.ts";
 import type { useMediaDetail } from "./useMediaDetail.ts";
+import { viewCache } from "../state/viewCache.ts";
 import { resolveResumeState } from "../ui/mediaHelpers.ts";
 
 function resumeKey(mediaId?: string, episodeId?: string) {
@@ -86,6 +87,16 @@ export function usePlaybackLaunch({
       const completed =
         event.durationSeconds > 0 &&
         event.positionSeconds >= event.durationSeconds * 0.95;
+      if (profileId && event.canonicalMediaId) {
+        viewCache.patchMediaResume(
+          profileId,
+          event.canonicalMediaId,
+          event.canonicalEpisodeId,
+          event.positionSeconds,
+          event.durationSeconds,
+          completed,
+        );
+      }
       setPositions((prev) => {
         const next = { ...prev };
         if (completed || event.positionSeconds <= 10) delete next[key];

@@ -4,11 +4,14 @@
   position: fixed;
   inset: 0;
   z-index: 50;
-  width: 100vw;
-  height: 100dvh;
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  max-height: 100%;
   background: var(--suyori-canvas-black);
   overflow: hidden;
   user-select: none;
+  touch-action: manipulation;
 }
 
 .cinema-player.hud-hidden {
@@ -19,7 +22,9 @@
   position: absolute;
   inset: 0;
   width: 100%;
+  max-width: 100%;
   height: 100%;
+  max-height: 100%;
   object-fit: contain;
   background: var(--suyori-canvas-black);
 }
@@ -34,10 +39,17 @@
   position: absolute;
   inset: 0;
   width: 100%;
+  max-width: 100%;
   height: 100%;
+  max-height: 100%;
   object-fit: contain;
   pointer-events: none;
   z-index: 2;
+}
+
+.webgpuPlayerCanvas {
+  max-width: 100%;
+  max-height: 100%;
 }
 
 .cinema-hud {
@@ -553,7 +565,7 @@
   z-index: 15;
   display: grid;
   gap: 14px;
-  max-width: min(90vw, 440px);
+  max-width: min(90%, 440px);
   text-align: center;
 }
 
@@ -568,7 +580,7 @@
   align-items: center;
   gap: 8px;
   width: max-content;
-  max-width: min(calc(100vw - 32px), 440px);
+  max-width: min(calc(100% - 32px), 440px);
   pointer-events: none;
 }
 

@@ -437,8 +437,17 @@ export class WebGpuPlaybackEngine
   }
 
   captureSnapshot(): PlaybackSnapshot {
+    const unpresentedStart =
+      !this._ready &&
+      !this.tracker.presentation.hasPresented &&
+      this.lastLoadRequest &&
+      this.lastLoadRequest.startSeconds > 0
+        ? this.lastLoadRequest.startSeconds
+        : null;
     return {
-      time: this.tracker.seeking ? this.tracker.seekTargetSec : this._currentTime,
+      time: this.tracker.seeking
+        ? this.tracker.seekTargetSec
+        : (unpresentedStart ?? this._currentTime),
       paused: this.reopening || !this._ready ? this.desiredPaused : this.paused,
       rate: this._playbackRate,
       volume: this._volume,
@@ -545,7 +554,14 @@ export class WebGpuPlaybackEngine
         this.triggerFallback(message || "webgpu-error");
       },
       onFallback: (reason, atMs) => {
-        if (atMs !== undefined && Number.isFinite(atMs) && atMs >= 0 && !this.tracker.seeking) {
+        if (
+          this._ready &&
+          this.tracker.presentation.hasPresented &&
+          atMs !== undefined &&
+          Number.isFinite(atMs) &&
+          atMs > 0 &&
+          !this.tracker.seeking
+        ) {
           this._currentTime = atMs / 1000;
         }
         this.triggerFallback(reason);

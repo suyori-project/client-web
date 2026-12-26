@@ -57,7 +57,11 @@ test(
     const calls = [];
     const logs = [];
     const relay = createServer((req, res) => {
-      const { range, "if-range": ifRange } = req.headers;
+      const {
+        range,
+        "if-range": ifRange,
+        "x-suyori-subtitle-progressive": progressive,
+      } = req.headers;
       const sensitive = [
         "authorization",
         "cookie",
@@ -65,7 +69,14 @@ test(
         "x-api-key",
       ].some((key) => Boolean(req.headers[key]));
       const exact = req.url === streamPath || req.url === assetPath;
-      calls.push({ exact, sensitive, method: req.method, range, ifRange });
+      calls.push({
+        exact,
+        sensitive,
+        method: req.method,
+        range,
+        ifRange,
+        progressive,
+      });
       if (!exact) return res.writeHead(403).end();
       res.setHeader("Set-Cookie", "should-not-reach-the-browser=1");
       res.setHeader("Content-Type", "video/x-matroska");
@@ -121,6 +132,7 @@ test(
         sensitive: false,
         range: "bytes=5-12",
         ifRange: undefined,
+        progressive: undefined,
       },
     ]);
 
@@ -148,11 +160,13 @@ test(
       Range: "bytes=5-12",
       Cookie: "fixture=1",
       Authorization: "Bearer fixture",
+      "X-Suyori-Subtitle-Progressive": "1",
     });
     assert.equal(asset.status, 206);
     assert.equal(asset.headers.has("set-cookie"), false);
     assert.equal(await asset.text(), "56789abc");
     assert.equal(calls.at(-1).sensitive, false);
+    assert.equal(calls.at(-1).progressive, "1");
 
     const count = calls.length;
     for (const method of ["POST", "PUT", "DELETE"]) {

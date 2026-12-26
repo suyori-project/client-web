@@ -16,6 +16,7 @@ import { UnifiedPlaybackEngine } from "../player/engine/UnifiedPlaybackEngine.ts
 import { WebGpuPlaybackEngine } from "../player/engine/WebGpuPlaybackEngine.ts";
 import { connectLiveRoom } from "../player/liveRoom.ts";
 import { fetchMediaAsset } from "../player/mediaAssets.ts";
+import { viewCache } from "../state/viewCache.ts";
 import * as webgpuLoader from "../player/webgpu/loader.ts";
 import type {
   WebGpuEmbeddedModule,
@@ -790,7 +791,7 @@ describe("Unified PlaybackEngine: state preservation, WebGPU parity & stall watc
     vi.unstubAllGlobals();
   });
 
-  it("retries transient 503 + Retry-After responses cleanly in fetchMediaAsset", async () => {
+  it("retries transient 503 + Retry-After responses cleanly in fetchMediaAsset and preserves extraHeaders", async () => {
     vi.useFakeTimers();
     const fetchMock = vi
       .fn()
@@ -801,11 +802,174 @@ describe("Unified PlaybackEngine: state preservation, WebGPU parity & stall watc
     vi.stubGlobal("fetch", fetchMock);
 
     const ac = new AbortController();
-    const pending = fetchMediaAsset("/media/subtitles/1", ac.signal);
+    const pending = fetchMediaAsset(
+      "/media/subtitles/1",
+      ac.signal,
+      undefined,
+      undefined,
+      "GET",
+      { "X-Suyori-Subtitle-Progressive": "1" },
+    );
     await vi.advanceTimersByTimeAsync(1_100);
     const res = await pending;
     expect(res.status).toBe(200);
     expect(await res.text()).toContain("WEBVTT");
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect((fetchMock.mock.calls[0]?.[1] as RequestInit)?.headers).toEqual({
+      "X-Suyori-Subtitle-Progressive": "1",
+    });
+    expect((fetchMock.mock.calls[1]?.[1] as RequestInit)?.headers).toEqual({
+      "X-Suyori-Subtitle-Progressive": "1",
+    });
+  });
+
+  it("preserves request.startSeconds when WebGPU calls onFallback(reason, 0) before first frame presentation", async () => {
+    const fake = makeFakeWebGpuModule();
+    let capturedSnapshot: { time: number } | null = null;
+    const engine = new WebGpuPlaybackEngine({
+      onFallback: (_reason, snapshot) => {
+        capturedSnapshot = snapshot;
+      },
+      loadEngineModule: async () => fake.mod,
+    });
+    const stage = document.createElement("div");
+    const video = document.createElement("video");
+    engine.bindSurface(stage, video);
+
+    // Delay open() so onFallback(reason, 0) runs pre-ready & pre-presentation.
+    const origCreate = fake.mod.createEmbeddedPlayer;
+    fake.mod.createEmbeddedPlayer = (surface, events) => {
+      const p = origCreate(surface, events);
+      p.open = async () => {
+        events.onFallback("webcodecs-unavailable", 0);
+        return { eligible: false, reason: "webcodecs-unavailable" };
+      };
+      return p;
+    };
+
+    engine.load({
+      streamUrl: "https://media.example.org/ep1.mkv",
+      container: "mkv",
+      startSeconds: 512,
+      paused: false,
+      playbackRate: 1,
+      volume: 1,
+      muted: false,
+      shaderPreset: "off",
+      hdrOutput: false,
+      hdrDisplaySupported: false,
+    });
+
+    await vi.waitFor(() => expect(capturedSnapshot).not.toBeNull());
+    expect(capturedSnapshot!.time).toBe(512);
+    engine.destroy();
+  });
+
+  it("drops mkv from directContainers on WebGPU Matroska fallback failure and preserves mid-episode resume into HLS", async () => {
+    const fake = makeFakeWebGpuModule();
+    const origCreate = fake.mod.createEmbeddedPlayer;
+    fake.mod.createEmbeddedPlayer = (surface, events) => {
+      const p = origCreate(surface, events);
+      p.open = async () => {
+        events.onFallback("firefox-webgpu-fallback", 0);
+        return { eligible: false, reason: "firefox-webgpu-fallback" };
+      };
+      return p;
+    };
+    vi.spyOn(webgpuLoader, "loadWebGpuEngine").mockResolvedValue(fake.mod);
+    const probed = await capabilities.probeBrowserCapabilities({
+      webgpuSupported: true,
+      hlsSupported: true,
+    });
+    probed.capabilities.directContainers = ["mkv", "mp4", "hls"];
+    vi.spyOn(capabilities, "probeBrowserCapabilities").mockImplementation(
+      async (overrides) => ({
+        ...structuredClone(probed),
+        capabilities: {
+          ...structuredClone(probed.capabilities),
+          ...(overrides?.webgpuSupported === false ? { webgpuSupported: false } : {}),
+        },
+      }),
+    );
+
+    // Fail MSE Matroska fetch so fallbackFromWebGpu hits .catch -> demuxFailed = true -> resolve()!
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response("bad mkv", { status: 500 })),
+    );
+
+    const resolveSpy = vi
+      .spyOn(client.playback, "resolvePlayback")
+      .mockResolvedValueOnce(makePlayback("mkv1", "mkv", []))
+      .mockResolvedValueOnce({
+        selectedOptionId: "opt-transcode",
+        primaryStream: {
+          sessionId: "sess-transcode",
+          streamUrl: "https://media.example.org/transcode/stream.mp4",
+          deliveryMode: "DELIVERY_MODE_VIDEO_TRANSCODE",
+          container: "mp4",
+          videoCodec: "h264",
+          audioCodec: "aac",
+        },
+        subtitles: [],
+      });
+
+    await act(async () => {
+      root.render(
+        <PlayerView
+          client={client}
+          profileId="p1"
+          media={media}
+          episode={episode}
+          resumePositionSeconds={425}
+        />,
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(resolveSpy).toHaveBeenCalledTimes(2);
+      expect(
+        host.querySelector('[data-testid="cinema-player"]')?.getAttribute("data-engine"),
+      ).toBe("html5");
+    });
+    const secondClientCaps = resolveSpy.mock.calls[1]?.[0]?.client;
+    expect(secondClientCaps?.directContainers).not.toContain("mkv");
+    expect(host.querySelector('[data-testid="player-time"]')?.textContent).toContain(
+      "07:05",
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it("updates viewCache mediaDetail episodeProgress and profileEntry.resume immediately via patchMediaResume", () => {
+    viewCache.clearAll();
+    viewCache.setMediaDetail("p1", "anime-1", {
+      media,
+      episodes: [episode],
+      episodeProgress: [],
+      relations: [],
+      updatedAt: 1,
+    });
+
+    viewCache.patchMediaResume("p1", "anime-1", "ep-1", 615.8, 1440, false);
+    const updated = viewCache.getMediaDetail("p1", "anime-1");
+    expect(updated?.episodeProgress).toEqual([
+      expect.objectContaining({
+        canonicalEpisodeId: "ep-1",
+        positionSeconds: 615,
+        durationSeconds: 1440,
+      }),
+    ]);
+    expect(updated?.media.profileEntry?.resume).toMatchObject({
+      canonicalEpisodeId: "ep-1",
+      positionSeconds: 615,
+      durationSeconds: 1440,
+    });
+
+    // Completed playback clears the saved resume cleanly.
+    viewCache.patchMediaResume("p1", "anime-1", "ep-1", 1400, 1440, true);
+    const cleared = viewCache.getMediaDetail("p1", "anime-1");
+    expect(cleared?.episodeProgress).toEqual([]);
+    expect(cleared?.media.profileEntry?.resume).toBeUndefined();
+    viewCache.clearAll();
   });
 });

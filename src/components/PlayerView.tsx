@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useImperativeHandle,
   useRef,
   useState,
@@ -81,6 +82,17 @@ export function PlayerView({
   const [showStats, setShowStats] = useState(false);
   const [room, setRoom] = useState<WatchTogetherRoom | undefined>();
   const [following, setFollowing] = useState(false);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.classList.add("suyori-player-open");
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+      window.scrollTo(0, 0);
+    }
+    return () => {
+      document.documentElement.classList.remove("suyori-player-open");
+    };
+  }, []);
 
   const ctrl = usePlayerController({
     client,

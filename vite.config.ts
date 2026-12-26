@@ -120,6 +120,7 @@ function mediaRelayProxy(): Plugin {
         "if-range",
         "if-none-match",
         "if-modified-since",
+        "x-suyori-subtitle-progressive",
       ]) {
         const value = req.headers[name];
         if (typeof value === "string") headers[name] = value;

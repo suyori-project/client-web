@@ -212,9 +212,10 @@ describe("WebGPU mobile unlock, PiP, in-place ASS delay, keepalive unload & back
 
   it("updates ASS subtitle delay in-place via setDelaySeconds without tearing down or remounting mountAss", async () => {
     const setDelaySeconds = vi.fn();
+    const updateTrackContent = vi.fn(async (_sub: string) => {});
     const mountSpy = vi
       .spyOn(assRenderer, "mountAss")
-      .mockResolvedValue({ setDelaySeconds });
+      .mockResolvedValue({ setDelaySeconds, updateTrackContent });
 
     const client = new SuyoriConnectClient();
     vi.spyOn(client.playback, "resolvePlayback").mockResolvedValue(makePlayback());
@@ -535,6 +536,103 @@ describe("WebGPU mobile unlock, PiP, in-place ASS delay, keepalive unload & back
     });
     expect(host.querySelector('[data-testid="player-replay"]')?.textContent).toBe(
       "Resume",
+    );
+  });
+
+  it("mounts progressive ASS immediately on X-Suyori-Subtitle-Complete: false, refreshes in-place on poll, and locks html.suyori-player-open", async () => {
+    vi.useFakeTimers();
+    const setDelaySeconds = vi.fn();
+    const updateTrackContent = vi.fn(async (_sub: string) => {});
+    const mountSpy = vi
+      .spyOn(assRenderer, "mountAss")
+      .mockResolvedValue({ setDelaySeconds, updateTrackContent });
+
+    const seenHeaders: Array<Record<string, string>> = [];
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async (_url: RequestInfo | URL, init?: RequestInit) => {
+        seenHeaders.push((init?.headers as Record<string, string>) ?? {});
+        return new Response(
+          "[Script Info]\n[Events]\nDialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,Line 1",
+          {
+            status: 200,
+            headers: { "X-Suyori-Subtitle-Complete": "false" },
+          },
+        );
+      })
+      .mockImplementationOnce(async (_url: RequestInfo | URL, init?: RequestInit) => {
+        seenHeaders.push((init?.headers as Record<string, string>) ?? {});
+        return new Response(
+          "[Script Info]\n[Events]\nDialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,Line 1\nDialogue: 0,0:00:05.00,0:00:09.00,Default,,0,0,0,,Line 2",
+          {
+            status: 200,
+            headers: { "X-Suyori-Subtitle-Complete": "true" },
+          },
+        );
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new SuyoriConnectClient();
+    const pb = makePlayback("prog-ass");
+    pb.subtitles = [
+      {
+        trackId: "sub-prog-1",
+        language: "en",
+        label: "English ASS",
+        format: "ass",
+        url: "https://media.example.org/media/assets/sub-prog.ass",
+      },
+    ];
+    vi.spyOn(client.playback, "resolvePlayback").mockResolvedValue(pb);
+    vi.spyOn(client.playback, "stopPlaybackSession").mockResolvedValue({
+      released: true,
+    });
+    vi.spyOn(client.playback, "reportPlaybackProgressKeepalive").mockResolvedValue(
+      {},
+    );
+    vi.spyOn(client.playback, "listPlaybackOptions").mockResolvedValue({
+      options: [],
+    });
+
+    await act(async () => {
+      root.render(
+        <PlayerView
+          client={client}
+          profileId="p1"
+          media={media}
+          episode={episode}
+        />,
+      );
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(document.documentElement.classList.contains("suyori-player-open")).toBe(
+      true,
+    );
+    expect(mountSpy).toHaveBeenCalledTimes(1);
+    expect(seenHeaders[0]?.["X-Suyori-Subtitle-Progressive"]).toBe("1");
+
+    // After 4s poll returns complete track -> updateTrackContent in-place, zero remounts!
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_100);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(seenHeaders[1]?.["X-Suyori-Subtitle-Progressive"]).toBe("1");
+    expect(mountSpy).toHaveBeenCalledTimes(1);
+    expect(updateTrackContent).toHaveBeenCalledTimes(1);
+    expect(updateTrackContent.mock.calls[0]?.[0]).toContain("Line 2");
+
+    // Once complete=true, polling stops cleanly.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await act(async () => root.unmount());
+    expect(document.documentElement.classList.contains("suyori-player-open")).toBe(
+      false,
     );
   });
 });

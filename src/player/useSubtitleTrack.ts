@@ -26,6 +26,10 @@ import {
 
 const SUBTITLE_RPC_MAX_RETRIES = 5;
 const SUBTITLE_ERROR_DISMISS_MS = 4_500;
+const PROGRESSIVE_SUBTITLE_HEADERS = { "X-Suyori-Subtitle-Progressive": "1" };
+const PROGRESSIVE_POLL_INTERVAL_MS = 4_000;
+const PROGRESSIVE_POLL_MAX_ATTEMPTS = 60;
+const PROGRESSIVE_POLL_MAX_CONSECUTIVE_ERRORS = 5;
 
 export function isSuppressedSubtitleError(
   err: unknown,
@@ -228,27 +232,43 @@ export function useSubtitleTrack(
       }
 
       const embedded = track instanceof EmbeddedTrack ? track : undefined;
-      const res = embedded
-        ? { payload: embedded.header, format: embedded.format }
-        : track.url
-          ? {
-              payload: new TextDecoder().decode(
-                await readAssetBytes(
-                  await fetchMediaAsset(track.url, signal),
-                  16 * 1024 * 1024,
-                ),
-              ),
-              format: track.format,
-            }
-          : await fetchSubtitleRpcWithRetry(client, profileId, track, signal);
+      let progressiveIncomplete = false;
+      let res: { payload?: string; format?: string; contentType?: string };
+      if (embedded) {
+        res = { payload: embedded.header, format: embedded.format };
+      } else if (track.url) {
+        const assetRes = await fetchMediaAsset(
+          track.url,
+          signal,
+          undefined,
+          undefined,
+          "GET",
+          PROGRESSIVE_SUBTITLE_HEADERS,
+        );
+        progressiveIncomplete =
+          assetRes.headers
+            .get("x-suyori-subtitle-complete")
+            ?.trim()
+            .toLowerCase() === "false";
+        res = {
+          payload: new TextDecoder().decode(
+            await readAssetBytes(assetRes, 16 * 1024 * 1024),
+          ),
+          format: track.format,
+        };
+      } else {
+        res = await fetchSubtitleRpcWithRetry(client, profileId, track, signal);
+      }
       if (isStale()) return;
-      const rawText = decodeSubtitlePayload(res.payload ?? "");
+      let currentRawText = decodeSubtitlePayload(res.payload ?? "");
       const format = (res.format || track.format || "").toLowerCase();
-      const native = () => {
+      let nativeActive = false;
+      const native = (overrideText?: string) => {
         if (isStale()) return;
+        nativeActive = true;
         if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
         const vtt = normalizeToWebVtt(
-          embedded?.toScript() ?? rawText,
+          embedded?.toScript() ?? overrideText ?? currentRawText,
           format,
           res.contentType,
         );
@@ -261,10 +281,11 @@ export function useSubtitleTrack(
         !preferPlainText &&
         (format === "ass" ||
           format === "ssa" ||
-          /^\[Script Info\]/im.test(rawText))
+          /^\[Script Info\]/im.test(currentRawText))
       ) {
         const fallback = () => {
           if (isStale() || createdBlobUrl || isSwitchingRef.current?.()) return;
+          assHandleRef.current = null;
           setAssActive(false);
           setSubtitleError("Styled subtitles unavailable. Showing plain text.");
           native();
@@ -277,7 +298,7 @@ export function useSubtitleTrack(
         setAssActive(true);
         const handle = await mountAss(
           assTarget,
-          rawText,
+          currentRawText,
           fonts,
           signal,
           fallback,
@@ -306,6 +327,60 @@ export function useSubtitleTrack(
             window.clearTimeout(refreshTimer);
             refreshTimer = window.setTimeout(native, 100);
           }, false);
+        }
+      }
+
+      if (progressiveIncomplete && track.url && !isStale()) {
+        let consecutiveErrors = 0;
+        for (
+          let attempt = 0;
+          attempt < PROGRESSIVE_POLL_MAX_ATTEMPTS;
+          attempt += 1
+        ) {
+          try {
+            await waitAbortable(PROGRESSIVE_POLL_INTERVAL_MS, signal);
+          } catch {
+            break;
+          }
+          if (isStale()) break;
+          try {
+            const pollRes = await fetchMediaAsset(
+              track.url,
+              signal,
+              undefined,
+              2,
+              "GET",
+              PROGRESSIVE_SUBTITLE_HEADERS,
+            );
+            if (isStale()) break;
+            const completeHeader = pollRes.headers
+              .get("x-suyori-subtitle-complete")
+              ?.trim()
+              .toLowerCase();
+            const nextBytes = await readAssetBytes(pollRes, 16 * 1024 * 1024);
+            if (isStale()) break;
+            consecutiveErrors = 0;
+            const nextText = decodeSubtitlePayload(
+              new TextDecoder().decode(nextBytes),
+            );
+            if (nextText && nextText !== currentRawText) {
+              currentRawText = nextText;
+              if (assHandleRef.current) {
+                await assHandleRef.current.updateTrackContent(nextText);
+              } else if (nativeActive) {
+                native(nextText);
+              }
+            }
+            if (completeHeader !== "false") {
+              break;
+            }
+          } catch (err) {
+            if (isStale() || isSuppressedSubtitleError(err, signal)) break;
+            consecutiveErrors += 1;
+            if (consecutiveErrors >= PROGRESSIVE_POLL_MAX_CONSECUTIVE_ERRORS) {
+              break;
+            }
+          }
         }
       }
     };
