@@ -182,7 +182,7 @@
 .popover-item-meta,
 .popover-item-state {
   font-size: 11px;
-  color: var(--suyori-text-secondary);
+  color: color-mix(in srgb, var(--suyori-text-primary) 75%, transparent);
 }
 
 .popover-divider {

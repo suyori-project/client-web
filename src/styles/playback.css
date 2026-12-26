@@ -826,4 +826,9 @@
     max-height: calc(100% - 152px) !important;
     object-fit: contain;
   }
+
+  .cinema-player[data-hud-visible="true"][data-popover-open="true"] .ass-overlay {
+    right: calc(332px + env(safe-area-inset-right, 0px)) !important;
+    width: calc(100% - 332px - env(safe-area-inset-right, 0px)) !important;
+  }
 }

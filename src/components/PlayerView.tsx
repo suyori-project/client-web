@@ -314,6 +314,7 @@ export function PlayerView({
       data-engine={ctrl.engineMode}
       data-webgpu-route={ui.route ?? ""}
       data-hud-visible={hudVisible ? "true" : "false"}
+      data-popover-open={activePopover ? "true" : "false"}
       {...stageGestureProps}
     >
       <PlayerSurface

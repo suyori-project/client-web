@@ -243,7 +243,9 @@ describe("M19 progressive subtitle convergence, PiP isolation, popover pointer c
       host.querySelector('[data-testid="player-pip-button"]'),
     ).not.toBeNull();
 
-    // Open Track Picker -> disablePictureInPicture becomes true.
+    // Open Track Picker -> disablePictureInPicture becomes true and stage marks data-popover-open="true".
+    const stage2 = host.querySelector<HTMLElement>('[data-testid="cinema-player"]')!;
+    expect(stage2.getAttribute("data-popover-open")).toBe("false");
     await act(async () => {
       host
         .querySelector<HTMLButtonElement>('[data-testid="player-tracks-button"]')!
@@ -253,8 +255,9 @@ describe("M19 progressive subtitle convergence, PiP isolation, popover pointer c
       host.querySelector('[data-testid="track-picker-popover"]'),
     ).not.toBeNull();
     expect(video2.hasAttribute("disablepictureinpicture")).toBe(true);
+    expect(stage2.getAttribute("data-popover-open")).toBe("true");
 
-    // Close Track Picker -> disablePictureInPicture returns to false.
+    // Close Track Picker -> disablePictureInPicture and data-popover-open return to false.
     await act(async () => {
       host
         .querySelector<HTMLButtonElement>('button[aria-label="Close tracks"]')!
@@ -264,6 +267,7 @@ describe("M19 progressive subtitle convergence, PiP isolation, popover pointer c
       host.querySelector('[data-testid="track-picker-popover"]'),
     ).toBeNull();
     expect(video2.hasAttribute("disablepictureinpicture")).toBe(false);
+    expect(stage2.getAttribute("data-popover-open")).toBe("false");
 
     // Open Settings popover -> true; close -> false.
     await act(async () => {
@@ -475,7 +479,7 @@ describe("M19 progressive subtitle convergence, PiP isolation, popover pointer c
       /@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)[\s\S]*?\.cinema-player\[data-hud-visible="true"\]\s+\.ass-overlay[\s\S]*?top:\s*56px\s*!important;[\s\S]*?bottom:\s*72px\s*!important;[\s\S]*?height:\s*calc\(100%\s*-\s*128px\)\s*!important;/,
     );
     expect(playbackCss).toMatch(
-      /@media\s*\(orientation:\s*landscape\)\s*and\s*\(min-height:\s*501px\)[\s\S]*?\.cinema-player\[data-hud-visible="true"\]\s+\.ass-overlay[\s\S]*?top:\s*56px\s*!important;[\s\S]*?bottom:\s*96px\s*!important;[\s\S]*?height:\s*calc\(100%\s*-\s*152px\)\s*!important;/,
+      /@media\s*\(orientation:\s*landscape\)\s*and\s*\(min-height:\s*501px\)[\s\S]*?\.cinema-player\[data-hud-visible="true"\]\s+\.ass-overlay[\s\S]*?top:\s*56px\s*!important;[\s\S]*?bottom:\s*96px\s*!important;[\s\S]*?height:\s*calc\(100%\s*-\s*152px\)\s*!important;[\s\S]*?\.cinema-player\[data-hud-visible="true"\]\[data-popover-open="true"\]\s+\.ass-overlay[\s\S]*?right:\s*calc\(332px/,
     );
     expect(host.querySelector('[data-testid="cinema-scrims"]')).not.toBeNull();
     expect(hud.querySelector(".cinema-scrim-top")).toBeNull();
