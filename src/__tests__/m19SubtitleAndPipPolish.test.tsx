@@ -471,6 +471,12 @@ describe("M19 progressive subtitle convergence, PiP isolation, popover pointer c
     expect(playbackCss).toMatch(/\.cinema-scrims\s*\{[\s\S]*?z-index:\s*2;/);
     expect(playbackCss).toMatch(/\.ass-overlay\s*\{[\s\S]*?z-index:\s*3;/);
     expect(playbackCss).toMatch(/\.cinema-hud\s*\{[\s\S]*?z-index:\s*10;/);
+    expect(playbackCss).toMatch(
+      /@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)[\s\S]*?\.cinema-player\[data-hud-visible="true"\]\s+\.ass-overlay[\s\S]*?top:\s*56px\s*!important;[\s\S]*?bottom:\s*72px\s*!important;[\s\S]*?height:\s*calc\(100%\s*-\s*128px\)\s*!important;/,
+    );
+    expect(playbackCss).toMatch(
+      /@media\s*\(orientation:\s*landscape\)\s*and\s*\(min-height:\s*501px\)[\s\S]*?\.cinema-player\[data-hud-visible="true"\]\s+\.ass-overlay[\s\S]*?top:\s*56px\s*!important;[\s\S]*?bottom:\s*96px\s*!important;[\s\S]*?height:\s*calc\(100%\s*-\s*152px\)\s*!important;/,
+    );
     expect(host.querySelector('[data-testid="cinema-scrims"]')).not.toBeNull();
     expect(hud.querySelector(".cinema-scrim-top")).toBeNull();
     expect(playbackCss).toMatch(

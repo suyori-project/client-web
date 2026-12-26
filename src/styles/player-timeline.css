@@ -388,3 +388,13 @@
     bottom: calc(112px + env(safe-area-inset-bottom, 0px));
   }
 }
+
+@media (max-height: 500px) {
+  .skip-segment-pill {
+    right: calc(16px + env(safe-area-inset-right, 0px));
+  }
+
+  .skip-segment-pill.hud-up {
+    bottom: calc(118px + env(safe-area-inset-bottom, 0px));
+  }
+}
