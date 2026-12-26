@@ -51,8 +51,10 @@
   transition: background var(--suyori-motion-fast) var(--suyori-ease);
 }
 
-.episode-card:hover {
-  background: var(--suyori-surface-elevated);
+@media (hover: hover) {
+  .episode-card:hover {
+    background: var(--suyori-surface-elevated);
+  }
 }
 
 .episode-card.next-up {
@@ -236,8 +238,10 @@
   cursor: pointer;
 }
 
-.relation-card:hover {
-  background: var(--suyori-surface-interactive);
+@media (hover: hover) {
+  .relation-card:hover {
+    background: var(--suyori-surface-interactive);
+  }
 }
 
 .relation-thumb {

@@ -125,6 +125,7 @@
   display: grid;
   gap: 1px;
   min-width: 0;
+  text-shadow: 0 1px 4px color-mix(in srgb, var(--suyori-canvas-black) 85%, transparent);
 }
 
 .cinema-hud-series {
@@ -705,22 +706,23 @@
 
 @media (max-height: 500px) {
   .cinema-scrim-top {
-    height: 72px;
+    height: 88px;
     background: linear-gradient(
       180deg,
-      color-mix(in srgb, var(--suyori-canvas-black) 72%, transparent) 0%,
-      color-mix(in srgb, var(--suyori-canvas-black) 34%, transparent) 55%,
+      color-mix(in srgb, var(--suyori-canvas-black) 92%, transparent) 0%,
+      color-mix(in srgb, var(--suyori-canvas-black) 78%, transparent) 48%,
+      color-mix(in srgb, var(--suyori-canvas-black) 38%, transparent) 78%,
       transparent 100%
     );
   }
 
   .cinema-scrim-bottom {
-    height: 84px;
+    height: 98px;
     background: linear-gradient(
-      180deg,
-      transparent 0%,
-      color-mix(in srgb, var(--suyori-canvas-black) 38%, transparent) 45%,
-      color-mix(in srgb, var(--suyori-canvas-black) 76%, transparent) 100%
+      0deg,
+      color-mix(in srgb, var(--suyori-canvas-black) 90%, transparent) 0%,
+      color-mix(in srgb, var(--suyori-canvas-black) 64%, transparent) 52%,
+      transparent 100%
     );
   }
 
@@ -730,18 +732,37 @@
   }
 
   .cinema-hud-top-right {
-    gap: 4px;
+    gap: 6px;
+  }
+
+  .cinema-hud-top-right .hud-icon-btn {
+    background: var(--suyori-surface-frosted);
+    border: 1px solid var(--suyori-border-subtle);
+    backdrop-filter: blur(var(--suyori-blur-frosted));
+    -webkit-backdrop-filter: blur(var(--suyori-blur-frosted));
+  }
+
+  .cinema-hud-top-right .hud-icon-btn:hover:not(:disabled),
+  .cinema-hud-top-right .hud-icon-btn.active {
+    background: var(--suyori-surface-interactive-hover);
+    border-color: var(--suyori-border-default);
+  }
+
+  @supports not (backdrop-filter: blur(1px)) {
+    .cinema-hud-top-right .hud-icon-btn {
+      background: var(--suyori-surface-frosted-solid);
+    }
   }
 
   .cinema-hud-bottom {
     gap: 0;
-    padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(4px + env(safe-area-inset-bottom, 0px));
   }
 
   .cinema-player[data-hud-visible="true"] .ass-overlay {
     bottom: auto;
-    height: calc(100% - 78px) !important;
-    max-height: calc(100% - 78px);
+    height: calc(100% - 94px) !important;
+    max-height: calc(100% - 94px);
   }
 
   .cinema-center-transport {

@@ -389,12 +389,19 @@
   }
 }
 
-@media (pointer: coarse), (max-width: 767px) {
+@media (pointer: coarse), (hover: none), (max-width: 767px), (max-height: 500px) {
   .player-popover-tab,
   .popover-item,
   .popover-toggle-row,
+  .popover-stepper-row,
   .speed-pill,
-  .stepper-btn {
+  .stepper-btn,
+  .stepper-value {
+    min-height: var(--suyori-min-touch);
+  }
+
+  .player-popover-header .hud-icon-btn-sm {
+    min-width: var(--suyori-min-touch);
     min-height: var(--suyori-min-touch);
   }
 
@@ -425,21 +432,14 @@
     bottom: auto;
     width: min(320px, calc(100% - 28px));
     max-height: calc(
-      100% - 140px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
+      100% - 156px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
     );
   }
 
   .player-popover-header {
     padding: 2px 6px 2px 12px;
-    min-height: 40px;
+    min-height: var(--suyori-min-touch);
     border-bottom: 1px solid var(--suyori-border-subtle);
-  }
-
-  .player-popover-header .hud-icon-btn-sm {
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-    min-height: 36px;
   }
 
   .player-popover-body {
@@ -452,21 +452,7 @@
   }
 
   .speed-grid {
-    grid-template-columns: repeat(6, 1fr);
-    gap: 3px;
-  }
-
-  .speed-pill {
-    min-height: 34px;
-    height: 34px;
-    font-size: 11px;
-  }
-
-  .popover-toggle-row,
-  .popover-stepper-row,
-  .popover-item {
-    min-height: 34px;
-    padding-top: 2px;
-    padding-bottom: 2px;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
   }
 }

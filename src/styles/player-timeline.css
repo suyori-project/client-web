@@ -42,7 +42,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  z-index: 2;
+  z-index: 1;
   border-radius: var(--suyori-radius-full);
   background: var(--suyori-player-skip-segment);
   opacity: 0.92;
@@ -57,7 +57,7 @@
   top: 0;
   bottom: 0;
   left: 0;
-  z-index: 1;
+  z-index: 2;
   border-radius: var(--suyori-radius-full);
   background: var(--suyori-player-progress-fill);
 }
@@ -386,11 +386,5 @@
   .up-next-dismiss {
     min-width: var(--suyori-min-touch);
     min-height: var(--suyori-min-touch);
-  }
-}
-
-@media (max-height: 500px) {
-  .timeline-rail {
-    height: 26px;
   }
 }
