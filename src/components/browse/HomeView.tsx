@@ -145,6 +145,16 @@ export function HomeView({
   };
 
   useEffect(() => {
+    return viewCache.subscribe((changedProfileId) => {
+      if (changedProfileId !== profileId) return;
+      const latest = viewCache.getContinueWatching(profileId, placement.domain);
+      if (latest !== undefined) {
+        setContinueItems((prev) => (prev === latest ? prev : latest));
+      }
+    });
+  }, [profileId, placement.domain]);
+
+  useEffect(() => {
     const controller = new AbortController();
     const existing = viewCache.getContinueWatching(profileId, placement.domain);
     if (existing !== undefined) {

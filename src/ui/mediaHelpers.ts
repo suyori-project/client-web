@@ -255,6 +255,20 @@ export function humanizePluginId(
     .join(" ");
 }
 
+export function isRegularEpisode(ep: EpisodeMetadata): boolean {
+  const kind = ep.episodeRef?.kind;
+  if (
+    kind &&
+    kind !== "EPISODE_KIND_UNSPECIFIED" &&
+    kind !== "EPISODE_KIND_REGULAR"
+  ) {
+    return false;
+  }
+  if (ep.episodeRef?.seasonNumber === 0) return false;
+  if (ep.episodeRef?.episodeNumber === 0) return false;
+  return true;
+}
+
 export function isEpisodeWatched(
   ep: EpisodeMetadata,
   entry?: LibraryEntry,
@@ -263,12 +277,17 @@ export function isEpisodeWatched(
   const id = ep.episodeRef?.canonicalEpisodeId;
   if (id && entry?.watchedEpisodeIds?.includes(id)) return true;
   if (
-    !entry?.watchedEpisodeIds?.length &&
     typeof entry?.progressCount === "number" &&
     entry.progressCount > 0 &&
-    canonicalIndex !== undefined
+    isRegularEpisode(ep)
   ) {
-    return canonicalIndex < entry.progressCount;
+    const epNum = ep.episodeRef?.episodeNumber;
+    if (typeof epNum === "number") {
+      return epNum > 0 && epNum <= entry.progressCount;
+    }
+    if (canonicalIndex !== undefined) {
+      return canonicalIndex < entry.progressCount;
+    }
   }
   return false;
 }

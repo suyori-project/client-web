@@ -1,6 +1,10 @@
 import type { ChapterMark, SubtitleTrack } from "../../api/types.ts";
 import type { BrowserAudioTrack } from "../../components/player/TrackPickerPopover.tsx";
-import { loadShaderPassSources } from "../webgpu/loader.ts";
+import {
+  isPermanentWebGpuRuntimeError,
+  loadShaderPassSources,
+  markWebGpuRuntimeIncompatible,
+} from "../webgpu/loader.ts";
 import type {
   ShaderPresetId,
   WebGpuEmbeddedModule,
@@ -739,6 +743,9 @@ export class WebGpuPlaybackEngine
     if (isWebGpuAudioGestureReason(reason)) {
       this.enterNeedsUserGesture();
       return;
+    }
+    if (isPermanentWebGpuRuntimeError(reason)) {
+      markWebGpuRuntimeIncompatible(reason);
     }
     this.fellBack = true;
     const snapshot = this.captureSnapshot();

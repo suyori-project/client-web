@@ -217,6 +217,27 @@ export function useDiscovery(
   );
 
   useEffect(() => {
+    if (search) return;
+    return viewCache.subscribe((changedProfileId) => {
+      if (changedProfileId !== profileId) return;
+      const cached = viewCache.getLayout(profileId, placementId);
+      if (!cached) return;
+      setResults((prev) =>
+        prev.shelves === cached.shelves &&
+        prev.items === cached.items &&
+        prev.next === cached.next
+          ? prev
+          : {
+              ...prev,
+              shelves: cached.shelves,
+              items: cached.items,
+              next: cached.next,
+            },
+      );
+    });
+  }, [profileId, placementId, search]);
+
+  useEffect(() => {
     const hasWarmCache =
       deferRefresh && !search && Boolean(viewCache.getLayout(profileId, placementId));
     if (hasWarmCache) {
