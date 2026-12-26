@@ -27,7 +27,9 @@ import {
 const SUBTITLE_RPC_MAX_RETRIES = 5;
 const SUBTITLE_ERROR_DISMISS_MS = 4_500;
 const PROGRESSIVE_SUBTITLE_HEADERS = { "X-Suyori-Subtitle-Progressive": "1" };
-const PROGRESSIVE_POLL_INTERVAL_MS = 4_000;
+const PROGRESSIVE_POLL_INITIAL_INTERVAL_MS = 1_000;
+const PROGRESSIVE_POLL_INITIAL_COUNT = 5;
+const PROGRESSIVE_POLL_STEADY_INTERVAL_MS = 2_500;
 const PROGRESSIVE_POLL_MAX_ATTEMPTS = 60;
 const PROGRESSIVE_POLL_MAX_CONSECUTIVE_ERRORS = 5;
 
@@ -337,8 +339,12 @@ export function useSubtitleTrack(
           attempt < PROGRESSIVE_POLL_MAX_ATTEMPTS;
           attempt += 1
         ) {
+          const intervalMs =
+            attempt < PROGRESSIVE_POLL_INITIAL_COUNT
+              ? PROGRESSIVE_POLL_INITIAL_INTERVAL_MS
+              : PROGRESSIVE_POLL_STEADY_INTERVAL_MS;
           try {
-            await waitAbortable(PROGRESSIVE_POLL_INTERVAL_MS, signal);
+            await waitAbortable(intervalMs, signal);
           } catch {
             break;
           }

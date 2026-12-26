@@ -126,6 +126,8 @@ export function WatchTogetherPopover({
       role="dialog"
       aria-label="Watch Together"
       data-testid="watch-together-popover"
+      onPointerDown={(e) => e.stopPropagation()}
+      onPointerUp={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="player-popover-header">

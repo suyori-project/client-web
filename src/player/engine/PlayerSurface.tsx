@@ -11,6 +11,7 @@ export interface PlayerSurfaceProps {
   restart: string | null;
   subtitleBlobUrl: string | null;
   selectedTrack?: SubtitleTrack;
+  disablePictureInPicture?: boolean;
 }
 
 /**
@@ -26,6 +27,7 @@ export function PlayerSurface({
   restart,
   subtitleBlobUrl,
   selectedTrack,
+  disablePictureInPicture = false,
 }: PlayerSurfaceProps) {
   const isWebGpuMode = engineMode === "webgpu" && Boolean(streamUrl) && !restart;
   const bindDirectSrc = shouldBindDirectHtml5Src(container, streamUrl);
@@ -40,6 +42,7 @@ export function PlayerSurface({
       src={html5Src}
       preload="auto"
       crossOrigin="anonymous"
+      disablePictureInPicture={disablePictureInPicture}
       hidden={Boolean(restart) && !isWebGpuMode}
       style={isWebGpuMode ? { visibility: "hidden" } : undefined}
       playsInline

@@ -77,6 +77,7 @@ export interface PlayerHudOverlayProps {
   playback: ResolvePlaybackResponse | null;
   visible: boolean;
   playing: boolean;
+  suppressBottomPlay?: boolean;
   playDisabled?: boolean;
   seekDisabled?: boolean;
   watchTogetherDisabled?: boolean;
@@ -113,6 +114,7 @@ export function PlayerHudOverlay({
   playback,
   visible,
   playing,
+  suppressBottomPlay = false,
   playDisabled = false,
   seekDisabled,
   watchTogetherDisabled = false,
@@ -213,17 +215,24 @@ export function PlayerHudOverlay({
   );
 
   return (
+    <>
       <div
-        className={`cinema-hud${visible ? " visible" : ""}`}
+        className={`cinema-scrims${visible ? " visible" : ""}`}
+        data-testid="cinema-scrims"
+        aria-hidden="true"
+      >
+        <div className="cinema-scrim-top" />
+        <div className="cinema-scrim-bottom" />
+      </div>
+
+      <div
+        className={`cinema-hud${visible ? " visible" : ""}${suppressBottomPlay ? " suppress-bottom-play" : ""}`}
         data-testid="cinema-hud"
         data-hud-visible={visible ? "true" : "false"}
         onPointerMove={(e) => {
           if (e.pointerType !== "touch") onInteract();
         }}
       >
-        <div className="cinema-scrim-top" aria-hidden="true" />
-        <div className="cinema-scrim-bottom" aria-hidden="true" />
-
         <header
           className="cinema-hud-top"
           onPointerDown={(e) => e.stopPropagation()}
@@ -440,6 +449,7 @@ export function PlayerHudOverlay({
         </div>
       </div>
     </div>
+    </>
   );
 }
 
