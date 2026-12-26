@@ -97,11 +97,13 @@ export function TrackPickerPopover({
             </button>
             {subtitles.map((track) => {
               const active = track.trackId === selectedSubtitleId;
+              const displayLabel = track.label || track.language || "Subtitle";
+              const hasSdhInLabel = /\((?:cc|sdh)\)|\bsdh\b/i.test(displayLabel);
               const tags = [
                 track.language?.toUpperCase(),
                 (track.format || "text").toUpperCase(),
                 track.forced ? "Forced" : "",
-                track.hearingImpaired ? "HI" : "",
+                track.hearingImpaired && !hasSdhInLabel ? "SDH" : "",
               ]
                 .filter(Boolean)
                 .join(" · ");
@@ -114,7 +116,7 @@ export function TrackPickerPopover({
                   onClick={() => onSelectSubtitle(track.trackId)}
                 >
                   <span className="popover-item-stack">
-                    <span>{track.label || track.language || "Subtitle"}</span>
+                    <span>{displayLabel}</span>
                     {tags && <span className="popover-item-meta">{tags}</span>}
                   </span>
                   {active && <CheckIcon size={15} />}

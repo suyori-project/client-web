@@ -467,11 +467,64 @@ describe("M19 progressive subtitle convergence, PiP isolation, popover pointer c
       "utf8",
     );
     expect(playbackCss).toContain(".cinema-hud.suppress-bottom-play .hud-play-btn");
+    expect(playbackCss).not.toContain("height: calc(100% - 94px)");
+    expect(playbackCss).toMatch(/\.cinema-scrims\s*\{[\s\S]*?z-index:\s*2;/);
+    expect(playbackCss).toMatch(/\.ass-overlay\s*\{[\s\S]*?z-index:\s*3;/);
+    expect(playbackCss).toMatch(/\.cinema-hud\s*\{[\s\S]*?z-index:\s*10;/);
+    expect(host.querySelector('[data-testid="cinema-scrims"]')).not.toBeNull();
+    expect(hud.querySelector(".cinema-scrim-top")).toBeNull();
     expect(playbackCss).toMatch(
       /@media\s*\(max-height:\s*500px\)[\s\S]*\.hud-back-btn,\s*\n\s*\.cinema-hud-top-right\s+\.hud-icon-btn\s*\{[\s\S]*backdrop-filter:\s*blur\(var\(--suyori-blur-frosted\)\);/,
     );
     expect(timelineCss).toMatch(
       /@media\s*\(max-width:\s*767px\),\s*\(hover:\s*none\),\s*\(pointer:\s*coarse\)[\s\S]*?\.up-next-dismiss\s*\{[\s\S]*?min-width:\s*var\(--suyori-min-touch\);[\s\S]*?min-height:\s*var\(--suyori-min-touch\);/,
     );
+  });
+
+  it("renders SDH instead of HI in TrackPickerPopover and omits duplicate SDH when label already mentions (CC) or SDH", async () => {
+    await act(async () => {
+      root.render(
+        <TrackPickerPopover
+          subtitles={[
+            {
+              trackId: "s1",
+              language: "en",
+              label: "English",
+              format: "ass",
+              hearingImpaired: true,
+            },
+            {
+              trackId: "s2",
+              language: "ja",
+              label: "Japanese (CC)",
+              format: "vtt",
+              hearingImpaired: true,
+            },
+            {
+              trackId: "s3",
+              language: "en",
+              label: "English SDH",
+              format: "srt",
+              hearingImpaired: true,
+            },
+          ]}
+          selectedSubtitleId="s1"
+          onSelectSubtitle={vi.fn()}
+          assStyling
+          onToggleAssStyling={vi.fn()}
+          subtitleDelay={0}
+          onChangeSubtitleDelay={vi.fn()}
+          audioTracks={[]}
+          onSelectAudioTrack={vi.fn()}
+          onOpenVersions={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+    });
+
+    const metas = Array.from(
+      host.querySelectorAll('[data-testid="subtitle-option-item"] .popover-item-meta'),
+    ).map((el) => el.textContent);
+    expect(metas).toEqual(["EN · ASS · SDH", "JA · VTT", "EN · SRT"]);
   });
 });
