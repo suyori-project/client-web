@@ -106,9 +106,9 @@
 
 @media (max-width: 767px) {
   .stats-popover {
-    top: 72px;
-    left: 14px;
-    right: 14px;
+    top: calc(72px + env(safe-area-inset-top, 0px));
+    left: calc(14px + env(safe-area-inset-left, 0px));
+    right: calc(14px + env(safe-area-inset-right, 0px));
     width: auto;
   }
 }

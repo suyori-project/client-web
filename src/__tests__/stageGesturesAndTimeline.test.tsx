@@ -432,4 +432,75 @@ describe("Touch-first stage gestures, scrub-and-commit timeline, rate-adjusted E
       "Ends at 12:30",
     );
   });
+
+  it("sets has-center-transport only while mobile center transport is rendered so bottom Play/Pause stays accessible when suppressed", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: query.includes("pointer: coarse"),
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    await act(async () => {
+      root.render(
+        <PlayerView
+          client={client}
+          profileId="p1"
+          media={media}
+          episode={episode}
+        />,
+      );
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    const stage = host.querySelector<HTMLElement>('[data-testid="cinema-player"]')!;
+    const video = host.querySelector<HTMLVideoElement>('[data-testid="player-video"]')!;
+    Object.defineProperties(video, {
+      duration: { configurable: true, value: 1426 },
+      paused: { configurable: true, writable: true, value: false },
+    });
+
+    await act(async () => {
+      video.dispatchEvent(new Event("loadedmetadata"));
+      video.currentTime = 120;
+      video.dispatchEvent(new Event("timeupdate"));
+      video.dispatchEvent(new Event("playing"));
+    });
+
+    // When mobile center transport is shown, has-center-transport is set and -10s / Pause / +10s are rendered.
+    expect(stage.classList.contains("pointer-coarse")).toBe(true);
+    expect(stage.classList.contains("has-center-transport")).toBe(true);
+    expect(host.querySelector('[data-testid="mobile-center-transport"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="mobile-skip-back"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="mobile-play-toggle"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="mobile-skip-forward"]')).not.toBeNull();
+
+    // Opening a popover suppresses center transport -> has-center-transport is removed so bottom Play/Pause stays accessible!
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-settings-button"]')!.click();
+    });
+    expect(host.querySelector('[data-testid="mobile-center-transport"]')).toBeNull();
+    expect(stage.classList.contains("has-center-transport")).toBe(false);
+    expect(host.querySelector('[data-testid="player-play-toggle"]')).not.toBeNull();
+
+    // Closing popover restores center transport, and waiting/buffering removes has-center-transport again.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="player-settings-button"]')!.click();
+    });
+    expect(stage.classList.contains("has-center-transport")).toBe(true);
+
+    await act(async () => {
+      video.dispatchEvent(new Event("waiting"));
+    });
+    expect(host.querySelector('[data-testid="mobile-center-transport"]')).toBeNull();
+    expect(stage.classList.contains("has-center-transport")).toBe(false);
+    expect(host.querySelector('[data-testid="player-play-toggle"]')).not.toBeNull();
+  });
 });

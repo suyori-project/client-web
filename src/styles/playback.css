@@ -385,6 +385,18 @@
   justify-content: center;
   gap: 32px;
   pointer-events: auto;
+  opacity: 1;
+  transition: opacity var(--suyori-motion-normal) var(--suyori-ease);
+  animation: suyori-center-transport-in var(--suyori-motion-normal) var(--suyori-ease) both;
+}
+
+@keyframes suyori-center-transport-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .mobile-transport-btn {
@@ -618,7 +630,8 @@
   }
 
   .cinema-seek-ripple,
-  .cinema-center-pulse {
+  .cinema-center-pulse,
+  .cinema-center-transport {
     animation: none;
   }
 }
@@ -680,7 +693,7 @@
   }
 }
 
-.cinema-player.pointer-coarse .hud-play-btn {
+.cinema-player.has-center-transport .hud-play-btn {
   display: none;
 }
 

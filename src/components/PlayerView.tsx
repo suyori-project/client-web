@@ -303,7 +303,7 @@ export function PlayerView({
   return (
     <section
       ref={bindStage}
-      className={`cinema-player${!hudVisible && ui.playing ? " hud-hidden" : ""}${coarsePointer ? " pointer-coarse" : ""}`}
+      className={`cinema-player${!hudVisible && ui.playing ? " hud-hidden" : ""}${coarsePointer ? " pointer-coarse" : ""}${showMobileTransport ? " has-center-transport" : ""}`}
       aria-label="Cinema player"
       data-testid="cinema-player"
       data-engine={ctrl.engineMode}

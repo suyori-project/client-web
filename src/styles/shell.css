@@ -206,7 +206,7 @@ html.suyori-player-open .app-shell,
   background:
     radial-gradient(
       640px 420px at 50% 0%,
-      rgba(56, 189, 248, 0.07),
+      color-mix(in srgb, var(--suyori-brand-accent) 7%, transparent),
       transparent 70%
     ),
     var(--suyori-canvas-base);
