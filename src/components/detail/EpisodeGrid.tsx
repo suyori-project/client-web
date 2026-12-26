@@ -21,6 +21,7 @@ export interface EpisodeGridProps {
   episodes: EpisodeMetadata[];
   entry?: LibraryEntry;
   onPlayEpisode: (episode: EpisodeMetadata) => void;
+  onPrewarmEpisode?: (episode: EpisodeMetadata) => void;
   onOpenVersions: (episode: EpisodeMetadata) => void;
   onToggleWatched: (episode: EpisodeMetadata, watched: boolean) => void;
 }
@@ -30,6 +31,7 @@ export function EpisodeGrid({
   episodes,
   entry,
   onPlayEpisode,
+  onPrewarmEpisode,
   onOpenVersions,
   onToggleWatched,
 }: EpisodeGridProps) {
@@ -189,6 +191,8 @@ export function EpisodeGrid({
               <button
                 type="button"
                 className="episode-main-btn"
+                onPointerEnter={() => onPrewarmEpisode?.(ep)}
+                onFocus={() => onPrewarmEpisode?.(ep)}
                 onClick={() => onPlayEpisode(ep)}
               >
                 <div className="episode-still">

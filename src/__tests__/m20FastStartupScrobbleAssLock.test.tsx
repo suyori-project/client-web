@@ -376,7 +376,7 @@ describe("M20: WGSL texture_external probe, discovery prewarm, tracker-synced ep
   });
 
   describe("2. Title Details debounced read-only discovery prewarm", () => {
-    it("debounces 300ms, dedupes within 2-minute TTL, aborts on unmount, and ignores errors silently", async () => {
+    it("debounces 300ms, dedupes within 2-minute TTL, preserves dispatched RPC across unmount, cancels pending debounce on early unmount, and ignores errors silently", async () => {
       vi.useFakeTimers();
       const client = new SuyoriConnectClient({
         fetchImpl: vi.fn(async () => Response.json({ conflicts: [] })),
@@ -445,9 +445,10 @@ describe("M20: WGSL texture_external probe, discovery prewarm, tracker-synced ep
         expect.any(AbortSignal),
       );
 
-      // Unmounting while revisiting within the 2-minute TTL does NOT re-request.
+      // Unmounting after dispatch preserves the in-flight RPC so Core's cache/singleflight
+      // warms, and revisiting within the 2-minute TTL does NOT re-request.
       await act(async () => root.render(null));
-      expect(signals[0]?.aborted).toBe(true);
+      expect(signals[0]?.aborted).toBe(false);
       await renderDetail("ready", episodes[0]);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(DISCOVERY_PREWARM_DEBOUNCE_MS + 50);
@@ -467,7 +468,7 @@ describe("M20: WGSL texture_external probe, discovery prewarm, tracker-synced ep
       expect(listSpy).toHaveBeenCalledTimes(2);
       expect(host.querySelector('[role="alert"]')).toBeNull();
 
-      // Unmounting before 300ms cancels the debounce cleanly.
+      // Unmounting before 300ms cancels the debounce cleanly (0 extra RPC calls).
       resetDiscoveryPrewarmCache();
       await act(async () => root.render(null));
       await renderDetail("ready", episodes[0]);
@@ -478,6 +479,7 @@ describe("M20: WGSL texture_external probe, discovery prewarm, tracker-synced ep
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500);
       });
+      expect(listSpy).toHaveBeenCalledTimes(2);
       // Standalone movie prewarms with canonicalEpisodeId: undefined.
       resetDiscoveryPrewarmCache();
       const movieMedia: CanonicalMedia = {

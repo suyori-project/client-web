@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   makeIdempotencyKey,
   type SuyoriConnectClient,
@@ -10,7 +10,10 @@ import type {
   LibraryEntry,
 } from "../../api/types.ts";
 import { useDelayedBusy } from "../../hooks/useDelayedBusy.ts";
-import { useDiscoveryPrewarm } from "../../hooks/useDiscoveryPrewarm.ts";
+import {
+  prewarmPlaybackOptions,
+  useDiscoveryPrewarm,
+} from "../../hooks/useDiscoveryPrewarm.ts";
 import { pickInitialEpisode } from "../../hooks/useMediaDetail.ts";
 import { useSyncConflicts } from "../../hooks/useSyncConflicts.ts";
 import { BadgePill } from "../../ui/ActionPill.tsx";
@@ -145,6 +148,29 @@ export const TitleDetailsView = memo(function TitleDetailsView({
       Boolean(canonicalMediaId) &&
       (isMovie || Boolean(prewarmEpisodeId)),
   });
+
+  const handlePrewarmPrimary = useCallback(() => {
+    if (status !== "ready" || !canonicalMediaId) return;
+    if (!isMovie && !prewarmEpisodeId) return;
+    prewarmPlaybackOptions(client, {
+      profileId,
+      canonicalMediaId,
+      canonicalEpisodeId: prewarmEpisodeId,
+    });
+  }, [client, profileId, canonicalMediaId, isMovie, prewarmEpisodeId, status]);
+
+  const handlePrewarmEpisode = useCallback(
+    (ep: EpisodeMetadata) => {
+      const epId = ep.episodeRef?.canonicalEpisodeId;
+      if (!canonicalMediaId || !epId) return;
+      prewarmPlaybackOptions(client, {
+        profileId,
+        canonicalMediaId,
+        canonicalEpisodeId: epId,
+      });
+    },
+    [client, profileId, canonicalMediaId],
+  );
 
   const progress = entry?.progressCount ?? 0;
   const hasWatchHistory =
@@ -296,6 +322,8 @@ export const TitleDetailsView = memo(function TitleDetailsView({
                   type="button"
                   className="action-pill action-pill-primary"
                   data-testid="detail-play-button"
+                  onPointerEnter={handlePrewarmPrimary}
+                  onFocus={handlePrewarmPrimary}
                   onClick={() => onPlay(nextEpisode)}
                 >
                   <PlayIcon size={16} />
@@ -307,6 +335,8 @@ export const TitleDetailsView = memo(function TitleDetailsView({
                     type="button"
                     className="action-pill action-pill-primary action-pill-split-main"
                     data-testid="detail-play-button"
+                    onPointerEnter={handlePrewarmPrimary}
+                    onFocus={handlePrewarmPrimary}
                     onClick={() => onPlay(nextEpisode)}
                   >
                     <PlayIcon size={16} />
@@ -319,6 +349,8 @@ export const TitleDetailsView = memo(function TitleDetailsView({
                     data-testid="detail-versions-chevron"
                     aria-label="Choose version"
                     title="Choose version"
+                    onPointerEnter={handlePrewarmPrimary}
+                    onFocus={handlePrewarmPrimary}
                     onClick={() => onOpenVersions(nextEpisode)}
                   >
                     <ChevronDownIcon size={16} />
@@ -388,6 +420,7 @@ export const TitleDetailsView = memo(function TitleDetailsView({
           episodes={episodes}
           entry={entry}
           onPlayEpisode={(ep) => onPlay(ep)}
+          onPrewarmEpisode={handlePrewarmEpisode}
           onOpenVersions={(ep) => onOpenVersions(ep)}
           onToggleWatched={(ep, watched) => void handleToggleWatched(ep, watched)}
         />

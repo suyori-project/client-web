@@ -17,6 +17,7 @@ import type {
 } from "../api/types.ts";
 import { useFullscreen, useHudVisibility } from "../hooks/usePlayerControls.ts";
 import { usePlayerHotkeys } from "../hooks/usePlayerHotkeys.ts";
+import { preloadHlsModule } from "../player/engine/hlsAdapter.ts";
 import { PlayerSurface } from "../player/engine/PlayerSurface.tsx";
 import { useMediaSession } from "../player/useMediaSession.ts";
 import { usePlayerController } from "../player/usePlayerController.ts";
@@ -84,6 +85,7 @@ export function PlayerView({
   const [following, setFollowing] = useState(false);
 
   useEffect(() => {
+    void preloadHlsModule();
     if (typeof document === "undefined") return;
     document.documentElement.classList.add("suyori-player-open");
     if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
