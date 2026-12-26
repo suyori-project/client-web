@@ -11,6 +11,8 @@ import type {
 } from "../api/types.ts";
 import { PlayerView } from "../components/PlayerView.tsx";
 import * as capabilities from "../player/capabilities.ts";
+import type { HlsConstructorLike } from "../player/engine/hlsAdapter.ts";
+import { UnifiedPlaybackEngine } from "../player/engine/UnifiedPlaybackEngine.ts";
 import { WebGpuPlaybackEngine } from "../player/engine/WebGpuPlaybackEngine.ts";
 import { connectLiveRoom } from "../player/liveRoom.ts";
 import { fetchMediaAsset } from "../player/mediaAssets.ts";
@@ -662,6 +664,130 @@ describe("Unified PlaybackEngine: state preservation, WebGPU parity & stall watc
     );
     expect(inst.stats.framesPresented).toBe(1); // Never fabricated!
     engine.destroy();
+  });
+
+  it("preserves WebGPU fallback diagnostics when HTML5/HLS emits an async statschange route update", async () => {
+    vi.stubGlobal("MediaSource", { isTypeSupported: () => true });
+    const fake = makeFakeWebGpuModule();
+    let resolveHlsModule!: (mod: { default: HlsConstructorLike }) => void;
+    const hlsModulePromise = new Promise<{ default: HlsConstructorLike }>((resolve) => {
+      resolveHlsModule = resolve;
+    });
+
+    class FakeHls {
+      static Events = {
+        MANIFEST_PARSED: "hlsManifestParsed",
+        LEVEL_UPDATED: "hlsLevelUpdated",
+        AUDIO_TRACKS_UPDATED: "hlsAudioTracksUpdated",
+        AUDIO_TRACK_SWITCHED: "hlsAudioTrackSwitched",
+        ERROR: "hlsError",
+      };
+      static ErrorTypes = {
+        MEDIA_ERROR: "mediaError",
+        NETWORK_ERROR: "networkError",
+      };
+      static isSupported() {
+        return true;
+      }
+      audioTracks = [];
+      audioTrack = -1;
+      on() {}
+      attachMedia() {}
+      loadSource() {}
+      recoverMediaError() {}
+      startLoad() {}
+      destroy() {}
+    }
+
+    const stage = document.createElement("div");
+    const video = document.createElement("video");
+    stage.appendChild(video);
+
+    let fallbackReason = "";
+    const engine = new UnifiedPlaybackEngine({
+      loadWebGpuModule: async () => fake.mod,
+      loadHlsModule: () => hlsModulePromise,
+      onWebGpuFallback: (reason, snapshot) => {
+        fallbackReason = reason;
+        engine.load("html5", {
+          streamUrl: "https://media.example.org/fallback/master.m3u8",
+          container: "hls",
+          startSeconds: snapshot.time,
+          paused: snapshot.paused,
+          playbackRate: snapshot.rate,
+          volume: snapshot.volume,
+          muted: snapshot.muted,
+          shaderPreset: "off",
+          hdrOutput: false,
+          hdrDisplaySupported: false,
+        });
+      },
+    });
+    engine.bindStageElement(stage);
+    engine.bindVideoElement(video);
+
+    const emittedStats: Array<{
+      route: string | null;
+      fallbackReason: string | null;
+      recoveryStatus: string | null;
+      lastWebGpuRoute: string | null;
+    }> = [];
+    engine.on("statschange", ({ route, diagnostics }) => {
+      emittedStats.push({
+        route,
+        fallbackReason: diagnostics.fallbackReason,
+        recoveryStatus: diagnostics.recoveryStatus,
+        lastWebGpuRoute: diagnostics.lastWebGpuRoute,
+      });
+    });
+
+    engine.load("webgpu", {
+      streamUrl: "https://media.example.org/primary.mkv",
+      container: "mkv",
+      startSeconds: 0,
+      paused: false,
+      playbackRate: 1,
+      volume: 1,
+      muted: false,
+      shaderPreset: "off",
+      hdrOutput: false,
+      hdrDisplaySupported: false,
+    });
+    await vi.waitFor(() => {
+      expect(engine.route).toBe("gpu frame-pool, audio decoded-pcm");
+    });
+
+    const inst = fake.instances[0]!;
+    inst.events.onFallback("playback-stalled", 12_000);
+    expect(fallbackReason).toBe("playback-stalled");
+    expect(engine.kind).toBe("html5");
+    expect(engine.diagnostics).toMatchObject({
+      recoveryStatus: "fallback",
+      fallbackReason: "playback-stalled",
+      lastWebGpuRoute: "gpu frame-pool, audio decoded-pcm",
+    });
+
+    // Resolve the lazy hls.js import so Html5PlaybackEngine emits its async
+    // "HLS.js (MSE)" statschange after the WebGPU -> HTML5 fallback load.
+    resolveHlsModule({ default: FakeHls as unknown as HlsConstructorLike });
+    await vi.waitFor(() => {
+      expect(engine.route).toBe("HLS.js (MSE)");
+    });
+
+    const hlsStatsEvent = emittedStats.find((s) => s.route === "HLS.js (MSE)");
+    expect(hlsStatsEvent).toEqual({
+      route: "HLS.js (MSE)",
+      fallbackReason: "playback-stalled",
+      recoveryStatus: "fallback",
+      lastWebGpuRoute: "gpu frame-pool, audio decoded-pcm",
+    });
+    expect(engine.diagnostics).toMatchObject({
+      recoveryStatus: "fallback",
+      fallbackReason: "playback-stalled",
+      lastWebGpuRoute: "gpu frame-pool, audio decoded-pcm",
+    });
+    engine.destroy();
+    vi.unstubAllGlobals();
   });
 
   it("retries transient 503 + Retry-After responses cleanly in fetchMediaAsset", async () => {

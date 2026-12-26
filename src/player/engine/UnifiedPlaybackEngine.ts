@@ -94,6 +94,15 @@ export class UnifiedPlaybackEngine
       this.unsubs.push(
         this.html5.on(eventName, (payload) => {
           if (this._mode === "html5") {
+            if (eventName === "statschange") {
+              const statsPayload =
+                payload as PlaybackEngineEventMap["statschange"];
+              this.emit("statschange", {
+                ...statsPayload,
+                diagnostics: this.diagnostics,
+              });
+              return;
+            }
             this.emit(eventName, payload as never);
           }
         }),
