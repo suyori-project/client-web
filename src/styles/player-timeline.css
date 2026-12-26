@@ -42,7 +42,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  z-index: 2;
+  z-index: 1;
   border-radius: var(--suyori-radius-full);
   background: var(--suyori-player-skip-segment);
   opacity: 0.92;
@@ -57,7 +57,7 @@
   top: 0;
   bottom: 0;
   left: 0;
-  z-index: 1;
+  z-index: 2;
   border-radius: var(--suyori-radius-full);
   background: var(--suyori-player-progress-fill);
 }
@@ -307,7 +307,7 @@
   bottom: calc(42px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   z-index: 11;
-  max-width: min(82vw, 760px);
+  max-width: min(82%, 760px);
   padding: 5px 14px;
   border-radius: var(--suyori-radius-xs);
   background: var(--suyori-surface-scrim-pill);
@@ -369,7 +369,7 @@
 @media (max-width: 767px) {
   .subtitle-cue-banner {
     font-size: 14px;
-    max-width: calc(100vw - 28px);
+    max-width: calc(100% - 28px);
   }
 
   .skip-segment-pill,

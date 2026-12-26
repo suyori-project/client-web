@@ -78,6 +78,7 @@ server {
         proxy_set_header If-Range $http_if_range;
         proxy_set_header If-None-Match $http_if_none_match;
         proxy_set_header If-Modified-Since $http_if_modified_since;
+        proxy_set_header X-Suyori-Subtitle-Progressive $http_x_suyori_subtitle_progressive;
         proxy_hide_header Set-Cookie;
         proxy_buffering off;
     }

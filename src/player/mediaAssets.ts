@@ -1,4 +1,4 @@
-const DEFAULT_MEDIA_ASSET_RETRIES = 5;
+const DEFAULT_MEDIA_ASSET_RETRIES = 20;
 
 export class MediaAssetHttpError extends Error {
   readonly status: number;
@@ -50,6 +50,7 @@ export async function fetchMediaAsset(
   range?: string,
   retries = DEFAULT_MEDIA_ASSET_RETRIES,
   method: "GET" | "HEAD" = "GET",
+  extraHeaders?: Record<string, string>,
 ): Promise<Response> {
   const asset = new URL(url, document.baseURI);
   if (
@@ -59,10 +60,15 @@ export async function fetchMediaAsset(
   ) {
     throw new Error("Unsupported media asset.");
   }
+  let headers: Record<string, string> | undefined;
+  if (extraHeaders || range) {
+    headers = { ...extraHeaders };
+    if (range) headers.Range = range;
+  }
   const res = await fetch(asset, {
     method,
     signal,
-    headers: range ? { Range: range } : undefined,
+    headers,
     credentials: "same-origin",
     referrerPolicy: "no-referrer",
   });
@@ -70,7 +76,7 @@ export async function fetchMediaAsset(
     await res.body?.cancel();
     const delaySeconds = parseRetryAfterSeconds(res.headers.get("retry-after"));
     await waitAbortable(Math.round(delaySeconds * 1000), signal);
-    return fetchMediaAsset(url, signal, range, retries - 1, method);
+    return fetchMediaAsset(url, signal, range, retries - 1, method, extraHeaders);
   }
   if (!res.ok) throw new MediaAssetHttpError(res.status);
   return res;

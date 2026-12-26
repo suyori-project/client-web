@@ -1,4 +1,8 @@
-import { fetchMediaAsset, readAssetBytes } from "./mediaAssets.ts";
+import {
+  fetchMediaAsset,
+  MediaAssetHttpError,
+  readAssetBytes,
+} from "./mediaAssets.ts";
 import type JASSUB from "jassub";
 import defaultFont from "jassub/dist/default.woff2?url";
 import jassubWorkerUrl from "./jassubWorker.ts?worker&url";
@@ -23,7 +27,12 @@ export interface AssRenderTarget {
 
 export interface AssMountHandle {
   setDelaySeconds: (delaySeconds: number) => void;
+  updateTrackContent: (subContent: string) => Promise<void>;
 }
+
+const MAX_SINGLE_FONT_BYTES = 32 * 1024 * 1024;
+const MAX_TOTAL_FONT_BYTES = 256 * 1024 * 1024;
+const MAX_FONT_URLS = 64;
 
 export function supportsStyledSubtitles(): boolean {
   return (
@@ -38,20 +47,32 @@ export function supportsStyledSubtitles(): boolean {
 
 async function loadFonts(urls: string[], signal: AbortSignal) {
   // Fetch before dispatching to the worker so failed requests cannot log
-  // signed URLs via the worker's font diagnostics.
+  // signed URLs via the worker's font diagnostics. Individual font failures or
+  // oversize attachments are skipped cleanly rather than aborting ASS rendering.
   const fonts: Uint8Array[] = [];
-  let remaining = 32 * 1024 * 1024;
-  for (const url of new Set(urls.slice(0, 32))) {
+  let remaining = MAX_TOTAL_FONT_BYTES;
+  for (const url of Array.from(new Set(urls)).slice(0, MAX_FONT_URLS)) {
     signal.throwIfAborted();
-    const response = await fetchMediaAsset(url, signal);
-    const limit = Math.min(8 * 1024 * 1024, remaining);
-    if (Number(response.headers.get("content-length")) > limit) {
-      await response.body?.cancel();
-      throw new Error("Font attachment too large.");
+    if (remaining <= 0) break;
+    const limit = Math.min(MAX_SINGLE_FONT_BYTES, remaining);
+    try {
+      const response = await fetchMediaAsset(url, signal);
+      const declaredLength = Number(response.headers.get("content-length"));
+      if (Number.isFinite(declaredLength) && declaredLength > limit) {
+        await response.body?.cancel();
+        continue;
+      }
+      const data = await readAssetBytes(response, limit);
+      remaining -= data.length;
+      fonts.push(data);
+    } catch (err) {
+      if (
+        signal.aborted ||
+        (err instanceof MediaAssetHttpError && err.status === 410)
+      ) {
+        throw err;
+      }
     }
-    const data = await readAssetBytes(response, limit);
-    remaining -= data.length;
-    fonts.push(data);
   }
   return fonts;
 }
@@ -156,7 +177,12 @@ export async function mountAss(
     repaint(true);
   }
 
-  function onOrientationChange() {
+  function onViewportChange() {
+    if (closed) return;
+    const { width, height } = readSize();
+    if (width > 0 && height > 0 && typeof renderer.resize === "function") {
+      void renderer.resize(true).catch(() => {});
+    }
     repaint(true);
   }
 
@@ -171,7 +197,9 @@ export async function mountAss(
     unsubscribeClock?.();
     unsubscribeSeek?.();
     resizeObserver?.disconnect();
-    window.removeEventListener("orientationchange", onOrientationChange);
+    window.removeEventListener("orientationchange", onViewportChange);
+    window.removeEventListener("resize", onViewportChange);
+    window.visualViewport?.removeEventListener("resize", onViewportChange);
     window.clearTimeout(startupTimer);
     signal.removeEventListener("abort", close);
     nativeVideo?.removeEventListener("loadeddata", onVideoEvent);
@@ -280,11 +308,13 @@ export async function mountAss(
     if (typeof ResizeObserver !== "undefined") {
       const observed = canvas.parentElement ?? nativeVideo;
       if (observed) {
-        resizeObserver = new ResizeObserver(() => repaint(true));
+        resizeObserver = new ResizeObserver(() => onViewportChange());
         resizeObserver.observe(observed);
       }
     }
-    window.addEventListener("orientationchange", onOrientationChange);
+    window.addEventListener("orientationchange", onViewportChange);
+    window.addEventListener("resize", onViewportChange);
+    window.visualViewport?.addEventListener("resize", onViewportChange);
     unsubscribeCues = embedded?.subscribe(({ data, start, duration }) => {
       void renderer.renderer
         .processChunk(data, start, duration)
@@ -302,6 +332,11 @@ export async function mountAss(
         currentDelaySeconds = nextDelay;
         renderer.timeOffset = -nextDelay;
         repaint(true);
+      },
+      async updateTrackContent(nextSubContent: string) {
+        if (closed) return;
+        await renderer.renderer.setTrack(nextSubContent);
+        if (!closed) repaint(true);
       },
     };
   } catch {

@@ -424,4 +424,72 @@ describe("VOD HLS playback via hls.js and native Safari HLS", () => {
     expect(engine.route).toBeNull();
     engine.destroy();
   });
+
+  it("keeps pendingStart armed across zero-duration loadedmetadata until HLS LEVEL_UPDATED supplies VOD duration, and clears on explicit seek", async () => {
+    const fakeHls = makeFakeHls(true);
+    const video = document.createElement("video");
+    let mockDuration = Number.NaN;
+    Object.defineProperties(video, {
+      duration: { configurable: true, get: () => mockDuration },
+      paused: { configurable: true, writable: true, value: true },
+    });
+    vi.spyOn(video, "play").mockResolvedValue();
+
+    const engine = new Html5PlaybackEngine({
+      loadHlsModule: async () => ({ default: fakeHls.ctor }),
+    });
+    engine.bindVideoElement(video);
+    engine.prepareLoad({
+      streamUrl: "/media/deferred-resume.m3u8",
+      container: "hls",
+      startSeconds: 325,
+      paused: false,
+      playbackRate: 1,
+      volume: 1,
+      muted: false,
+      shaderPreset: "off",
+      hdrOutput: false,
+      hdrDisplaySupported: false,
+    });
+    await vi.waitFor(() => expect(fakeHls.sources).toHaveLength(1));
+
+    // loadedmetadata fires while duration is still NaN and seekable is empty.
+    video.dispatchEvent(new Event("loadedmetadata"));
+    expect(video.currentTime).toBe(0);
+    expect(engine.currentTime).toBe(325);
+    expect(engine.captureSnapshot().time).toBe(325);
+
+    // LEVEL_UPDATED supplies VOD duration -> deferred resume seek lands cleanly!
+    mockDuration = 1420;
+    fakeHls.emit(fakeHls.ctor.Events.LEVEL_UPDATED, {
+      details: { live: false, totalduration: 1420 },
+    });
+    expect(video.currentTime).toBe(325);
+    expect(engine.currentTime).toBe(325);
+
+    // Verify explicit user seek clears an unapplied pendingStart so user wins.
+    mockDuration = Number.NaN;
+    video.currentTime = 0;
+    engine.prepareLoad({
+      streamUrl: "/media/deferred-resume-2.m3u8",
+      container: "hls",
+      startSeconds: 400,
+      paused: true,
+      playbackRate: 1,
+      volume: 1,
+      muted: false,
+      shaderPreset: "off",
+      hdrOutput: false,
+      hdrDisplaySupported: false,
+    });
+    await vi.waitFor(() => expect(fakeHls.sources).toHaveLength(2));
+    video.dispatchEvent(new Event("loadedmetadata"));
+    engine.seek(60);
+    mockDuration = 1420;
+    fakeHls.emit(fakeHls.ctor.Events.LEVEL_UPDATED, {
+      details: { live: false, totalduration: 1420 },
+    });
+    expect(video.currentTime).toBe(60);
+    engine.destroy();
+  });
 });

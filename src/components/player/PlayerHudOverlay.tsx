@@ -38,6 +38,38 @@ import { PlayerTimeline } from "../PlayerTimeline.tsx";
 
 export type ActivePopover = "tracks" | "settings" | "watchTogether" | null;
 
+function useCompactLandscape(): boolean {
+  const [compact, setCompact] = useState(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return false;
+    }
+    try {
+      return window.matchMedia("(max-height: 500px)").matches;
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const mq = window.matchMedia("(max-height: 500px)");
+    const onChange = (ev: MediaQueryListEvent) => setCompact(ev.matches);
+    setCompact(mq.matches);
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
+
+  return compact;
+}
+
 export interface PlayerHudOverlayProps {
   media: CanonicalMedia;
   episode?: EpisodeMetadata;
@@ -110,6 +142,7 @@ export function PlayerHudOverlay({
   onInteract,
 }: PlayerHudOverlayProps) {
   const [clock, setClock] = useState(() => formatWallClock(new Date()));
+  const compactLandscape = useCompactLandscape();
 
   useEffect(() => {
     const update = () => setClock(formatWallClock(new Date()));
@@ -137,6 +170,47 @@ export function PlayerHudOverlay({
 
   const VolumeIcon =
     muted || volume <= 0 ? VolumeXIcon : volume < 0.5 ? Volume1Icon : Volume2Icon;
+
+  const versionsButton = (
+    <button
+      type="button"
+      className="hud-icon-btn"
+      data-testid="player-versions-button"
+      aria-label="Versions"
+      title="Versions (V)"
+      onClick={onOpenVersions}
+    >
+      <LayersIcon size={19} />
+    </button>
+  );
+
+  const tracksButton = (
+    <button
+      type="button"
+      className={`hud-icon-btn${activePopover === "tracks" ? " active" : ""}`}
+      data-testid="player-tracks-button"
+      aria-label="Audio and subtitles"
+      aria-expanded={activePopover === "tracks"}
+      title="Audio & Subtitles (C)"
+      onClick={() => onTogglePopover("tracks")}
+    >
+      <SubtitlesIcon size={19} />
+    </button>
+  );
+
+  const settingsButton = (
+    <button
+      type="button"
+      className={`hud-icon-btn${activePopover === "settings" ? " active" : ""}`}
+      data-testid="player-settings-button"
+      aria-label="Playback settings"
+      aria-expanded={activePopover === "settings"}
+      title="Settings"
+      onClick={() => onTogglePopover("settings")}
+    >
+      <SettingsIcon size={19} />
+    </button>
+  );
 
   return (
       <div
@@ -190,6 +264,13 @@ export function PlayerHudOverlay({
                 {(room.participantProfileIds ?? []).length} watching
               </span>
             </button>
+          )}
+          {compactLandscape && (
+            <>
+              {versionsButton}
+              {tracksButton}
+              {settingsButton}
+            </>
           )}
           <span className="cinema-hud-clock tabular" aria-hidden="true">
             {clock}
@@ -309,28 +390,8 @@ export function PlayerHudOverlay({
               </span>
             )}
 
-            <button
-              type="button"
-              className="hud-icon-btn"
-              data-testid="player-versions-button"
-              aria-label="Versions"
-              title="Versions (V)"
-              onClick={onOpenVersions}
-            >
-              <LayersIcon size={19} />
-            </button>
-
-            <button
-              type="button"
-              className={`hud-icon-btn${activePopover === "tracks" ? " active" : ""}`}
-              data-testid="player-tracks-button"
-              aria-label="Audio and subtitles"
-              aria-expanded={activePopover === "tracks"}
-              title="Audio & Subtitles (C)"
-              onClick={() => onTogglePopover("tracks")}
-            >
-              <SubtitlesIcon size={19} />
-            </button>
+            {!compactLandscape && versionsButton}
+            {!compactLandscape && tracksButton}
 
             <button
               type="button"
@@ -345,17 +406,7 @@ export function PlayerHudOverlay({
               <UsersIcon size={19} />
             </button>
 
-            <button
-              type="button"
-              className={`hud-icon-btn${activePopover === "settings" ? " active" : ""}`}
-              data-testid="player-settings-button"
-              aria-label="Playback settings"
-              aria-expanded={activePopover === "settings"}
-              title="Settings"
-              onClick={() => onTogglePopover("settings")}
-            >
-              <SettingsIcon size={19} />
-            </button>
+            {!compactLandscape && settingsButton}
 
             {pipSupported && (
               <button

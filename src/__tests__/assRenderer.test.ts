@@ -6,13 +6,15 @@ import { EmbeddedTrack } from "../player/matroska/embedded.ts";
 import { element, join } from "../player/matroska/ebml.ts";
 
 const processChunk = vi.hoisted(() => vi.fn(async () => {}));
+const setTrack = vi.hoisted(() => vi.fn(async () => {}));
 
-const { create, ready, setVideo, manualRender, destroy, terminate } =
+const { create, ready, setVideo, manualRender, resize, destroy, terminate } =
   vi.hoisted(() => ({
     create: vi.fn(),
     ready: vi.fn(async () => {}),
     setVideo: vi.fn(async () => {}),
     manualRender: vi.fn(async () => {}),
+    resize: vi.fn(async () => {}),
     destroy: vi.fn(async () => {}),
     terminate: vi.fn(),
   }));
@@ -20,10 +22,11 @@ const { create, ready, setVideo, manualRender, destroy, terminate } =
 vi.mock("jassub", () => ({
   default: class {
     _worker = Object.assign(new EventTarget(), { terminate });
-    renderer = { processChunk };
+    renderer = { processChunk, setTrack };
     ready = ready();
     setVideo = setVideo;
     manualRender = manualRender;
+    resize = resize;
     destroy = destroy;
     constructor(options: unknown) {
       create(options);
@@ -244,11 +247,55 @@ describe("styled subtitle renderer lifetime", () => {
       true,
     );
 
-    // orientationchange triggers a forced repaint.
+    // orientationchange triggers resize(true) and a forced repaint.
     const callsBeforeOrientation = manualRender.mock.calls.length;
+    const resizeBefore = resize.mock.calls.length;
     window.dispatchEvent(new Event("orientationchange"));
+    window.dispatchEvent(new Event("resize"));
     await Promise.resolve();
+    expect(resize).toHaveBeenCalledWith(true);
+    expect(resize.mock.calls.length).toBeGreaterThanOrEqual(resizeBefore + 2);
     expect(manualRender.mock.calls.length).toBeGreaterThan(callsBeforeOrientation);
+
+    // updateTrackContent refreshes ASS in-place via setTrack without remounting.
+    await handle?.updateTrackContent("[Script Info]\n[Events]\nDialogue: 0,0:00:05.00,0:00:08.00,Default,,0,0,0,,Updated");
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(setTrack).toHaveBeenCalledWith(
+      "[Script Info]\n[Events]\nDialogue: 0,0:00:05.00,0:00:08.00,Default,,0,0,0,,Updated",
+    );
+  });
+
+  it("skips individual failed or oversized fonts without aborting ASS rendering", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/missing.ttf")) {
+        return new Response("not found", { status: 404 });
+      }
+      if (url.endsWith("/huge.ttf")) {
+        return new Response(Uint8Array.of(9, 9), {
+          status: 200,
+          headers: { "Content-Length": String(40 * 1024 * 1024) },
+        });
+      }
+      return new Response(Uint8Array.of(5, 6, 7), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const failed = vi.fn();
+
+    const handle = await mountAss(
+      video,
+      "[Script Info]",
+      ["/missing.ttf", "/huge.ttf", "/valid.ttf"],
+      controller.signal,
+      failed,
+    );
+    expect(handle).toBeTruthy();
+    expect(failed).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fonts: [Uint8Array.of(5, 6, 7), expect.stringContaining(".woff2")],
+      }),
+    );
   });
 });
 

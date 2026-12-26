@@ -133,6 +133,61 @@ class ProfileViewCache {
     pruneMap(this.mediaDetails);
   }
 
+  patchMediaResume(
+    profileId: string,
+    mediaId: string,
+    episodeId: string | undefined,
+    positionSeconds: number,
+    durationSeconds: number,
+    completed: boolean,
+  ) {
+    const detail = this.getMediaDetail(profileId, mediaId);
+    if (!detail) return;
+    const targetEpisodeId = episodeId?.trim() || undefined;
+    const matchesTarget = (state: PlaybackResumeState) =>
+      targetEpisodeId === undefined
+        ? !state.canonicalEpisodeId
+        : state.canonicalEpisodeId === targetEpisodeId;
+    const nextResume: PlaybackResumeState | undefined =
+      completed || positionSeconds <= 10
+        ? undefined
+        : {
+            canonicalEpisodeId: targetEpisodeId,
+            positionSeconds: Math.floor(positionSeconds),
+            durationSeconds,
+            updatedAt: new Date().toISOString(),
+          };
+    const nextEpisodeProgress = detail.episodeProgress.filter(
+      (state) => !matchesTarget(state),
+    );
+    if (nextResume) nextEpisodeProgress.push(nextResume);
+
+    let nextMedia = detail.media;
+    if (nextResume) {
+      nextMedia = {
+        ...detail.media,
+        profileEntry: detail.media.profileEntry
+          ? { ...detail.media.profileEntry, resume: nextResume }
+          : { profileId, media: detail.media.ref, resume: nextResume },
+      };
+    } else if (
+      detail.media.profileEntry?.resume &&
+      matchesTarget(detail.media.profileEntry.resume)
+    ) {
+      nextMedia = {
+        ...detail.media,
+        profileEntry: { ...detail.media.profileEntry, resume: undefined },
+      };
+    }
+
+    this.setMediaDetail(profileId, mediaId, {
+      ...detail,
+      media: nextMedia,
+      episodeProgress: nextEpisodeProgress,
+      updatedAt: Date.now(),
+    });
+  }
+
   patchMediaEntry(
     profileId: string,
     mediaId: string,

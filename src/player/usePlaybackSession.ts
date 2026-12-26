@@ -66,6 +66,7 @@ interface Controls {
   recover: () => boolean;
   fallbackFromWebGpu: (reason: string, snapshot: PlaybackSnapshot) => void;
   failover: (reason: PlaybackFailureReason) => Promise<boolean>;
+  applyLateResume: (seconds: number) => void;
   isCurrent: (sessionId: string) => boolean;
   stop: () => Promise<void>;
   cancelAcquisition: () => void;
@@ -137,19 +138,37 @@ export function usePlaybackSession(
     let demuxFailed = false;
     let webgpuFailed = false;
     let failoverCount = 0;
+    let hasEverPresented = false;
+    let userManuallySought = false;
+    let applyingAutoResume = false;
+    let deferredLateResumeSec: number | null = null;
     const excludedOptions = new Set<string>();
 
-    const initialStartSeconds = latestStartZeroRef.current
+    let targetInitialStartSeconds = latestStartZeroRef.current
       ? 0
       : latestResumeRef.current && latestResumeRef.current > 10
         ? latestResumeRef.current
         : 0;
     let pendingResume: PlaybackSnapshot | null = {
-      time: initialStartSeconds,
+      time: targetInitialStartSeconds,
       paused: false,
       rate: engine.playbackRate || 1,
       volume: engine.volume,
       muted: engine.muted,
+    };
+
+    const preserveUnappliedResume = (
+      snap: PlaybackSnapshot,
+    ): PlaybackSnapshot => {
+      if (
+        !hasEverPresented &&
+        !userManuallySought &&
+        targetInitialStartSeconds > 10 &&
+        snap.time <= 1
+      ) {
+        return { ...snap, time: targetInitialStartSeconds };
+      }
+      return { ...snap, time: Math.max(0, snap.time) };
     };
 
     const clearPoll = () => {
@@ -175,7 +194,16 @@ export function usePlaybackSession(
     });
 
     const consumeResume = (): PlaybackSnapshot => {
-      const snap = pendingResume ?? buildDefaultStart();
+      if (
+        !latestStartZeroRef.current &&
+        !hasEverPresented &&
+        !userManuallySought &&
+        targetInitialStartSeconds <= 10 &&
+        (latestResumeRef.current ?? 0) > 10
+      ) {
+        targetInitialStartSeconds = latestResumeRef.current!;
+      }
+      const snap = preserveUnappliedResume(pendingResume ?? buildDefaultStart());
       pendingResume = null;
       return snap;
     };
@@ -280,7 +308,7 @@ export function usePlaybackSession(
       if (demuxFailed) return Boolean(pending);
       demuxFailed = true;
       active.failed = true;
-      pendingResume ??= engine.captureSnapshot();
+      pendingResume ??= preserveUnappliedResume(engine.captureSnapshot());
       if (!pending) void resolve(active.playback?.selectedOptionId);
       void release(active);
       return true;
@@ -295,10 +323,7 @@ export function usePlaybackSession(
       if (!current || current.engineMode !== "webgpu") return;
       if (webgpuFailed) return;
       webgpuFailed = true;
-      pendingResume = {
-        ...snapshot,
-        time: Math.max(0, snapshot.time),
-      };
+      pendingResume = preserveUnappliedResume(snapshot);
       const raw = current.rawPlayback ?? current.playback;
       const stream = raw?.primaryStream;
       if (raw && stream && !isMatroska(stream.container)) {
@@ -344,6 +369,7 @@ export function usePlaybackSession(
           })
           .catch(() => {
             if (!current.controller.signal.aborted && active === current) {
+              demuxFailed = true;
               void resolve(current.playback?.selectedOptionId);
             }
           })
@@ -388,7 +414,7 @@ export function usePlaybackSession(
 
       const previous = active;
       if (previous && !pendingResume) {
-        pendingResume = engine.captureSnapshot();
+        pendingResume = preserveUnappliedResume(engine.captureSnapshot());
       }
       const initialState = consumeResume();
       const previousSubTrack = activeSubtitleTrackRef.current;
@@ -432,7 +458,7 @@ export function usePlaybackSession(
       if (current.playback?.selectedOptionId) {
         excludedOptions.add(current.playback.selectedOptionId);
       }
-      pendingResume = engine.captureSnapshot();
+      pendingResume = preserveUnappliedResume(engine.captureSnapshot());
       failoverCount += 1;
       const lease: Lease = {
         controller: new AbortController(),
@@ -565,16 +591,75 @@ export function usePlaybackSession(
       }
     }
 
+    function tryApplyDeferredLateResume() {
+      if (
+        deferredLateResumeSec === null ||
+        hasEverPresented ||
+        userManuallySought ||
+        (!engine.ready && engine.duration <= 0)
+      ) {
+        return;
+      }
+      const target = deferredLateResumeSec;
+      deferredLateResumeSec = null;
+      if (engine.currentTime <= 1) {
+        applyingAutoResume = true;
+        try {
+          engine.seek(target);
+        } finally {
+          applyingAutoResume = false;
+        }
+      }
+    }
+
+    function applyLateResume(seconds: number) {
+      if (
+        latestStartZeroRef.current ||
+        hasEverPresented ||
+        userManuallySought ||
+        targetInitialStartSeconds > 10 ||
+        seconds <= 10
+      ) {
+        return;
+      }
+      targetInitialStartSeconds = seconds;
+      if (pendingResume && pendingResume.time <= 1) {
+        pendingResume = { ...pendingResume, time: seconds };
+      }
+      if (active) {
+        if (engine.ready || engine.duration > 0) {
+          if (engine.currentTime <= 1) {
+            applyingAutoResume = true;
+            try {
+              engine.seek(seconds);
+            } finally {
+              applyingAutoResume = false;
+            }
+          }
+        } else {
+          deferredLateResumeSec = seconds;
+        }
+      }
+    }
+
     controls.current = {
       select: (id, acquire = false, startFromZero = false) => {
         webgpuFailed = false;
         const snap = engine.captureSnapshot();
-        pendingResume = startFromZero ? { ...snap, time: 0 } : snap;
+        if (startFromZero) {
+          userManuallySought = true;
+          targetInitialStartSeconds = 0;
+          deferredLateResumeSec = null;
+          pendingResume = { ...snap, time: 0 };
+        } else {
+          pendingResume = preserveUnappliedResume(snap);
+        }
         void resolve(id, acquire);
       },
       recover,
       fallbackFromWebGpu,
       failover,
+      applyLateResume,
       isCurrent: (sessionId) => active?.sessionId === sessionId,
       stop,
       cancelAcquisition,
@@ -589,7 +674,23 @@ export function usePlaybackSession(
     };
     window.addEventListener("pagehide", suspend);
     document.addEventListener("visibilitychange", syncBackgroundSuspendTimer);
-    const unsubBgState = engine.on("statechange", syncBackgroundSuspendTimer);
+    const unsubBgState = engine.on("statechange", () => {
+      syncBackgroundSuspendTimer();
+      tryApplyDeferredLateResume();
+    });
+    const unsubDuration = engine.on("durationchange", tryApplyDeferredLateResume);
+    const unsubPresentation = engine.on("presentation", (p) => {
+      if (p.hasPresented) {
+        hasEverPresented = true;
+        deferredLateResumeSec = null;
+      }
+    });
+    const unsubSeeking = engine.on("seeking", () => {
+      if (!applyingAutoResume) {
+        userManuallySought = true;
+        deferredLateResumeSec = null;
+      }
+    });
     void resolve(initialOptionId, initialAcquireUncached);
     return () => {
       window.removeEventListener("pagehide", suspend);
@@ -598,6 +699,9 @@ export function usePlaybackSession(
         syncBackgroundSuspendTimer,
       );
       unsubBgState();
+      unsubDuration();
+      unsubPresentation();
+      unsubSeeking();
       clearBgSuspendTimer();
       controls.current = null;
       void releaseAll();
@@ -614,6 +718,16 @@ export function usePlaybackSession(
     engine,
     activeSubtitleTrackRef,
   ]);
+
+  useEffect(() => {
+    if (
+      !startFromBeginning &&
+      resumePositionSeconds !== undefined &&
+      resumePositionSeconds > 10
+    ) {
+      controls.current?.applyLateResume(resumePositionSeconds);
+    }
+  }, [resumePositionSeconds, startFromBeginning]);
 
   const isCurrent = useCallback(
     (id: string) => controls.current?.isCurrent(id) ?? false,

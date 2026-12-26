@@ -99,6 +99,9 @@ export function useFullscreen(
         lockLandscapeIfMobile();
       } else {
         unlockOrientation();
+        if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+          window.scrollTo(0, 0);
+        }
       }
     };
     document.addEventListener("fullscreenchange", onFs);
@@ -113,6 +116,9 @@ export function useFullscreen(
     if (!el) return;
     if (document.fullscreenElement) {
       unlockOrientation();
+      if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+        window.scrollTo(0, 0);
+      }
       void document.exitFullscreen?.().catch(() => {});
     } else if (typeof el.requestFullscreen === "function") {
       void el
