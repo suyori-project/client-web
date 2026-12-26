@@ -8,19 +8,32 @@ import { element, join } from "../player/matroska/ebml.ts";
 const processChunk = vi.hoisted(() => vi.fn(async () => {}));
 const setTrack = vi.hoisted(() => vi.fn(async () => {}));
 
-const { create, ready, setVideo, manualRender, resize, destroy, terminate } =
-  vi.hoisted(() => ({
-    create: vi.fn(),
-    ready: vi.fn(async () => {}),
-    setVideo: vi.fn(async () => {}),
-    manualRender: vi.fn(async () => {}),
-    resize: vi.fn(async () => {}),
-    destroy: vi.fn(async () => {}),
-    terminate: vi.fn(),
-  }));
+const {
+  create,
+  ready,
+  setVideo,
+  manualRender,
+  resize,
+  destroy,
+  terminate,
+  instances,
+} = vi.hoisted(() => ({
+  create: vi.fn(),
+  ready: vi.fn(async () => {}),
+  setVideo: vi.fn(async () => {}),
+  manualRender: vi.fn(async () => {}),
+  resize: vi.fn(async () => {}),
+  destroy: vi.fn(async () => {}),
+  terminate: vi.fn(),
+  instances: [] as Array<{
+    busy: boolean;
+    resize: (...args: unknown[]) => Promise<void>;
+  }>,
+}));
 
 vi.mock("jassub", () => ({
   default: class {
+    busy = false;
     _worker = Object.assign(new EventTarget(), { terminate });
     renderer = { processChunk, setTrack };
     ready = ready();
@@ -30,6 +43,7 @@ vi.mock("jassub", () => ({
     destroy = destroy;
     constructor(options: unknown) {
       create(options);
+      instances.push(this);
     }
   },
 }));
@@ -39,6 +53,7 @@ describe("styled subtitle renderer lifetime", () => {
   let controller: AbortController;
 
   beforeEach(() => {
+    instances.length = 0;
     vi.stubGlobal("OffscreenCanvas", class {});
     vi.stubGlobal("Worker", class {});
     Object.defineProperty(
@@ -296,6 +311,208 @@ describe("styled subtitle renderer lifetime", () => {
         fonts: [Uint8Array.of(5, 6, 7), expect.stringContaining(".woff2")],
       }),
     );
+  });
+
+  it("mounts the overlay canvas into the DOM BEFORE constructing JASSUB and unmounts on constructor failure or startup abort", async () => {
+    let connectedAtConstruct = false;
+    let siblingMatchesAtConstruct = false;
+    create.mockImplementationOnce((opts: { canvas: HTMLCanvasElement }) => {
+      connectedAtConstruct = opts.canvas.isConnected;
+      siblingMatchesAtConstruct = video.nextElementSibling === opts.canvas;
+    });
+
+    await mountAss(video, "[Script Info]", [], controller.signal, vi.fn());
+    expect(connectedAtConstruct).toBe(true);
+    expect(siblingMatchesAtConstruct).toBe(true);
+    controller.abort();
+    expect(video.nextElementSibling).toBeNull();
+
+    // AssRenderTarget mountOverlayCanvas also runs BEFORE JASSUB constructor.
+    const events: string[] = [];
+    const targetController = new AbortController();
+    create.mockImplementationOnce((opts: { canvas: HTMLCanvasElement }) => {
+      events.push(`construct:${opts.canvas.isConnected}`);
+    });
+    const unmountSpy = vi.fn();
+    await mountAss(
+      {
+        mountOverlayCanvas: (canvas) => {
+          document.body.appendChild(canvas);
+          events.push("mount");
+          return () => {
+            unmountSpy();
+            canvas.remove();
+          };
+        },
+        getTimeSeconds: () => 0,
+        getVideoSize: () => ({ width: 1280, height: 720 }),
+        subscribeTime: () => () => {},
+        subscribeSeeked: () => () => {},
+        getNativeVideoElement: () => null,
+      },
+      "[Script Info]",
+      [],
+      targetController.signal,
+      vi.fn(),
+    );
+    expect(events).toEqual(["mount", "construct:true"]);
+    targetController.abort();
+    expect(unmountSpy).toHaveBeenCalledOnce();
+
+    // Synchronous constructor error unmounts the pre-attached canvas cleanly and calls onFailure.
+    const syncFailController = new AbortController();
+    const onFailure = vi.fn();
+    create.mockImplementationOnce((opts: { canvas: HTMLCanvasElement }) => {
+      expect(opts.canvas.isConnected).toBe(true);
+      throw new Error("transferControlToOffscreen failed");
+    });
+    await mountAss(video, "[Script Info]", [], syncFailController.signal, onFailure);
+    expect(onFailure).toHaveBeenCalledOnce();
+    expect(video.nextElementSibling).toBeNull();
+  });
+
+  it("guards resize() against zero video dimensions and repaints on loadedmetadata, video resize, and fullscreenchange until closed", async () => {
+    let width = 0;
+    let height = 0;
+    const zeroVideo = document.createElement("video");
+    Object.defineProperties(zeroVideo, {
+      videoWidth: { configurable: true, get: () => width },
+      videoHeight: { configurable: true, get: () => height },
+    });
+    zeroVideo.currentTime = 3;
+    document.body.append(zeroVideo);
+
+    try {
+      await mountAss(zeroVideo, "[Script Info]", [], controller.signal, vi.fn());
+      const inst = instances.at(-1)!;
+
+      // With 0x0 dimensions, neither viewport events nor direct JASSUB ResizeObserver resize() invokes raw resize.
+      window.dispatchEvent(new Event("resize"));
+      window.dispatchEvent(new Event("orientationchange"));
+      document.dispatchEvent(new Event("fullscreenchange"));
+      zeroVideo.dispatchEvent(new Event("loadedmetadata"));
+      zeroVideo.dispatchEvent(new Event("resize"));
+      await inst.resize(true);
+      expect(resize).not.toHaveBeenCalled();
+      expect(manualRender).not.toHaveBeenCalled();
+
+      // Once metadata arrives with valid video dimensions, loadedmetadata triggers resize(true) + forced repaint.
+      width = 1920;
+      height = 1080;
+      zeroVideo.dispatchEvent(new Event("loadedmetadata"));
+      expect(resize).toHaveBeenCalledTimes(1);
+      expect(resize).toHaveBeenLastCalledWith(true);
+      expect(manualRender).toHaveBeenCalledWith(
+        expect.objectContaining({ width: 1920, height: 1080, mediaTime: 3 }),
+        true,
+      );
+
+      // Native video resize and document fullscreenchange also trigger resize + repaint.
+      await Promise.resolve();
+      zeroVideo.dispatchEvent(new Event("resize"));
+      expect(resize).toHaveBeenCalledTimes(2);
+      await Promise.resolve();
+      document.dispatchEvent(new Event("fullscreenchange"));
+      expect(resize).toHaveBeenCalledTimes(3);
+
+      // After abort/close, all listeners are removed and subsequent events are ignored.
+      controller.abort();
+      zeroVideo.dispatchEvent(new Event("loadedmetadata"));
+      zeroVideo.dispatchEvent(new Event("resize"));
+      document.dispatchEvent(new Event("fullscreenchange"));
+      expect(resize).toHaveBeenCalledTimes(3);
+    } finally {
+      zeroVideo.remove();
+    }
+  });
+
+  it("retries forced repaints via requestAnimationFrame (and setTimeout fallback) when renderer.busy clears", async () => {
+    const rafQueue: Array<{ id: number; cb: FrameRequestCallback }> = [];
+    let nextRafId = 1;
+    const cancelRaf = vi.fn((id: number) => {
+      const idx = rafQueue.findIndex((item) => item.id === id);
+      if (idx >= 0) rafQueue.splice(idx, 1);
+    });
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafQueue.push({ id, cb });
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", cancelRaf);
+
+    const handle = await mountAss(
+      video,
+      "[Script Info]",
+      [],
+      controller.signal,
+      vi.fn(),
+    );
+    await Promise.resolve();
+    const inst = instances.at(-1)!;
+    manualRender.mockClear();
+
+    // Simulate JASSUB internal rVFC holding renderer.busy === true while assRenderer.ts rendering === false.
+    inst.busy = true;
+    handle?.setDelaySeconds(0.5);
+    expect(manualRender).not.toHaveBeenCalled();
+    expect(rafQueue).toHaveLength(1);
+
+    // Still busy on first retry frame -> schedules another retry without dropping pendingForce.
+    rafQueue.shift()!.cb(16);
+    expect(manualRender).not.toHaveBeenCalled();
+    expect(rafQueue).toHaveLength(1);
+
+    // Busy clears before next frame -> forced repaint executes with updated delay!
+    inst.busy = false;
+    rafQueue.shift()!.cb(32);
+    expect(manualRender).toHaveBeenCalledTimes(1);
+    expect(manualRender).toHaveBeenCalledWith(
+      expect.objectContaining({ mediaTime: 1.5 }),
+      true,
+    );
+
+    // Closing while a busy retry is queued cancels the retry cleanly.
+    await Promise.resolve();
+    manualRender.mockClear();
+    inst.busy = true;
+    video.dispatchEvent(new Event("seeked"));
+    expect(rafQueue).toHaveLength(1);
+    controller.abort();
+    expect(cancelRaf).toHaveBeenCalled();
+    expect(rafQueue).toHaveLength(0);
+    expect(manualRender).not.toHaveBeenCalled();
+
+    // Fallback to setTimeout(16) when requestAnimationFrame is unavailable.
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("requestAnimationFrame", undefined);
+      vi.stubGlobal("cancelAnimationFrame", undefined);
+      const fallbackCtrl = new AbortController();
+      const handle2 = await mountAss(
+        video,
+        "[Script Info]",
+        [],
+        fallbackCtrl.signal,
+        vi.fn(),
+      );
+      await Promise.resolve();
+      const inst2 = instances.at(-1)!;
+      manualRender.mockClear();
+      inst2.busy = true;
+      await handle2?.updateTrackContent("[Script Info]\n[Events]");
+      expect(manualRender).not.toHaveBeenCalled();
+
+      inst2.busy = false;
+      await vi.advanceTimersByTimeAsync(16);
+      expect(manualRender).toHaveBeenCalledTimes(1);
+      expect(manualRender).toHaveBeenCalledWith(
+        expect.objectContaining({ mediaTime: 2 }),
+        true,
+      );
+      fallbackCtrl.abort();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

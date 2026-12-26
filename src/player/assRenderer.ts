@@ -33,6 +33,7 @@ export interface AssMountHandle {
 const MAX_SINGLE_FONT_BYTES = 32 * 1024 * 1024;
 const MAX_TOTAL_FONT_BYTES = 256 * 1024 * 1024;
 const MAX_FONT_URLS = 64;
+const MAX_BUSY_RETRIES = 120;
 
 export function supportsStyledSubtitles(): boolean {
   return (
@@ -147,31 +148,97 @@ export async function mountAss(
     canvas.width = initialSize.width;
     canvas.height = initialSize.height;
   }
+  // Mount the overlay canvas in the DOM BEFORE JASSUB calls
+  // transferControlToOffscreen() in its constructor so Firefox/Gecko and
+  // OffscreenCanvas compositors bind the canvas to the active document layer
+  // tree immediately on first paint.
+  let unmountCanvas: (() => void) | undefined;
+  if (isVideoElement(target)) {
+    target.insertAdjacentElement("afterend", canvas);
+    unmountCanvas = () => canvas.remove();
+  } else {
+    unmountCanvas = target.mountOverlayCanvas(canvas);
+  }
   // Attach the video after worker initialization. A failed worker must
   // fall back to WebVTT without leaving a pending video-frame callback.
   // Loading the default lazily misses the first cue when seeking while paused.
-  const renderer: JASSUB = new Renderer({
-    canvas,
-    workerUrl: new URL(jassubWorkerUrl, document.baseURI).href,
-    subContent,
-    timeOffset: -currentDelaySeconds,
-    fonts: [
-      ...(embedded?.fonts ?? []),
-      ...fonts,
-      new URL(defaultFont, document.baseURI).href,
-    ],
-    queryFonts: false,
-  });
+  let renderer: JASSUB;
+  try {
+    renderer = new Renderer({
+      canvas,
+      workerUrl: new URL(jassubWorkerUrl, document.baseURI).href,
+      subContent,
+      timeOffset: -currentDelaySeconds,
+      fonts: [
+        ...(embedded?.fonts ?? []),
+        ...fonts,
+        new URL(defaultFont, document.baseURI).href,
+      ],
+      queryFonts: false,
+    });
+  } catch {
+    if (unmountCanvas) unmountCanvas();
+    else canvas.remove();
+    if (!signal.aborted) onFailure();
+    return;
+  }
   let closed = false;
   let initialized = false;
-  let unmountCanvas: (() => void) | undefined;
   let unsubscribeCues: (() => void) | undefined;
   let unsubscribeClock: (() => void) | undefined;
   let unsubscribeSeek: (() => void) | undefined;
   let resizeObserver: ResizeObserver | undefined;
   let rafId: number | null = null;
+  let busyRetryRafId: number | null = null;
+  let busyRetryTimerId: number | null = null;
+  let busyRetryCount = 0;
   let lastRafMediaTime = Number.NaN;
   const startupTimer = window.setTimeout(fail, 15_000);
+
+  const rawResize =
+    typeof renderer.resize === "function"
+      ? renderer.resize.bind(renderer)
+      : null;
+  if (rawResize) {
+    renderer.resize = (...args: Parameters<JASSUB["resize"]>) => {
+      if (closed) return Promise.resolve();
+      const [, renderWidth, renderHeight] = args;
+      const { width, height } = readSize();
+      if ((width <= 0 || height <= 0) && (!renderWidth || !renderHeight)) {
+        return Promise.resolve();
+      }
+      return rawResize(...args);
+    };
+  }
+
+  function clearBusyRetry() {
+    if (busyRetryRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(busyRetryRafId);
+      busyRetryRafId = null;
+    }
+    if (busyRetryTimerId !== null) {
+      window.clearTimeout(busyRetryTimerId);
+      busyRetryTimerId = null;
+    }
+  }
+
+  function scheduleBusyRetry() {
+    if (closed || busyRetryRafId !== null || busyRetryTimerId !== null) return;
+    if (busyRetryCount >= MAX_BUSY_RETRIES) return;
+    busyRetryCount += 1;
+    const retry = () => {
+      busyRetryRafId = null;
+      busyRetryTimerId = null;
+      if (!closed && (pendingForce || pendingTick)) {
+        repaint(false);
+      }
+    };
+    if (typeof requestAnimationFrame === "function") {
+      busyRetryRafId = requestAnimationFrame(retry);
+    } else {
+      busyRetryTimerId = window.setTimeout(retry, 16);
+    }
+  }
 
   function onVideoEvent() {
     repaint(true);
@@ -180,7 +247,8 @@ export async function mountAss(
   function onViewportChange() {
     if (closed) return;
     const { width, height } = readSize();
-    if (width > 0 && height > 0 && typeof renderer.resize === "function") {
+    if (width <= 0 || height <= 0) return;
+    if (typeof renderer.resize === "function") {
       void renderer.resize(true).catch(() => {});
     }
     repaint(true);
@@ -189,6 +257,7 @@ export async function mountAss(
   function close() {
     if (closed) return;
     closed = true;
+    clearBusyRetry();
     if (rafId !== null && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(rafId);
       rafId = null;
@@ -200,9 +269,12 @@ export async function mountAss(
     window.removeEventListener("orientationchange", onViewportChange);
     window.removeEventListener("resize", onViewportChange);
     window.visualViewport?.removeEventListener("resize", onViewportChange);
+    document.removeEventListener("fullscreenchange", onViewportChange);
     window.clearTimeout(startupTimer);
     signal.removeEventListener("abort", close);
     nativeVideo?.removeEventListener("loadeddata", onVideoEvent);
+    nativeVideo?.removeEventListener("loadedmetadata", onViewportChange);
+    nativeVideo?.removeEventListener("resize", onViewportChange);
     nativeVideo?.removeEventListener("seeked", onVideoEvent);
     renderer._worker.removeEventListener("error", fail);
     if (unmountCanvas) unmountCanvas();
@@ -226,13 +298,21 @@ export async function mountAss(
 
   function repaint(force = true) {
     if (closed) return;
-    if (force) pendingForce = true;
+    if (force) {
+      pendingForce = true;
+      busyRetryCount = 0;
+    }
     if (rendering || renderer.busy) {
       pendingTick = true;
+      if (!rendering && renderer.busy) {
+        scheduleBusyRetry();
+      }
       return;
     }
+    clearBusyRetry();
+    busyRetryCount = 0;
     const { width, height } = readSize();
-    if (!width || !height) return;
+    if (width <= 0 || height <= 0) return;
     const sizeChanged = width !== lastWidth || height !== lastHeight;
     lastWidth = width;
     lastHeight = height;
@@ -269,12 +349,6 @@ export async function mountAss(
     await renderer.ready;
     if (closed) return;
     initialized = true;
-    if (isVideoElement(target)) {
-      target.insertAdjacentElement("afterend", canvas);
-      unmountCanvas = () => canvas.remove();
-    } else {
-      unmountCanvas = target.mountOverlayCanvas(canvas);
-    }
 
     if (useExternalClock) {
       unsubscribeClock = externalClock
@@ -303,6 +377,8 @@ export async function mountAss(
       await renderer.setVideo(nativeVideo);
       if (closed) return;
       nativeVideo.addEventListener("loadeddata", onVideoEvent);
+      nativeVideo.addEventListener("loadedmetadata", onViewportChange);
+      nativeVideo.addEventListener("resize", onViewportChange);
       nativeVideo.addEventListener("seeked", onVideoEvent);
     }
     if (typeof ResizeObserver !== "undefined") {
@@ -315,6 +391,7 @@ export async function mountAss(
     window.addEventListener("orientationchange", onViewportChange);
     window.addEventListener("resize", onViewportChange);
     window.visualViewport?.addEventListener("resize", onViewportChange);
+    document.addEventListener("fullscreenchange", onViewportChange);
     unsubscribeCues = embedded?.subscribe(({ data, start, duration }) => {
       void renderer.renderer
         .processChunk(data, start, duration)

@@ -48,6 +48,8 @@ export function TrackPickerPopover({
       role="dialog"
       aria-label="Audio and Subtitles"
       data-testid="track-picker-popover"
+      onPointerDown={(e) => e.stopPropagation()}
+      onPointerUp={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="player-popover-header">

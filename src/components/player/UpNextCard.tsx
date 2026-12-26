@@ -56,6 +56,8 @@ export function UpNextCard({
       className={`up-next-card${hudVisible ? " hud-up" : ""}`}
       data-testid="up-next-card"
       aria-label="Up Next"
+      onPointerDown={(e) => e.stopPropagation()}
+      onPointerUp={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="up-next-thumb">

@@ -67,6 +67,8 @@ export function PlayerSettingsMenu({
       role="dialog"
       aria-label="Playback settings"
       data-testid="player-settings-menu"
+      onPointerDown={(e) => e.stopPropagation()}
+      onPointerUp={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="player-popover-header">

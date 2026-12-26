@@ -294,6 +294,11 @@ export function PlayerView({
   const showMobileTransport =
     coarsePointer && hudVisible && !ctrl.showSpinner && !ui.needsUserGesture &&
     !seekFeedback && !ctrl.isCaching && !hasBlockingState && !activePopover && !modalOpen;
+  const suppressBottomPlay =
+    showMobileTransport ||
+    (!hudVisible && coarsePointer && !ctrl.showSpinner && !ui.needsUserGesture &&
+      !ctrl.isCaching && !hasBlockingState && !activePopover && !modalOpen);
+  const disableNativePip = !pipSupported || Boolean(activePopover) || modalOpen;
 
   const handleSelectOption = (option: RankedStreamOption, restartZero: boolean) => {
     setVersionsOpen(false);
@@ -316,11 +321,13 @@ export function PlayerView({
         streamUrl={ctrl.streamUrl} container={ctrl.streamContainer}
         restart={ctrl.restart} subtitleBlobUrl={subtitles.subtitleBlobUrl}
         selectedTrack={ctrl.selectedTrack}
+        disablePictureInPicture={disableNativePip}
       />
 
       <PlayerHudOverlay
         media={media} episode={episode} nextEpisode={nextEpisode}
         playback={effectivePlayback} visible={hudVisible} playing={ui.playing}
+        suppressBottomPlay={suppressBottomPlay}
         playDisabled={!ctrl.canTogglePlay} seekDisabled={!ctrl.canSeek}
         watchTogetherDisabled={watchTogetherDisabled}
         currentTime={ctrl.displayedTime} duration={hudDuration}

@@ -147,6 +147,8 @@ export function StatsForNerdsPopover({
       role="region"
       aria-label="Stats for Nerds"
       data-testid="stats-for-nerds"
+      onPointerDown={(e) => e.stopPropagation()}
+      onPointerUp={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="stats-popover-header">

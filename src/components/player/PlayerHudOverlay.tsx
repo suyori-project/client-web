@@ -77,6 +77,7 @@ export interface PlayerHudOverlayProps {
   playback: ResolvePlaybackResponse | null;
   visible: boolean;
   playing: boolean;
+  suppressBottomPlay?: boolean;
   playDisabled?: boolean;
   seekDisabled?: boolean;
   watchTogetherDisabled?: boolean;
@@ -113,6 +114,7 @@ export function PlayerHudOverlay({
   playback,
   visible,
   playing,
+  suppressBottomPlay = false,
   playDisabled = false,
   seekDisabled,
   watchTogetherDisabled = false,
@@ -214,7 +216,7 @@ export function PlayerHudOverlay({
 
   return (
       <div
-        className={`cinema-hud${visible ? " visible" : ""}`}
+        className={`cinema-hud${visible ? " visible" : ""}${suppressBottomPlay ? " suppress-bottom-play" : ""}`}
         data-testid="cinema-hud"
         data-hud-visible={visible ? "true" : "false"}
         onPointerMove={(e) => {

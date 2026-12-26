@@ -364,6 +364,11 @@
   .up-next-card.hud-up {
     bottom: calc(112px + env(safe-area-inset-bottom, 0px));
   }
+
+  .up-next-dismiss {
+    min-width: var(--suyori-min-touch);
+    min-height: var(--suyori-min-touch);
+  }
 }
 
 @media (max-width: 767px) {
@@ -381,10 +386,5 @@
   .skip-segment-pill.hud-up,
   .up-next-card.hud-up {
     bottom: calc(112px + env(safe-area-inset-bottom, 0px));
-  }
-
-  .up-next-dismiss {
-    min-width: var(--suyori-min-touch);
-    min-height: var(--suyori-min-touch);
   }
 }
