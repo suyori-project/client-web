@@ -304,4 +304,9 @@
   .episode-card-synopsis { display: none; }
   .episode-card-skeleton .skeleton-line-synopsis { display: none; }
   .ep-action-btn { width: 44px; height: 44px; }
+  .related-rail {
+    margin-inline: -16px;
+    padding-inline: 16px;
+    max-width: none;
+  }
 }

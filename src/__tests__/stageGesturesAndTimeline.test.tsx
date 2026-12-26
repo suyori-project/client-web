@@ -503,4 +503,83 @@ describe("Touch-first stage gestures, scrub-and-commit timeline, rate-adjusted E
     expect(stage.classList.contains("has-center-transport")).toBe(false);
     expect(host.querySelector('[data-testid="player-play-toggle"]')).not.toBeNull();
   });
+
+  it("relocates Versions, Audio & Subtitles, and Settings to .cinema-hud-top-right on compact landscape (max-height: 500px) with zero duplicate testids", async () => {
+    let listener: ((ev: MediaQueryListEvent) => void) | null = null;
+    let compactMatches = true;
+    vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: query.includes("max-height: 500px") ? compactMatches : false,
+      media: query,
+      onchange: null,
+      addEventListener: (_ev: string, cb: EventListenerOrEventListenerObject) => {
+        if (query.includes("max-height: 500px") && typeof cb === "function") {
+          listener = cb as (ev: MediaQueryListEvent) => void;
+        }
+      },
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    await act(async () => {
+      root.render(
+        <PlayerHudOverlay
+          media={media}
+          episode={episode}
+          playback={null}
+          visible
+          playing
+          currentTime={15}
+          duration={30}
+          bufferedEnd={30}
+          playbackRate={1}
+          volume={1}
+          muted={false}
+          fullscreen={false}
+          pipSupported={false}
+          activePopover={null}
+          onTogglePlay={vi.fn()}
+          onSeek={vi.fn()}
+          onSkipBy={vi.fn()}
+          onToggleMute={vi.fn()}
+          onChangeVolume={vi.fn()}
+          onOpenVersions={vi.fn()}
+          onTogglePopover={vi.fn()}
+          onTogglePip={vi.fn()}
+          onToggleFullscreen={vi.fn()}
+          onScrubStateChange={vi.fn()}
+          onTimelineHoverChange={vi.fn()}
+          onInteract={vi.fn()}
+        />,
+      );
+    });
+
+    const topRight = host.querySelector(".cinema-hud-top-right")!;
+    const bottomRight = host.querySelector(".cinema-controls-right")!;
+
+    // Compact landscape: utility buttons live in top-right, bottom-right keeps Fullscreen only, and every testid appears once.
+    expect(topRight.querySelector('[data-testid="player-versions-button"]')).not.toBeNull();
+    expect(topRight.querySelector('[data-testid="player-tracks-button"]')).not.toBeNull();
+    expect(topRight.querySelector('[data-testid="player-settings-button"]')).not.toBeNull();
+    expect(bottomRight.querySelector('[data-testid="player-versions-button"]')).toBeNull();
+    expect(bottomRight.querySelector('[data-testid="player-tracks-button"]')).toBeNull();
+    expect(bottomRight.querySelector('[data-testid="player-settings-button"]')).toBeNull();
+    expect(bottomRight.querySelector('[data-testid="player-fullscreen-button"]')).not.toBeNull();
+    expect(host.querySelectorAll('[data-testid="player-versions-button"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[data-testid="player-tracks-button"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[data-testid="player-settings-button"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[data-testid="player-fullscreen-button"]')).toHaveLength(1);
+
+    // Exiting compact landscape moves utility buttons back to bottom-right cleanly.
+    compactMatches = false;
+    await act(async () => {
+      listener?.({ matches: false } as MediaQueryListEvent);
+    });
+    expect(topRight.querySelector('[data-testid="player-versions-button"]')).toBeNull();
+    expect(bottomRight.querySelector('[data-testid="player-versions-button"]')).not.toBeNull();
+    expect(bottomRight.querySelector('[data-testid="player-tracks-button"]')).not.toBeNull();
+    expect(bottomRight.querySelector('[data-testid="player-settings-button"]')).not.toBeNull();
+    expect(host.querySelectorAll('[data-testid="player-versions-button"]')).toHaveLength(1);
+  });
 });

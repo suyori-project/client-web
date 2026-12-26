@@ -421,10 +421,11 @@
   .player-popover {
     left: auto;
     right: max(14px, env(safe-area-inset-right, 0px));
-    bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+    top: calc(56px + env(safe-area-inset-top, 0px));
+    bottom: auto;
     width: min(320px, calc(100% - 28px));
     max-height: calc(
-      100% - 120px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
+      100% - 140px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
     );
   }
 
