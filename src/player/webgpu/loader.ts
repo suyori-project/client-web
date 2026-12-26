@@ -6,17 +6,110 @@ import {
 
 const EMBEDDED_MODULE_PATH = "/webgpu-player/webgpu-player/EmbeddedPlayer.js";
 const ADAPTER_PROBE_TIMEOUT_MS = 5_000;
+const WEBGPU_INCOMPATIBLE_STORAGE_KEY = "suyori:webgpu-incompatible";
+const EXTERNAL_TEXTURE_PROBE_WGSL = `@group(0) @binding(0) var ext_tex: texture_external;
+@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(0.0); }`;
+
+const PERMANENT_WEBGPU_RUNTIME_ERROR_PATTERN =
+  /pipeline-creation-failed|color-pipeline-unavailable|gpu-unavailable|gpu-api-unavailable|adapter-unavailable|device-unavailable|device-request-failed|webgpu-engine-unavailable|webgpu-unavailable|device-lost|texture_external/i;
+
+interface GpuCompilationMessageLike {
+  type?: string;
+  message?: string;
+}
+
+interface GpuShaderModuleLike {
+  getCompilationInfo?: () => Promise<{
+    messages?: ReadonlyArray<GpuCompilationMessageLike>;
+  }>;
+}
+
+interface GpuDeviceLike {
+  importExternalTexture?: unknown;
+  createShaderModule?: (descriptor: { code: string }) => GpuShaderModuleLike;
+  pushErrorScope?: (filter: string) => void;
+  popErrorScope?: () => Promise<unknown>;
+  destroy?: () => void;
+}
+
+interface GpuAdapterLike {
+  requestDevice?: () => Promise<GpuDeviceLike | null>;
+}
 
 export interface WebGpuRuntimeProbeEnv {
   isSecureContext?: boolean;
   gpu?: { requestAdapter: () => Promise<unknown> } | null;
   hasVideoDecoder?: boolean;
   hasAudioWorklet?: boolean;
+  supportsExternalTexture?: boolean;
 }
 
 let cachedAdapterPromise: Promise<boolean> | null = null;
 let cachedEnginePromise: Promise<WebGpuEmbeddedModule | null> | null = null;
+let webgpuIncompatibleReason: string | null = null;
 const shaderSourceCache = new Map<string, Promise<string>>();
+const cacheResetListeners = new Set<() => void>();
+
+/** Registers a callback invoked whenever WebGPU capability caches are reset. */
+export function registerWebGpuCacheReset(listener: () => void): void {
+  cacheResetListeners.add(listener);
+}
+
+function notifyCacheReset(): void {
+  for (const listener of cacheResetListeners) {
+    try {
+      listener();
+    } catch {
+      // Ignore cache reset listener errors.
+    }
+  }
+}
+
+/**
+ * Identifies permanent browser/GPU capability failures that mean WebGPU video
+ * presentation cannot succeed during the current browser session.
+ */
+export function isPermanentWebGpuRuntimeError(reason: string): boolean {
+  return PERMANENT_WEBGPU_RUNTIME_ERROR_PATTERN.test(reason);
+}
+
+/** Returns true if WebGPU has been marked incompatible for the current session. */
+export function isWebGpuRuntimeMarkedIncompatible(): boolean {
+  if (webgpuIncompatibleReason !== null) return true;
+  try {
+    const stored = globalThis.sessionStorage?.getItem(
+      WEBGPU_INCOMPATIBLE_STORAGE_KEY,
+    );
+    if (stored) {
+      webgpuIncompatibleReason = stored;
+      return true;
+    }
+  } catch {
+    // Ignore unavailable or restricted sessionStorage.
+  }
+  return false;
+}
+
+/**
+ * Persists a permanent WebGPU runtime incompatibility verdict for the current
+ * browser session and invalidates cached capability probes so subsequent
+ * episodes skip straight to HTML5/HLS without repeating a WebGPU failure.
+ */
+export function markWebGpuRuntimeIncompatible(reason: string): void {
+  const normalized = reason.trim() || "webgpu-incompatible";
+  webgpuIncompatibleReason = normalized;
+  cachedAdapterPromise = null;
+  warmUpPromise = null;
+  try {
+    globalThis.sessionStorage?.setItem(
+      WEBGPU_INCOMPATIBLE_STORAGE_KEY,
+      normalized,
+    );
+  } catch {
+    // Ignore unavailable or restricted sessionStorage.
+  }
+  notifyCacheReset();
+}
 
 function readDefaultProbeEnv(): WebGpuRuntimeProbeEnv {
   const g = globalThis as unknown as {
@@ -33,14 +126,134 @@ function readDefaultProbeEnv(): WebGpuRuntimeProbeEnv {
   };
 }
 
+function raceWithTimeout<T>(
+  promise: Promise<T>,
+  remainingMs: () => number,
+  fallback: T,
+): Promise<T> {
+  const ms = remainingMs();
+  if (ms <= 0) return Promise.resolve(fallback);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => {
+      timer = setTimeout(() => resolve(fallback), ms);
+    }),
+  ]).finally(() => {
+    clearTimeout(timer);
+  });
+}
+
+async function validateExternalTextureSupport(
+  adapter: unknown,
+  remainingMs: () => number,
+): Promise<{ supported: boolean; permanent: boolean }> {
+  const adapterLike = adapter as GpuAdapterLike;
+  if (typeof adapterLike.requestDevice !== "function") {
+    return { supported: true, permanent: false };
+  }
+
+  let timedOut = false;
+  let device: GpuDeviceLike | null = null;
+  try {
+    const devicePromise = Promise.resolve()
+      .then(() => adapterLike.requestDevice!())
+      .then((dev) => {
+        if (timedOut && dev) {
+          try {
+            dev.destroy?.();
+          } catch {
+            // Ignore late cleanup errors.
+          }
+        }
+        return dev ?? null;
+      })
+      .catch(() => null);
+
+    device = await raceWithTimeout(devicePromise, remainingMs, null);
+    if (!device) {
+      timedOut = true;
+      return { supported: false, permanent: false };
+    }
+
+    if (typeof device.importExternalTexture !== "function") {
+      return { supported: false, permanent: true };
+    }
+
+    if (typeof device.createShaderModule === "function") {
+      const hasErrorScope =
+        typeof device.pushErrorScope === "function" &&
+        typeof device.popErrorScope === "function";
+      if (hasErrorScope) {
+        try {
+          device.pushErrorScope!("validation");
+        } catch {
+          // Proceed with compilation info inspection if error scopes are unsupported.
+        }
+      }
+
+      let shaderOk = true;
+      try {
+        const mod = device.createShaderModule({
+          code: EXTERNAL_TEXTURE_PROBE_WGSL,
+        });
+        if (typeof mod?.getCompilationInfo === "function") {
+          const info = await raceWithTimeout(
+            mod.getCompilationInfo().catch(() => null),
+            remainingMs,
+            null,
+          );
+          if (!info) {
+            return { supported: false, permanent: false };
+          }
+          if (info.messages?.some((m) => m.type === "error")) {
+            shaderOk = false;
+          }
+        }
+      } catch {
+        shaderOk = false;
+      } finally {
+        if (hasErrorScope) {
+          const validationError = await raceWithTimeout(
+            device.popErrorScope!().catch(() => null),
+            remainingMs,
+            null,
+          );
+          if (validationError) shaderOk = false;
+        }
+      }
+
+      if (!shaderOk) {
+        return { supported: false, permanent: true };
+      }
+    }
+
+    return { supported: true, permanent: false };
+  } catch {
+    return { supported: false, permanent: false };
+  } finally {
+    timedOut = true;
+    try {
+      device?.destroy?.();
+    } catch {
+      // Ignore cleanup errors.
+    }
+  }
+}
+
 /**
- * Probes real browser WebGPU, WebCodecs, and AudioWorklet readiness without
- * fabricating support. When called without overrides, caches the adapter probe
- * result for the current document session.
+ * Probes real browser WebGPU, WGSL `texture_external`, WebCodecs, and
+ * AudioWorklet readiness without fabricating support or User-Agent sniffing.
+ * When called without overrides, caches the adapter probe result for the
+ * current document session.
  */
 export async function probeWebGpuRuntime(
   overrideEnv?: WebGpuRuntimeProbeEnv,
 ): Promise<boolean> {
+  if (isWebGpuRuntimeMarkedIncompatible()) {
+    return false;
+  }
+
   const env = overrideEnv
     ? { ...readDefaultProbeEnv(), ...overrideEnv }
     : readDefaultProbeEnv();
@@ -50,7 +263,8 @@ export async function probeWebGpuRuntime(
     !env.gpu ||
     typeof env.gpu.requestAdapter !== "function" ||
     !env.hasVideoDecoder ||
-    !env.hasAudioWorklet
+    !env.hasAudioWorklet ||
+    env.supportsExternalTexture === false
   ) {
     return false;
   }
@@ -58,28 +272,45 @@ export async function probeWebGpuRuntime(
   const runProbe = async (
     gpu: { requestAdapter: () => Promise<unknown> },
   ): Promise<boolean> => {
-    const attempt = async (): Promise<boolean> => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
+    const attempt = async (): Promise<{
+      supported: boolean;
+      permanent: boolean;
+    }> => {
+      const deadline = Date.now() + ADAPTER_PROBE_TIMEOUT_MS;
+      const remainingMs = () => Math.max(0, deadline - Date.now());
       try {
-        const adapter = await Promise.race([
+        const adapter = await raceWithTimeout(
           gpu.requestAdapter().catch(() => null),
-          new Promise<null>((resolve) => {
-            timer = setTimeout(() => resolve(null), ADAPTER_PROBE_TIMEOUT_MS);
-          }),
-        ]);
-        return Boolean(adapter);
+          remainingMs,
+          null,
+        );
+        if (!adapter) return { supported: false, permanent: false };
+        if (env.supportsExternalTexture === true) {
+          return { supported: true, permanent: false };
+        }
+        return await validateExternalTextureSupport(adapter, remainingMs);
       } catch {
-        return false;
-      } finally {
-        clearTimeout(timer);
+        return { supported: false, permanent: false };
       }
     };
-    if (await attempt()) return true;
+
+    const first = await attempt();
+    if (first.supported) return true;
+    if (first.permanent) {
+      if (!overrideEnv) {
+        markWebGpuRuntimeIncompatible("texture-external-unsupported");
+      }
+      return false;
+    }
     // On cold browser startup the GPU process may still be initializing on the
     // very first requestAdapter() call; retry once briefly unless overridden.
     if (!overrideEnv) {
       await new Promise((resolve) => setTimeout(resolve, 150));
-      return attempt();
+      const second = await attempt();
+      if (second.supported) return true;
+      if (second.permanent) {
+        markWebGpuRuntimeIncompatible("texture-external-unsupported");
+      }
     }
     return false;
   };
@@ -97,11 +328,19 @@ export async function probeWebGpuRuntime(
   return cachedAdapterPromise;
 }
 
-/** Resets cached probes and loaders (used by unit tests). */
+/** Resets cached probes, loaders, and session incompatibility state (used by unit tests). */
 export function resetWebGpuLoaderCache(): void {
   cachedAdapterPromise = null;
   cachedEnginePromise = null;
+  warmUpPromise = null;
+  webgpuIncompatibleReason = null;
   shaderSourceCache.clear();
+  try {
+    globalThis.sessionStorage?.removeItem(WEBGPU_INCOMPATIBLE_STORAGE_KEY);
+  } catch {
+    // Ignore unavailable or restricted sessionStorage.
+  }
+  notifyCacheReset();
 }
 
 /**

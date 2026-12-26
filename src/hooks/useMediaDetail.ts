@@ -8,26 +8,21 @@ import type {
   PlaybackResumeState,
 } from "../api/types.ts";
 import { viewCache } from "../state/viewCache.ts";
+import { isEpisodeWatched, isRegularEpisode } from "../ui/mediaHelpers.ts";
 
-function pickInitialEpisode(
+export function pickInitialEpisode(
   episodes: EpisodeMetadata[],
   entry?: LibraryEntry,
 ): EpisodeMetadata | undefined {
   if (episodes.length === 0) return undefined;
-  const watchedIds = new Set(entry?.watchedEpisodeIds ?? []);
-  if (watchedIds.size > 0) {
-    const firstUnwatched = episodes.find(
-      (ep) =>
-        ep.episodeRef?.canonicalEpisodeId &&
-        !watchedIds.has(ep.episodeRef.canonicalEpisodeId),
-    );
-    if (firstUnwatched) return firstUnwatched;
-  }
-  const progress = entry?.progressCount ?? 0;
-  if (progress > 0 && progress < episodes.length) {
-    return episodes[progress];
-  }
-  return episodes[0];
+  const firstUnwatchedRegular = episodes.find(
+    (ep, idx) => isRegularEpisode(ep) && !isEpisodeWatched(ep, entry, idx),
+  );
+  if (firstUnwatchedRegular) return firstUnwatchedRegular;
+  const firstUnwatched = episodes.find(
+    (ep, idx) => !isEpisodeWatched(ep, entry, idx),
+  );
+  return firstUnwatched ?? episodes[0];
 }
 
 export function useMediaDetail(
@@ -45,7 +40,20 @@ export function useMediaDetail(
     "loading",
   );
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), [client, profileId]);
+  const bgRefreshRequests = useRef<Set<AbortController>>(new Set());
+  const mediaRef = useRef(media);
+  mediaRef.current = media;
+  const statusRef = useRef(status);
+  statusRef.current = status;
+
+  useEffect(
+    () => () => {
+      request.current?.abort();
+      for (const ac of bgRefreshRequests.current) ac.abort();
+      bgRefreshRequests.current.clear();
+    },
+    [client, profileId],
+  );
 
   async function load(summary: CanonicalMedia, refresh = false) {
     const canonicalMediaId = summary.ref?.canonicalId;
@@ -100,6 +108,12 @@ export function useMediaDetail(
         relations: rels,
         updatedAt: Date.now(),
       });
+      viewCache.patchMediaEntry(
+        profileId,
+        canonicalMediaId,
+        (item) => ({ ...item, profileEntry: next.profileEntry }),
+        next,
+      );
       setMedia(next);
       setEpisodes(list);
       setEpisodeProgress(progress);
@@ -129,8 +143,43 @@ export function useMediaDetail(
   }
 
   function refresh(mediaId: string) {
-    if (status === "ready" && media?.ref?.canonicalId === mediaId)
-      void load(media, true);
+    const current = mediaRef.current;
+    if (statusRef.current === "ready" && current?.ref?.canonicalId === mediaId) {
+      void load(current, true);
+      return;
+    }
+    if (!profileId || !mediaId) return;
+    const controller = new AbortController();
+    bgRefreshRequests.current.add(controller);
+    void client.media
+      .getMedia({ profileId, canonicalMediaId: mediaId }, controller.signal)
+      .then((detail) => {
+        if (controller.signal.aborted) return;
+        const next = detail.media;
+        if (
+          next?.ref?.canonicalId !== mediaId ||
+          (next.profileEntry && next.profileEntry.profileId !== profileId)
+        ) {
+          return;
+        }
+        viewCache.setMediaDetail(profileId, mediaId, {
+          media: next,
+          episodes: detail.episodes ?? [],
+          episodeProgress: detail.episodeProgress ?? [],
+          relations: detail.relations ?? [],
+          updatedAt: Date.now(),
+        });
+        viewCache.patchMediaEntry(
+          profileId,
+          mediaId,
+          (item) => ({ ...item, profileEntry: next.profileEntry }),
+          next,
+        );
+      })
+      .catch(() => {})
+      .finally(() => {
+        bgRefreshRequests.current.delete(controller);
+      });
   }
 
   function updateEntry(entry?: LibraryEntry) {
@@ -141,16 +190,25 @@ export function useMediaDetail(
         (entry.profileId !== profileId || entry.media?.canonicalId !== id))
     )
       return;
+    const nextMedia =
+      media && media.ref?.canonicalId === id
+        ? { ...media, profileEntry: entry }
+        : undefined;
     setMedia((current) =>
       current && current.ref?.canonicalId === id
         ? { ...current, profileEntry: entry }
         : current,
     );
     if (profileId) {
-      viewCache.patchMediaEntry(profileId, id, (item) => ({
-        ...item,
-        profileEntry: entry,
-      }));
+      viewCache.patchMediaEntry(
+        profileId,
+        id,
+        (item) => ({
+          ...item,
+          profileEntry: entry,
+        }),
+        nextMedia,
+      );
     }
   }
 

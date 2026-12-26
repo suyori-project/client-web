@@ -64,6 +64,20 @@ class ProfileViewCache {
   private discoverStates = new Map<string, DiscoverUiState>();
   private calendars = new Map<string, AiringScheduleEntry[]>();
   private scrolls = new Map<string, number>();
+  private listeners = new Set<(profileId: string) => void>();
+
+  subscribe(listener: (profileId: string) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private emitChange(profileId: string) {
+    for (const listener of this.listeners) {
+      listener(profileId);
+    }
+  }
 
   private layoutKey(profileId: string, placementId: string) {
     return `${profileId}:layout:${placementId}`;
@@ -192,6 +206,7 @@ class ProfileViewCache {
     profileId: string,
     mediaId: string,
     patchEntry: (media: CanonicalMedia) => CanonicalMedia,
+    upsertMedia?: CanonicalMedia,
   ) {
     const detail = this.getMediaDetail(profileId, mediaId);
     if (detail) {
@@ -203,51 +218,81 @@ class ProfileViewCache {
     }
     const lib = this.libraries.get(profileId);
     if (lib) {
-      let changed = false;
-      const updated = lib.map((item) => {
-        if (item.ref?.canonicalId !== mediaId) return item;
-        changed = true;
-        return patchEntry(item);
-      });
-      if (changed) this.libraries.set(profileId, updated);
+      let found = false;
+      const updated = lib
+        .map((item) => {
+          if (item.ref?.canonicalId !== mediaId) return item;
+          found = true;
+          return patchEntry(item);
+        })
+        .filter((item) =>
+          item.ref?.canonicalId === mediaId ? Boolean(item.profileEntry) : true,
+        );
+      if (found) {
+        this.libraries.set(profileId, updated);
+      } else if (upsertMedia?.profileEntry?.status) {
+        this.libraries.set(profileId, [upsertMedia, ...lib]);
+      }
     }
     // Patch Continue Watching snapshots for this profile.
     const prefix = `${profileId}:cw:`;
+    const upsertDomain =
+      upsertMedia?.ref?.domain ?? upsertMedia?.metadata?.domain;
+    const upsertStatus = upsertMedia?.profileEntry?.status;
+    const upsertWatching =
+      upsertStatus === "WATCH_STATUS_WATCHING" ||
+      upsertStatus === "WATCH_STATUS_REWATCHING";
     for (const [key, list] of this.continueWatching.entries()) {
       if (!key.startsWith(prefix)) continue;
-      let changed = false;
+      let found = false;
       const next = list
         .map((item) => {
           if (item.ref?.canonicalId !== mediaId) return item;
-          changed = true;
+          found = true;
           return patchEntry(item);
         })
         .filter((item) => {
           if (item.ref?.canonicalId !== mediaId) return true;
           const status = item.profileEntry?.status;
           return (
-            !status ||
-            status === "WATCH_STATUS_WATCHING" ||
-            status === "WATCH_STATUS_REWATCHING"
+            Boolean(item.profileEntry) &&
+            (!status ||
+              status === "WATCH_STATUS_WATCHING" ||
+              status === "WATCH_STATUS_REWATCHING")
           );
         });
-      if (changed) this.continueWatching.set(key, next);
+      if (found) {
+        this.continueWatching.set(key, next);
+      } else if (upsertMedia && upsertWatching) {
+        const scope = key.slice(prefix.length);
+        if (scope === "all" || (upsertDomain && scope === upsertDomain)) {
+          this.continueWatching.set(key, [upsertMedia, ...list]);
+        }
+      }
     }
     // Patch shelf items for this profile.
     const layoutPrefix = `${profileId}:layout:`;
     for (const [key, layout] of this.layouts.entries()) {
       if (!key.startsWith(layoutPrefix)) continue;
-      const shelves = layout.shelves?.map((shelf) => ({
-        ...shelf,
-        items: shelf.items?.map((item) =>
-          item.ref?.canonicalId === mediaId ? patchEntry(item) : item,
-        ),
-      }));
-      const items = layout.items?.map((item) =>
-        item.ref?.canonicalId === mediaId ? patchEntry(item) : item,
-      );
-      this.layouts.set(key, { ...layout, shelves, items });
+      let changed = false;
+      const shelves = layout.shelves?.map((shelf) => {
+        let shelfChanged = false;
+        const nextItems = shelf.items?.map((item) => {
+          if (item.ref?.canonicalId !== mediaId) return item;
+          shelfChanged = true;
+          changed = true;
+          return patchEntry(item);
+        });
+        return shelfChanged ? { ...shelf, items: nextItems } : shelf;
+      });
+      const items = layout.items?.map((item) => {
+        if (item.ref?.canonicalId !== mediaId) return item;
+        changed = true;
+        return patchEntry(item);
+      });
+      if (changed) this.layouts.set(key, { ...layout, shelves, items });
     }
+    this.emitChange(profileId);
   }
 
   getLibrary(profileId: string): CanonicalMedia[] | undefined {

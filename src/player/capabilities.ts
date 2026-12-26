@@ -2,7 +2,11 @@ import type { ClientCapabilities, HdrProfile } from "../api/types.ts";
 
 import { supportsStyledSubtitles } from "./assRenderer.ts";
 import { probeDemuxSupport, type DemuxSupport } from "./matroska/support.ts";
-import { probeWebGpuRuntime } from "./webgpu/loader.ts";
+import {
+  isWebGpuRuntimeMarkedIncompatible,
+  probeWebGpuRuntime,
+  registerWebGpuCacheReset,
+} from "./webgpu/loader.ts";
 import {
   WEBGPU_AUDIO_CODECS,
   WEBGPU_DIRECT_CONTAINERS,
@@ -243,6 +247,15 @@ async function probeBitDepth(
 }
 
 let defaultProbeCache: Promise<BrowserCapabilityResult> | null = null;
+let defaultProbeCacheWasIncompatible = false;
+
+/** Resets cached default browser capability probes (used on WebGPU fallback and in unit tests). */
+export function resetCapabilityProbeCache(): void {
+  defaultProbeCache = null;
+  defaultProbeCacheWasIncompatible = false;
+}
+
+registerWebGpuCacheReset(resetCapabilityProbeCache);
 
 /**
  * Probe WebGPU-Player readiness, HTML5 containers/codecs, supplemental WASM/WGSL
@@ -252,13 +265,19 @@ let defaultProbeCache: Promise<BrowserCapabilityResult> | null = null;
 export async function probeBrowserCapabilities(
   overrideEnv?: CapabilityProbeEnv,
 ): Promise<BrowserCapabilityResult> {
+  const incompatible = isWebGpuRuntimeMarkedIncompatible();
   if (!overrideEnv && defaultProbeCache) {
-    return defaultProbeCache;
+    if (!incompatible || defaultProbeCacheWasIncompatible) {
+      return defaultProbeCache;
+    }
+    defaultProbeCache = null;
   }
   const run = probeBrowserCapabilitiesUncached(overrideEnv);
   if (!overrideEnv) {
+    defaultProbeCacheWasIncompatible = incompatible;
     defaultProbeCache = run.catch((err) => {
       defaultProbeCache = null;
+      defaultProbeCacheWasIncompatible = false;
       throw err;
     });
   }
@@ -325,7 +344,7 @@ async function probeBrowserCapabilitiesUncached(
   const webgpuAvailable =
     env.webgpuSupported !== undefined
       ? env.webgpuSupported
-      : hasWebGpuGlobals
+      : hasWebGpuGlobals && !isWebGpuRuntimeMarkedIncompatible()
         ? await probeWebGpuRuntime()
         : false;
 

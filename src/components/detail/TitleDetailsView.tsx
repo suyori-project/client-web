@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   makeIdempotencyKey,
   type SuyoriConnectClient,
@@ -10,6 +10,8 @@ import type {
   LibraryEntry,
 } from "../../api/types.ts";
 import { useDelayedBusy } from "../../hooks/useDelayedBusy.ts";
+import { useDiscoveryPrewarm } from "../../hooks/useDiscoveryPrewarm.ts";
+import { pickInitialEpisode } from "../../hooks/useMediaDetail.ts";
 import { useSyncConflicts } from "../../hooks/useSyncConflicts.ts";
 import { BadgePill } from "../../ui/ActionPill.tsx";
 import { SmartImage } from "../../ui/ArtworkFallback.tsx";
@@ -123,16 +125,38 @@ export const TitleDetailsView = memo(function TitleDetailsView({
     studios,
   ].filter(Boolean);
 
-  const nextEpisode = selectedEpisode ?? episodes[0];
+  const isMovie = domain === "MEDIA_DOMAIN_MOVIE";
+  const nextEpisode = useMemo(() => {
+    if (episodes.length > 0) {
+      return pickInitialEpisode(episodes, entry) ?? selectedEpisode ?? episodes[0];
+    }
+    return selectedEpisode;
+  }, [episodes, entry, selectedEpisode]);
+  const prewarmEpisodeId = isMovie
+    ? undefined
+    : nextEpisode?.episodeRef?.canonicalEpisodeId;
+  useDiscoveryPrewarm({
+    client,
+    profileId,
+    canonicalMediaId,
+    canonicalEpisodeId: prewarmEpisodeId,
+    enabled:
+      status === "ready" &&
+      Boolean(canonicalMediaId) &&
+      (isMovie || Boolean(prewarmEpisodeId)),
+  });
+
   const progress = entry?.progressCount ?? 0;
+  const hasWatchHistory =
+    progress > 0 || (entry?.watchedEpisodeIds?.length ?? 0) > 0;
   const primaryLabel =
-    domain === "MEDIA_DOMAIN_MOVIE"
+    isMovie
       ? entry?.status === "WATCH_STATUS_COMPLETED"
         ? "Rewatch"
         : "Play"
       : entry?.status === "WATCH_STATUS_COMPLETED"
         ? "Rewatch"
-        : nextEpisode && progress > 0
+        : nextEpisode && hasWatchHistory
           ? `Resume ${formatEpisodeCode(nextEpisode)}`
           : nextEpisode
             ? `Play ${formatEpisodeCode(nextEpisode)}`

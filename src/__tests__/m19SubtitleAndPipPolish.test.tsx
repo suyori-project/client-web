@@ -473,13 +473,16 @@ describe("M19 progressive subtitle convergence, PiP isolation, popover pointer c
     expect(playbackCss).toContain(".cinema-hud.suppress-bottom-play .hud-play-btn");
     expect(playbackCss).not.toContain("height: calc(100% - 94px)");
     expect(playbackCss).toMatch(/\.cinema-scrims\s*\{[\s\S]*?z-index:\s*2;/);
-    expect(playbackCss).toMatch(/\.ass-overlay\s*\{[\s\S]*?z-index:\s*3;/);
-    expect(playbackCss).toMatch(/\.cinema-hud\s*\{[\s\S]*?z-index:\s*10;/);
     expect(playbackCss).toMatch(
-      /@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)[\s\S]*?\.cinema-player\[data-hud-visible="true"\]\s+\.ass-overlay[\s\S]*?top:\s*56px\s*!important;[\s\S]*?bottom:\s*72px\s*!important;[\s\S]*?height:\s*calc\(100%\s*-\s*128px\)\s*!important;/,
+      /\.ass-overlay\s*\{[\s\S]*?position:\s*absolute;[\s\S]*?inset:\s*0;[\s\S]*?width:\s*100%;[\s\S]*?max-width:\s*100%;[\s\S]*?height:\s*100%;[\s\S]*?max-height:\s*100%;[\s\S]*?object-fit:\s*contain;[\s\S]*?pointer-events:\s*none;[\s\S]*?z-index:\s*3;/,
     );
-    expect(playbackCss).toMatch(
-      /@media\s*\(orientation:\s*landscape\)\s*and\s*\(min-height:\s*501px\)[\s\S]*?\.cinema-player\[data-hud-visible="true"\]\s+\.ass-overlay[\s\S]*?top:\s*56px\s*!important;[\s\S]*?bottom:\s*96px\s*!important;[\s\S]*?height:\s*calc\(100%\s*-\s*152px\)\s*!important;[\s\S]*?\.cinema-player\[data-hud-visible="true"\]\[data-popover-open="true"\]\s+\.ass-overlay[\s\S]*?right:\s*calc\(332px/,
+    expect(playbackCss).toMatch(/\.cinema-hud\s*\{[\s\S]*?z-index:\s*10;/);
+    // ASS/PGS overlays MUST stay strictly locked 1:1 to video coordinates without hover-shrink or popover-shift overrides.
+    expect(playbackCss).not.toMatch(/data-hud-visible="true"[^\n]*\.ass-overlay/);
+    expect(playbackCss).not.toMatch(/data-popover-open="true"[^\n]*\.ass-overlay/);
+    // Plain text VTT/SRT cue banners still lift above the visible HUD.
+    expect(timelineCss).toMatch(
+      /\.subtitle-cue-banner\.hud-up\s*\{[\s\S]*?bottom:\s*calc\(108px/,
     );
     expect(host.querySelector('[data-testid="cinema-scrims"]')).not.toBeNull();
     expect(hud.querySelector(".cinema-scrim-top")).toBeNull();

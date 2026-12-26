@@ -111,6 +111,16 @@ export function LibraryView({
   }, [client, profileId]);
 
   useEffect(() => {
+    return viewCache.subscribe((changedProfileId) => {
+      if (changedProfileId !== profileId) return;
+      const latest = viewCache.getLibrary(profileId);
+      if (latest !== undefined) {
+        setAllMedia((prev) => (prev === latest ? prev : latest));
+      }
+    });
+  }, [profileId]);
+
+  useEffect(() => {
     void loadLibrary();
     return () => reqRef.current?.abort();
   }, [loadLibrary]);
