@@ -20,6 +20,7 @@ export interface HeroSpotlightProps {
   items: CanonicalMedia[];
   alwaysChoose?: boolean;
   onPlay: (media: CanonicalMedia) => void;
+  onPrewarm?: (media: CanonicalMedia) => void;
   onOpenVersions?: (media: CanonicalMedia) => void;
   onOpenDetails: (media: CanonicalMedia) => void;
 }
@@ -28,6 +29,7 @@ export const HeroSpotlight = memo(function HeroSpotlight({
   items,
   alwaysChoose = false,
   onPlay,
+  onPrewarm,
   onOpenVersions,
   onOpenDetails,
 }: HeroSpotlightProps) {
@@ -181,6 +183,8 @@ export const HeroSpotlight = memo(function HeroSpotlight({
                   type="button"
                   data-testid="hero-play-button"
                   className="action-pill action-pill-primary action-pill-split-main"
+                  onPointerEnter={() => onPrewarm?.(current)}
+                  onFocus={() => onPrewarm?.(current)}
                   onClick={() => onPlay(current)}
                 >
                   <PlayIcon size={16} />
@@ -193,6 +197,8 @@ export const HeroSpotlight = memo(function HeroSpotlight({
                   className="action-pill action-pill-primary action-pill-split-chevron"
                   aria-label="Choose version"
                   title="Choose version"
+                  onPointerEnter={() => onPrewarm?.(current)}
+                  onFocus={() => onPrewarm?.(current)}
                   onClick={() => onOpenVersions?.(current)}
                 >
                   <ChevronDownIcon size={16} />
@@ -203,6 +209,8 @@ export const HeroSpotlight = memo(function HeroSpotlight({
                 type="button"
                 data-testid="hero-play-button"
                 className="action-pill action-pill-primary"
+                onPointerEnter={() => onPrewarm?.(current)}
+                onFocus={() => onPrewarm?.(current)}
                 onClick={() => onPlay(current)}
               >
                 <PlayIcon size={16} />

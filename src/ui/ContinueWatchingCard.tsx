@@ -14,12 +14,14 @@ export interface ContinueWatchingCardProps {
   media: CanonicalMedia;
   onOpenDetails: (media: CanonicalMedia) => void;
   onPlay: (media: CanonicalMedia) => void;
+  onPrewarm?: (media: CanonicalMedia) => void;
 }
 
 export const ContinueWatchingCard = memo(function ContinueWatchingCard({
   media,
   onOpenDetails,
   onPlay,
+  onPrewarm,
 }: ContinueWatchingCardProps) {
   const id = media.ref?.canonicalId;
   if (!id) return null;
@@ -66,6 +68,8 @@ export const ContinueWatchingCard = memo(function ContinueWatchingCard({
         className="cw-still-wrap cw-still-btn"
         aria-label={`Play ${title}`}
         data-testid="cw-play-button"
+        onPointerEnter={() => onPrewarm?.(media)}
+        onFocus={() => onPrewarm?.(media)}
         onClick={() => onPlay(media)}
       >
         <SmartImage src={still} domain={domain} fallbackSize={28} />

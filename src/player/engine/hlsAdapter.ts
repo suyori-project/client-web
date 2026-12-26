@@ -1,5 +1,5 @@
 import type { BrowserAudioTrack } from "../../components/player/TrackPickerPopover.tsx";
-import { isHlsStream } from "../sessionHelpers.ts";
+import { computeBufferedEnd, isHlsStream } from "../sessionHelpers.ts";
 import { matchAudioTrack, type EngineLoadRequest } from "./types.ts";
 
 export type HlsRouteLabel = "HLS.js (MSE)" | "HLS (Native)";
@@ -24,12 +24,32 @@ export interface HlsLevelUpdatedDataLike {
   };
 }
 
+export interface HlsFragLoadedDataLike {
+  frag?: {
+    sn?: number | string;
+    type?: string;
+    byteLength?: number | null;
+    stats?: {
+      loaded?: number;
+      total?: number;
+    };
+  };
+  payload?: {
+    byteLength?: number;
+  } | null;
+  stats?: {
+    loaded?: number;
+    total?: number;
+  };
+}
+
 export interface HlsInstanceLike {
   audioTracks: readonly HlsTrackLike[];
   audioTrack: number;
   loadSource(url: string): void;
   attachMedia(video: HTMLVideoElement): void;
   startLoad(startPosition?: number): void;
+  stopLoad?(): void;
   recoverMediaError(): void;
   on(event: string, listener: (event: string, data: unknown) => void): void;
   destroy(): void;
@@ -42,6 +62,7 @@ export interface HlsConstructorLike {
     LEVEL_UPDATED: string;
     AUDIO_TRACKS_UPDATED: string;
     AUDIO_TRACK_SWITCHED: string;
+    FRAG_LOADED?: string;
     ERROR: string;
   };
   ErrorTypes: {
@@ -51,7 +72,8 @@ export interface HlsConstructorLike {
   new (config?: Record<string, unknown>): HlsInstanceLike;
 }
 
-export type HlsModuleLoader = () => Promise<{ default: HlsConstructorLike } | HlsConstructorLike>;
+export type HlsModuleResult = { default: HlsConstructorLike } | HlsConstructorLike;
+export type HlsModuleLoader = () => Promise<HlsModuleResult>;
 
 export interface HlsAdapterCallbacks {
   onRoute: (route: HlsRouteLabel) => void;
@@ -70,6 +92,14 @@ export interface HlsSessionHandle {
 
 const MAX_FATAL_NETWORK_RETRIES = 2;
 const MAX_FATAL_MEDIA_RETRIES = 2;
+
+export const HLS_TINY_FRAG_MAX_BYTES = 64;
+export const HLS_FRAG_LOOP_WINDOW_MS = 2_000;
+export const HLS_FRAG_LOOP_THRESHOLD = 6;
+export const HLS_EMPTY_FRAG_RETRY_BACKOFF_MS = 1_000;
+export const HLS_MAX_EMPTY_FRAG_RETRIES = 2;
+export const HLS_EMPTY_SEGMENT_ERROR_MESSAGE =
+  "Stream segment data is temporarily unavailable. Please retry.";
 
 export function isMseHlsSupported(): boolean {
   const g = globalThis as unknown as {
@@ -119,8 +149,67 @@ export function mapHlsAudioTracks(
   }));
 }
 
-function defaultLoadHlsModule(): Promise<{ default: HlsConstructorLike }> {
+function defaultImportHlsModule(): Promise<HlsModuleResult> {
   return import("hls.js") as unknown as Promise<{ default: HlsConstructorLike }>;
+}
+
+let cachedHlsModulePromise: Promise<HlsModuleResult> | null = null;
+let hlsModuleImporter: HlsModuleLoader = defaultImportHlsModule;
+
+function loadCachedHlsModule(): Promise<HlsModuleResult> {
+  if (!cachedHlsModulePromise) {
+    const promise = hlsModuleImporter().catch((err) => {
+      if (cachedHlsModulePromise === promise) {
+        cachedHlsModulePromise = null;
+      }
+      throw err;
+    });
+    cachedHlsModulePromise = promise;
+  }
+  return cachedHlsModulePromise;
+}
+
+/**
+ * Memoized preloader for the hls.js dynamic chunk. Starts loading when MSE is
+ * available so the bundle downloads and parses in parallel with ResolvePlayback.
+ * Rejections are swallowed and evicted so subsequent loads can retry cleanly.
+ */
+export function preloadHlsModule(): Promise<HlsModuleResult | null> {
+  if (!isMseHlsSupported()) {
+    return Promise.resolve(null);
+  }
+  return loadCachedHlsModule().catch(() => null);
+}
+
+/** Resets memoized hls.js preload state (used by unit tests). */
+export function resetHlsModulePreloadCache(customImporter?: HlsModuleLoader): void {
+  cachedHlsModulePromise = null;
+  hlsModuleImporter = customImporter ?? defaultImportHlsModule;
+}
+
+function readFragLoadedBytes(
+  data: HlsFragLoadedDataLike | undefined,
+): number | null {
+  if (!data) return null;
+  if (
+    typeof data.payload?.byteLength === "number" &&
+    Number.isFinite(data.payload.byteLength)
+  ) {
+    return data.payload.byteLength;
+  }
+  const fragLoaded = data.frag?.stats?.loaded;
+  if (typeof fragLoaded === "number" && Number.isFinite(fragLoaded)) {
+    return fragLoaded;
+  }
+  const topLoaded = data.stats?.loaded;
+  if (typeof topLoaded === "number" && Number.isFinite(topLoaded)) {
+    return topLoaded;
+  }
+  const fragByteLength = data.frag?.byteLength;
+  if (typeof fragByteLength === "number" && Number.isFinite(fragByteLength)) {
+    return fragByteLength;
+  }
+  return null;
 }
 
 function formatHlsFatalError(data: HlsErrorDataLike | undefined): string {
@@ -136,7 +225,8 @@ function formatHlsFatalError(data: HlsErrorDataLike | undefined): string {
 
 /**
  * Lazy-loads hls.js for VOD HLS playback over MSE with bounded fatal recovery,
- * multi-audio synchronization, and native Safari HLS fallback when MSE is absent.
+ * empty-segment / rapid-reload loop protection, multi-audio synchronization,
+ * and native Safari HLS fallback when MSE is absent.
  */
 export async function attachHlsStream(
   video: HTMLVideoElement,
@@ -150,7 +240,9 @@ export async function attachHlsStream(
   const signal = options?.signal;
   let HlsCtor: HlsConstructorLike | null = null;
   try {
-    const mod = await (options?.loadHlsModule ?? defaultLoadHlsModule)();
+    const mod = await (options?.loadHlsModule
+      ? options.loadHlsModule()
+      : loadCachedHlsModule());
     if (signal?.aborted) return null;
     HlsCtor = "default" in mod ? mod.default : mod;
   } catch {
@@ -179,6 +271,59 @@ export async function attachHlsStream(
     let appliedPreferredAudio = false;
     let networkRetries = 0;
     let mediaRetries = 0;
+    let emptyFragRetries = 0;
+    let emptyBackoffActive = false;
+    let emptyRetryTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+
+    const tinyFragsByType = new Map<
+      string,
+      { timestamps: number[]; baselineBufferedEnd: number }
+    >();
+    const sameSnByType = new Map<
+      string,
+      { sn: string; timestamps: number[]; baselineBufferedEnd: number }
+    >();
+
+    const clearEmptyRetryTimer = () => {
+      if (emptyRetryTimer !== null) {
+        globalThis.clearTimeout(emptyRetryTimer);
+        emptyRetryTimer = null;
+      }
+      emptyBackoffActive = false;
+    };
+
+    const onSignalAbort = () => {
+      clearEmptyRetryTimer();
+    };
+    signal?.addEventListener("abort", onSignalAbort, { once: true });
+
+    const cleanupSession = () => {
+      clearEmptyRetryTimer();
+      signal?.removeEventListener("abort", onSignalAbort);
+    };
+
+    const triggerEmptySegmentLoopGuard = () => {
+      tinyFragsByType.clear();
+      sameSnByType.clear();
+      hls.stopLoad?.();
+
+      if (emptyFragRetries < HLS_MAX_EMPTY_FRAG_RETRIES) {
+        emptyFragRetries += 1;
+        emptyBackoffActive = true;
+        emptyRetryTimer = globalThis.setTimeout(() => {
+          emptyRetryTimer = null;
+          if (destroyed || signal?.aborted) return;
+          emptyBackoffActive = false;
+          hls.startLoad();
+        }, HLS_EMPTY_FRAG_RETRY_BACKOFF_MS);
+        return;
+      }
+
+      destroyed = true;
+      cleanupSession();
+      hls.destroy();
+      callbacks.onFatalError(HLS_EMPTY_SEGMENT_ERROR_MESSAGE);
+    };
 
     const syncTracks = () => {
       if (destroyed || signal?.aborted) return;
@@ -224,6 +369,95 @@ export async function attachHlsStream(
     hls.on(HlsCtor.Events.AUDIO_TRACKS_UPDATED, syncTracks);
     hls.on(HlsCtor.Events.AUDIO_TRACK_SWITCHED, syncTracks);
 
+    if (HlsCtor.Events.FRAG_LOADED) {
+      hls.on(HlsCtor.Events.FRAG_LOADED, (_ev, rawData) => {
+        if (destroyed || signal?.aborted || emptyBackoffActive) return;
+        const data = rawData as HlsFragLoadedDataLike | undefined;
+        const fragType = data?.frag?.type ?? "main";
+        // WebVTT subtitle fragments legitimately carry tiny cue-less payloads.
+        if (fragType === "subtitle") return;
+
+        const now = Date.now();
+        const cutoff = now - HLS_FRAG_LOOP_WINDOW_MS;
+        const currentBufferedEnd = computeBufferedEnd(video);
+        const loadedBytes = readFragLoadedBytes(data);
+        const isTiny =
+          loadedBytes !== null && loadedBytes <= HLS_TINY_FRAG_MAX_BYTES;
+        const rawSn = data?.frag?.sn;
+        const snKey = rawSn !== undefined ? String(rawSn) : null;
+
+        let tripped = false;
+
+        if (isTiny) {
+          const tinyState = tinyFragsByType.get(fragType);
+          if (
+            !tinyState ||
+            currentBufferedEnd > tinyState.baselineBufferedEnd + 0.01
+          ) {
+            if (
+              tinyState &&
+              currentBufferedEnd > tinyState.baselineBufferedEnd + 0.01
+            ) {
+              emptyFragRetries = 0;
+            }
+            tinyFragsByType.set(fragType, {
+              timestamps: [now],
+              baselineBufferedEnd: currentBufferedEnd,
+            });
+          } else {
+            const recent = tinyState.timestamps.filter((ts) => ts >= cutoff);
+            recent.push(now);
+            tinyState.timestamps = recent;
+            if (recent.length >= HLS_FRAG_LOOP_THRESHOLD) {
+              tripped = true;
+            }
+          }
+        } else if (loadedBytes !== null) {
+          const prevTiny = tinyFragsByType.get(fragType);
+          if (
+            prevTiny &&
+            currentBufferedEnd > prevTiny.baselineBufferedEnd + 0.01
+          ) {
+            emptyFragRetries = 0;
+          }
+          tinyFragsByType.delete(fragType);
+        }
+
+        if (snKey !== null) {
+          const sameState = sameSnByType.get(fragType);
+          if (
+            !sameState ||
+            sameState.sn !== snKey ||
+            currentBufferedEnd > sameState.baselineBufferedEnd + 0.01
+          ) {
+            if (
+              sameState &&
+              (currentBufferedEnd > sameState.baselineBufferedEnd + 0.01 ||
+                (!isTiny && loadedBytes !== null && sameState.sn !== snKey))
+            ) {
+              emptyFragRetries = 0;
+            }
+            sameSnByType.set(fragType, {
+              sn: snKey,
+              timestamps: [now],
+              baselineBufferedEnd: currentBufferedEnd,
+            });
+          } else {
+            const recent = sameState.timestamps.filter((ts) => ts >= cutoff);
+            recent.push(now);
+            sameState.timestamps = recent;
+            if (recent.length >= HLS_FRAG_LOOP_THRESHOLD) {
+              tripped = true;
+            }
+          }
+        }
+
+        if (tripped) {
+          triggerEmptySegmentLoopGuard();
+        }
+      });
+    }
+
     hls.on(HlsCtor.Events.ERROR, (_ev, rawData) => {
       if (destroyed || signal?.aborted) return;
       const data = rawData as HlsErrorDataLike | undefined;
@@ -247,6 +481,7 @@ export async function attachHlsStream(
       }
 
       destroyed = true;
+      cleanupSession();
       hls.destroy();
       callbacks.onFatalError(formatHlsFatalError(data));
     });
@@ -272,6 +507,7 @@ export async function attachHlsStream(
       destroy() {
         if (destroyed) return;
         destroyed = true;
+        cleanupSession();
         hls.destroy();
       },
     };

@@ -1,7 +1,11 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SuyoriConnectClient } from "../../api/connectClient.ts";
 import type { CanonicalMedia, MediaDomain } from "../../api/types.ts";
 import { useDelayedBusy } from "../../hooks/useDelayedBusy.ts";
+import {
+  HOME_DISCOVERY_PREWARM_DELAY_MS,
+  prewarmMediaPlaybackOptions,
+} from "../../hooks/useDiscoveryPrewarm.ts";
 import { useDiscovery, type Placement } from "../../hooks/useDiscovery.ts";
 import { viewCache } from "../../state/viewCache.ts";
 import { ContinueWatchingCard } from "../../ui/ContinueWatchingCard.tsx";
@@ -247,6 +251,54 @@ export function HomeView({
     !hasAnyShelfItems &&
     (items?.length ?? 0) === 0;
 
+  const primaryPrewarmMedia = continueItems[0] ?? heroItems[0];
+  const primaryPrewarmRef = useRef(primaryPrewarmMedia);
+  primaryPrewarmRef.current = primaryPrewarmMedia;
+  const primaryPrewarmId = primaryPrewarmMedia?.ref?.canonicalId ?? "";
+  const primaryPrewarmDomain =
+    primaryPrewarmMedia?.ref?.domain ??
+    primaryPrewarmMedia?.metadata?.domain ??
+    "";
+  const primaryPrewarmProgress =
+    primaryPrewarmMedia?.profileEntry?.progressCount ?? 0;
+  const primaryPrewarmWatched =
+    primaryPrewarmMedia?.profileEntry?.watchedEpisodeIds?.join(",") ?? "";
+  const canPrewarmHome =
+    shelvesReady &&
+    cwSettled &&
+    !error &&
+    Boolean(profileId) &&
+    Boolean(primaryPrewarmId);
+
+  useEffect(() => {
+    if (!canPrewarmHome) return;
+    let pending = true;
+    const timer = window.setTimeout(() => {
+      if (!pending) return;
+      pending = false;
+      prewarmMediaPlaybackOptions(client, profileId, primaryPrewarmRef.current);
+    }, HOME_DISCOVERY_PREWARM_DELAY_MS);
+    return () => {
+      pending = false;
+      window.clearTimeout(timer);
+    };
+  }, [
+    canPrewarmHome,
+    client,
+    profileId,
+    primaryPrewarmId,
+    primaryPrewarmDomain,
+    primaryPrewarmProgress,
+    primaryPrewarmWatched,
+  ]);
+
+  const handlePrewarmMedia = useCallback(
+    (media: CanonicalMedia) => {
+      prewarmMediaPlaybackOptions(client, profileId, media);
+    },
+    [client, profileId],
+  );
+
   return (
     <div className="home-view" data-placement={placement.id}>
       {heroItems.length > 0 ? (
@@ -254,6 +306,7 @@ export function HomeView({
           items={heroItems}
           alwaysChoose={alwaysChoose}
           onPlay={onPlayMedia}
+          onPrewarm={handlePrewarmMedia}
           onOpenVersions={onOpenVersions}
           onOpenDetails={onSelectMedia}
         />
@@ -341,6 +394,7 @@ export function HomeView({
                   media={media}
                   onOpenDetails={onSelectMedia}
                   onPlay={onPlayMedia}
+                  onPrewarm={handlePrewarmMedia}
                 />
               ))}
             </div>
