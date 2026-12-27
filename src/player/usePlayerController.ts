@@ -10,7 +10,10 @@ import type {
   ResolvePlaybackResponse,
   SubtitleTrack,
 } from "../api/types.ts";
-import type { PlaybackSnapshot } from "./engine/types.ts";
+import {
+  buildProfileAudioPreference,
+  type PlaybackSnapshot,
+} from "./engine/types.ts";
 import { UnifiedPlaybackEngine } from "./engine/UnifiedPlaybackEngine.ts";
 import { useEngineState } from "./engine/useEngineState.ts";
 import {
@@ -218,6 +221,12 @@ export function usePlayerController({
     }
   }, [selectedTrack]);
 
+  const mediaDomain = media.ref?.domain ?? media.metadata?.domain;
+  const profileAudioPreference = useMemo(
+    () => buildProfileAudioPreference(preferences, mediaDomain),
+    [preferences, mediaDomain],
+  );
+
   // Load each committed stream into UnifiedPlaybackEngine with preserved state.
   useEffect(() => {
     if (restart !== "Retry") setVideoError(null);
@@ -241,7 +250,8 @@ export function usePlayerController({
       playbackRate: source.initialState.rate,
       volume: source.initialState.volume,
       muted: source.initialState.muted,
-      preferredAudioTrack: source.initialState.audioTrack,
+      preferredAudioTrack:
+        source.initialState.audioTrack ?? profileAudioPreference,
       shaderPreset,
       hdrOutput,
       hdrDisplaySupported: session.hdrDisplaySupported,

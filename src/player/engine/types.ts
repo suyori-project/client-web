@@ -48,6 +48,7 @@ export interface AudioTrackPreference {
   id?: string;
   language?: string;
   label?: string;
+  preferredLanguages?: readonly string[];
 }
 
 export interface PlaybackSnapshot {
@@ -158,42 +159,10 @@ export interface PlaybackEngine {
   destroy(): void;
 }
 
-function norm(value?: string): string {
-  return (value ?? "").trim().toLowerCase();
-}
-
-/**
- * Picks the best matching audio track across version switches or engine fallbacks:
- * prefers exact language + label, then language, then track id.
- */
-export function matchAudioTrack(
-  tracks: readonly BrowserAudioTrack[],
-  preferred?: AudioTrackPreference,
-): BrowserAudioTrack | undefined {
-  if (!preferred || tracks.length === 0) return undefined;
-  const lang = norm(preferred.language);
-  const label = norm(preferred.label);
-  const id = preferred.id;
-
-  if (lang && label) {
-    const exact = tracks.find(
-      (t) => norm(t.language) === lang && norm(t.label) === label,
-    );
-    if (exact) return exact;
-  }
-  if (lang) {
-    const byLang = tracks.find((t) => norm(t.language) === lang);
-    if (byLang) return byLang;
-  }
-  if (label) {
-    const byLabel = tracks.find((t) => norm(t.label) === label);
-    if (byLabel) return byLabel;
-  }
-  if (id) {
-    return tracks.find((t) => t.id === id);
-  }
-  return undefined;
-}
+export {
+  buildProfileAudioPreference,
+  matchAudioTrack,
+} from "./audioLanguage.ts";
 
 export function activeAudioTrackPreference(
   tracks: readonly BrowserAudioTrack[],
