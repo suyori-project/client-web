@@ -180,24 +180,33 @@ export function TrackPickerPopover({
         <PopoverScrollBody contentKey={`audio-${audioTracks.length}`}>
           {audioTracks.length > 0 ? (
             <div className="popover-list">
-              {audioTracks.map((track) => (
-                <button
-                  key={track.id}
-                  type="button"
-                  className={`popover-item${track.enabled ? " active" : ""}`}
-                  onClick={() => onSelectAudioTrack(track.id)}
-                >
-                  <span className="popover-item-stack">
-                    <span>{track.label || track.language || "Audio Track"}</span>
-                    {track.language && (
-                      <span className="popover-item-meta">
-                        {track.language.toUpperCase()}
-                      </span>
-                    )}
-                  </span>
-                  {track.enabled && <CheckIcon size={15} />}
-                </button>
-              ))}
+              {audioTracks.map((track) => {
+                const displayLabel =
+                  track.label || track.language || "Audio Track";
+                const showLanguageMeta = Boolean(
+                  track.language &&
+                    displayLabel.trim().toLowerCase() !==
+                      track.language.trim().toLowerCase(),
+                );
+                return (
+                  <button
+                    key={track.id}
+                    type="button"
+                    className={`popover-item${track.enabled ? " active" : ""}`}
+                    onClick={() => onSelectAudioTrack(track.id)}
+                  >
+                    <span className="popover-item-stack">
+                      <span>{displayLabel}</span>
+                      {showLanguageMeta && (
+                        <span className="popover-item-meta">
+                          {track.language.toUpperCase()}
+                        </span>
+                      )}
+                    </span>
+                    {track.enabled && <CheckIcon size={15} />}
+                  </button>
+                );
+              })}
             </div>
           ) : (
             <div className="popover-empty">

@@ -43,9 +43,15 @@ export interface HlsFragLoadedDataLike {
   };
 }
 
+export interface HlsManifestParsedDataLike {
+  audioTracks?: readonly HlsTrackLike[];
+}
+
 export interface HlsInstanceLike {
   audioTracks: readonly HlsTrackLike[];
+  allAudioTracks?: readonly HlsTrackLike[];
   audioTrack: number;
+  setAudioOption?(option: HlsTrackLike): unknown;
   loadSource(url: string): void;
   attachMedia(video: HTMLVideoElement): void;
   startLoad(startPosition?: number): void;
@@ -261,6 +267,7 @@ export async function attachHlsStream(
         ? request.startSeconds
         : -1;
     const hls = new HlsCtor({
+      autoStartLoad: false,
       startPosition,
       enableWorker: true,
       lowLatencyMode: false,
@@ -325,6 +332,11 @@ export async function attachHlsStream(
       callbacks.onFatalError(HLS_EMPTY_SEGMENT_ERROR_MESSAGE);
     };
 
+    const clearAudioLoopGuardState = () => {
+      tinyFragsByType.delete("audio");
+      sameSnByType.delete("audio");
+    };
+
     const syncTracks = () => {
       if (destroyed || signal?.aborted) return;
       const mapped = mapHlsAudioTracks(hls.audioTracks ?? [], hls.audioTrack);
@@ -337,6 +349,7 @@ export async function attachHlsStream(
         const idx = matched ? Number(matched.id) : NaN;
         if (matched && !matched.enabled && Number.isInteger(idx) && idx >= 0) {
           appliedPreferredAudio = true;
+          clearAudioLoopGuardState();
           hls.audioTrack = idx;
           callbacks.onAudioTracks(mapHlsAudioTracks(hls.audioTracks ?? [], idx));
           return;
@@ -346,9 +359,27 @@ export async function attachHlsStream(
       callbacks.onAudioTracks(mapped);
     };
 
-    hls.on(HlsCtor.Events.MANIFEST_PARSED, () => {
+    hls.on(HlsCtor.Events.MANIFEST_PARSED, (_ev, rawData) => {
       if (destroyed || signal?.aborted) return;
+      const manifestData = rawData as HlsManifestParsedDataLike | undefined;
+      const manifestTracks = manifestData?.audioTracks ?? hls.allAudioTracks ?? [];
+      if (
+        !appliedPreferredAudio &&
+        request.preferredAudioTrack &&
+        (hls.audioTracks?.length ?? 0) === 0 &&
+        manifestTracks.length > 1 &&
+        typeof hls.setAudioOption === "function"
+      ) {
+        const mappedManifest = mapHlsAudioTracks(manifestTracks, -1);
+        const matched = matchAudioTrack(mappedManifest, request.preferredAudioTrack);
+        const idx = matched ? Number(matched.id) : NaN;
+        if (Number.isInteger(idx) && idx >= 0 && manifestTracks[idx]) {
+          hls.setAudioOption(manifestTracks[idx]!);
+        }
+      }
       syncTracks();
+      if (destroyed || signal?.aborted) return;
+      hls.startLoad(startPosition);
       callbacks.onManifestReady?.();
     });
 
@@ -367,7 +398,10 @@ export async function attachHlsStream(
     });
 
     hls.on(HlsCtor.Events.AUDIO_TRACKS_UPDATED, syncTracks);
-    hls.on(HlsCtor.Events.AUDIO_TRACK_SWITCHED, syncTracks);
+    hls.on(HlsCtor.Events.AUDIO_TRACK_SWITCHED, () => {
+      clearAudioLoopGuardState();
+      syncTracks();
+    });
 
     if (HlsCtor.Events.FRAG_LOADED) {
       hls.on(HlsCtor.Events.FRAG_LOADED, (_ev, rawData) => {
@@ -500,6 +534,7 @@ export async function attachHlsStream(
         if (!Number.isInteger(idx) || idx < 0 || idx >= list.length) {
           return false;
         }
+        clearAudioLoopGuardState();
         hls.audioTrack = idx;
         callbacks.onAudioTracks(mapHlsAudioTracks(list, idx));
         return true;

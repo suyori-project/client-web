@@ -26,6 +26,7 @@ interface FakeHlsController {
   sources: string[];
   attachedVideos: HTMLVideoElement[];
   startLoadCalls: number;
+  startLoadArgs: Array<number | undefined>;
   recoverMediaErrorCalls: number;
   destroyed: boolean;
   instance: HlsInstanceLike | null;
@@ -43,6 +44,7 @@ function makeFakeHls(supported = true): FakeHlsController {
     sources: [],
     attachedVideos: [],
     startLoadCalls: 0,
+    startLoadArgs: [],
     recoverMediaErrorCalls: 0,
     destroyed: false,
     instance: null,
@@ -93,8 +95,9 @@ function makeFakeHls(supported = true): FakeHlsController {
     attachMedia(video: HTMLVideoElement) {
       ctrl.attachedVideos.push(video);
     }
-    startLoad() {
+    startLoad(startPosition?: number) {
       ctrl.startLoadCalls += 1;
+      ctrl.startLoadArgs.push(startPosition);
     }
     recoverMediaError() {
       ctrl.recoverMediaErrorCalls += 1;
@@ -231,11 +234,17 @@ describe("VOD HLS playback via hls.js and native Safari HLS", () => {
 
     await vi.waitFor(() => expect(fakeHls.sources).toEqual(["/media/master.m3u8"]));
     expect(fakeHls.attachedVideos).toEqual([video]);
-    expect(fakeHls.configs[0]).toMatchObject({ startPosition: 185 });
+    expect(fakeHls.configs[0]).toMatchObject({
+      autoStartLoad: false,
+      startPosition: 185,
+    });
     expect(routes.at(-1)).toBe("HLS.js (MSE)");
+    expect(fakeHls.startLoadCalls).toBe(0);
 
-    // Manifest parsed syncs multi-audio and applies preferred English track.
+    // Manifest parsed syncs multi-audio and applies preferred English track BEFORE startLoad.
     fakeHls.emit(fakeHls.ctor.Events.MANIFEST_PARSED, {});
+    expect(fakeHls.startLoadCalls).toBe(1);
+    expect(fakeHls.startLoadArgs).toEqual([185]);
     expect(unified.audioTracks).toEqual([
       { id: "0", label: "Japanese", language: "jpn", enabled: false },
       { id: "1", label: "English", language: "eng", enabled: true },
@@ -253,7 +262,7 @@ describe("VOD HLS playback via hls.js and native Safari HLS", () => {
     expect(durations).toContain(1426.5);
     expect(unified.duration).toBe(1426.5);
 
-    // Bounded fatal error recovery: 2 network retries, then 2 media retries, then escalate.
+    // Bounded fatal error recovery: 2 network retries (plus 1 initial startLoad), then 2 media retries, then escalate.
     fakeHls.emit(fakeHls.ctor.Events.ERROR, {
       fatal: true,
       type: fakeHls.ctor.ErrorTypes.NETWORK_ERROR,
@@ -264,7 +273,7 @@ describe("VOD HLS playback via hls.js and native Safari HLS", () => {
       type: fakeHls.ctor.ErrorTypes.NETWORK_ERROR,
       details: "fragLoadError",
     });
-    expect(fakeHls.startLoadCalls).toBe(2);
+    expect(fakeHls.startLoadCalls).toBe(3);
     expect(errors).toHaveLength(0);
 
     fakeHls.emit(fakeHls.ctor.Events.ERROR, {
