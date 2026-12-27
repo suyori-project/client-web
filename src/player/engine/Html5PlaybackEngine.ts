@@ -783,9 +783,15 @@ export class Html5PlaybackEngine
       } else {
         seekApplied = false;
       }
-    } else if (pending.startSeconds === 0 && el.currentTime !== 0) {
+    } else if (
+      pending.startSeconds === 0 &&
+      el.currentTime !== 0 &&
+      !(this.hlsManagedMse && el.currentTime > 0 && el.currentTime <= 0.5)
+    ) {
       el.currentTime = 0;
       this._currentTime = 0;
+    } else if (pending.startSeconds === 0 && el.currentTime > 0) {
+      this._currentTime = el.currentTime;
     }
 
     if (!pending.controlsApplied) {

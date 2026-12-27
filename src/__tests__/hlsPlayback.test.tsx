@@ -492,4 +492,94 @@ describe("VOD HLS playback via hls.js and native Safari HLS", () => {
     expect(video.currentTime).toBe(60);
     engine.destroy();
   });
+
+  it("preserves hls.js B-frame start offset <= 0.5s when startSeconds === 0, while resetting > 0.5s or non-HLS streams to 0", async () => {
+    const fakeHls = makeFakeHls(true);
+    const video = document.createElement("video");
+    Object.defineProperties(video, {
+      duration: { configurable: true, value: 1420 },
+      paused: { configurable: true, writable: true, value: true },
+    });
+    vi.spyOn(video, "play").mockResolvedValue();
+
+    let currentTimeSetterCalls = 0;
+    let currentTimeValue = 0;
+    Object.defineProperty(video, "currentTime", {
+      configurable: true,
+      get: () => currentTimeValue,
+      set: (value: number) => {
+        currentTimeSetterCalls += 1;
+        currentTimeValue = value;
+      },
+    });
+
+    const engine = new Html5PlaybackEngine({
+      loadHlsModule: async () => ({ default: fakeHls.ctor }),
+    });
+    engine.bindVideoElement(video);
+
+    // 1. HLS.js (MSE) with startSeconds === 0 and gap-controller offset at 0.183s -> must NOT reset to 0.
+    engine.prepareLoad({
+      streamUrl: "/media/bframe-start.m3u8",
+      container: "hls",
+      startSeconds: 0,
+      paused: true,
+      playbackRate: 1,
+      volume: 1,
+      muted: false,
+      shaderPreset: "off",
+      hdrOutput: false,
+      hdrDisplaySupported: false,
+    });
+    await vi.waitFor(() => expect(fakeHls.sources).toHaveLength(1));
+    currentTimeValue = 0.183;
+    currentTimeSetterCalls = 0;
+    video.dispatchEvent(new Event("loadedmetadata"));
+    expect(currentTimeSetterCalls).toBe(0);
+    expect(video.currentTime).toBe(0.183);
+    expect(engine.currentTime).toBe(0.183);
+
+    // 2. HLS.js (MSE) with startSeconds === 0 and stale currentTime > 0.5s -> MUST reset to 0.
+    engine.prepareLoad({
+      streamUrl: "/media/stale-offset.m3u8",
+      container: "hls",
+      startSeconds: 0,
+      paused: true,
+      playbackRate: 1,
+      volume: 1,
+      muted: false,
+      shaderPreset: "off",
+      hdrOutput: false,
+      hdrDisplaySupported: false,
+    });
+    await vi.waitFor(() => expect(fakeHls.sources).toHaveLength(2));
+    currentTimeValue = 0.75;
+    currentTimeSetterCalls = 0;
+    video.dispatchEvent(new Event("loadedmetadata"));
+    expect(currentTimeSetterCalls).toBe(1);
+    expect(video.currentTime).toBe(0);
+    expect(engine.currentTime).toBe(0);
+
+    // 3. Non-HLS direct stream with startSeconds === 0 and currentTime === 0.183s -> MUST still reset to 0.
+    engine.prepareLoad({
+      streamUrl: "/media/direct.mp4",
+      container: "mp4",
+      startSeconds: 0,
+      paused: true,
+      playbackRate: 1,
+      volume: 1,
+      muted: false,
+      shaderPreset: "off",
+      hdrOutput: false,
+      hdrDisplaySupported: false,
+    });
+    currentTimeValue = 0.183;
+    currentTimeSetterCalls = 0;
+    video.dispatchEvent(new Event("loadedmetadata"));
+    expect(currentTimeSetterCalls).toBe(1);
+    expect(video.currentTime).toBe(0);
+    expect(engine.currentTime).toBe(0);
+
+    engine.destroy();
+  });
 });

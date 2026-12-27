@@ -235,6 +235,7 @@ export function useSubtitleTrack(
 
       const embedded = track instanceof EmbeddedTrack ? track : undefined;
       let progressiveIncomplete = false;
+      let lastEtag: string | null = null;
       let res: { payload?: string; format?: string; contentType?: string };
       if (embedded) {
         res = { payload: embedded.header, format: embedded.format };
@@ -252,6 +253,7 @@ export function useSubtitleTrack(
             .get("x-suyori-subtitle-complete")
             ?.trim()
             .toLowerCase() === "false";
+        lastEtag = assetRes.headers.get("etag")?.trim() || null;
         res = {
           payload: new TextDecoder().decode(
             await readAssetBytes(assetRes, 16 * 1024 * 1024),
@@ -305,7 +307,7 @@ export function useSubtitleTrack(
           signal,
           fallback,
           embedded,
-          { delaySeconds: delaySecondsRef.current },
+          { delaySeconds: delaySecondsRef.current, sessionId },
         ).catch((err) => {
           if (
             isStale() ||
@@ -350,19 +352,34 @@ export function useSubtitleTrack(
           }
           if (isStale()) break;
           try {
+            const pollHeaders = lastEtag
+              ? { ...PROGRESSIVE_SUBTITLE_HEADERS, "If-None-Match": lastEtag }
+              : PROGRESSIVE_SUBTITLE_HEADERS;
             const pollRes = await fetchMediaAsset(
               track.url,
               signal,
               undefined,
               2,
               "GET",
-              PROGRESSIVE_SUBTITLE_HEADERS,
+              pollHeaders,
+              Boolean(lastEtag),
             );
             if (isStale()) break;
             const completeHeader = pollRes.headers
               .get("x-suyori-subtitle-complete")
               ?.trim()
               .toLowerCase();
+            if (pollRes.status === 304) {
+              consecutiveErrors = 0;
+              const nextEtag = pollRes.headers.get("etag")?.trim();
+              if (nextEtag) lastEtag = nextEtag;
+              if (completeHeader !== "false") {
+                break;
+              }
+              continue;
+            }
+            const nextEtag = pollRes.headers.get("etag")?.trim();
+            if (nextEtag) lastEtag = nextEtag;
             const nextBytes = await readAssetBytes(pollRes, 16 * 1024 * 1024);
             if (isStale()) break;
             consecutiveErrors = 0;

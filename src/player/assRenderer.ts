@@ -35,6 +35,25 @@ const MAX_TOTAL_FONT_BYTES = 256 * 1024 * 1024;
 const MAX_FONT_URLS = 64;
 const MAX_BUSY_RETRIES = 120;
 
+let cachedFontSessionKey: string | null = null;
+let cachedFontTotalBytes = 0;
+const sessionFontCache = new Map<string, Uint8Array>();
+
+export function clearSessionFontCache(): void {
+  cachedFontSessionKey = null;
+  cachedFontTotalBytes = 0;
+  sessionFontCache.clear();
+}
+
+function getSessionFontCache(sessionKey: string): Map<string, Uint8Array> {
+  if (cachedFontSessionKey !== sessionKey) {
+    sessionFontCache.clear();
+    cachedFontTotalBytes = 0;
+    cachedFontSessionKey = sessionKey;
+  }
+  return sessionFontCache;
+}
+
 export function supportsStyledSubtitles(): boolean {
   return (
     typeof Worker !== "undefined" &&
@@ -46,16 +65,43 @@ export function supportsStyledSubtitles(): boolean {
   );
 }
 
-async function loadFonts(urls: string[], signal: AbortSignal) {
+async function loadFonts(
+  urls: string[],
+  signal: AbortSignal,
+  sessionId?: string,
+) {
   // Fetch before dispatching to the worker so failed requests cannot log
   // signed URLs via the worker's font diagnostics. Individual font failures or
   // oversize attachments are skipped cleanly rather than aborting ASS rendering.
+  const cacheKey = sessionId?.trim() || null;
+  const cache = cacheKey ? getSessionFontCache(cacheKey) : null;
   const fonts: Uint8Array[] = [];
+  const seenUrls = new Set<string>();
   let remaining = MAX_TOTAL_FONT_BYTES;
   for (const url of Array.from(new Set(urls)).slice(0, MAX_FONT_URLS)) {
     signal.throwIfAborted();
     if (remaining <= 0) break;
+    let cacheUrl = url;
+    try {
+      cacheUrl = new URL(url, document.baseURI).href;
+    } catch {
+      // Invalid URLs will be rejected by fetchMediaAsset below.
+    }
+    if (seenUrls.has(cacheUrl)) continue;
+    seenUrls.add(cacheUrl);
+
     const limit = Math.min(MAX_SINGLE_FONT_BYTES, remaining);
+    const cached =
+      cache && cachedFontSessionKey === cacheKey
+        ? cache.get(cacheUrl)
+        : undefined;
+    if (cached) {
+      if (cached.byteLength <= limit) {
+        remaining -= cached.byteLength;
+        fonts.push(cached);
+      }
+      continue;
+    }
     try {
       const response = await fetchMediaAsset(url, signal);
       const declaredLength = Number(response.headers.get("content-length"));
@@ -64,8 +110,17 @@ async function loadFonts(urls: string[], signal: AbortSignal) {
         continue;
       }
       const data = await readAssetBytes(response, limit);
-      remaining -= data.length;
+      remaining -= data.byteLength;
       fonts.push(data);
+      if (
+        cache &&
+        cachedFontSessionKey === cacheKey &&
+        !cache.has(cacheUrl) &&
+        cachedFontTotalBytes + data.byteLength <= MAX_TOTAL_FONT_BYTES
+      ) {
+        cache.set(cacheUrl, data);
+        cachedFontTotalBytes += data.byteLength;
+      }
     } catch (err) {
       if (
         signal.aborted ||
@@ -96,17 +151,19 @@ export async function mountAss(
   options?: {
     delaySeconds?: number;
     externalClock?: ExternalAssClock;
+    sessionId?: string;
   },
 ): Promise<AssMountHandle | void> {
   if (!supportsStyledSubtitles())
     throw new Error("Styled subtitles unavailable.");
   const [{ default: Renderer }, fonts] = await Promise.all([
     import("jassub"),
-    loadFonts(fontUrls, signal),
+    loadFonts(fontUrls, signal, options?.sessionId),
   ]);
   signal.throwIfAborted();
 
   let currentDelaySeconds = options?.delaySeconds ?? 0;
+  let lastSubContent = subContent;
   const externalClock = options?.externalClock;
   const nativeVideo = isVideoElement(target)
     ? target
@@ -411,8 +468,20 @@ export async function mountAss(
         repaint(true);
       },
       async updateTrackContent(nextSubContent: string) {
-        if (closed) return;
-        await renderer.renderer.setTrack(nextSubContent);
+        if (closed || nextSubContent === lastSubContent) return;
+        const canProcessDelta =
+          lastSubContent.length > 0 &&
+          nextSubContent.startsWith(lastSubContent) &&
+          typeof renderer.renderer?.processData === "function";
+        if (canProcessDelta) {
+          const delta = nextSubContent.slice(lastSubContent.length);
+          if (delta.length > 0) {
+            await renderer.renderer.processData(delta);
+          }
+        } else {
+          await renderer.renderer.setTrack(nextSubContent);
+        }
+        lastSubContent = nextSubContent;
         if (!closed) repaint(true);
       },
     };
