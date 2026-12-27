@@ -42,6 +42,14 @@ export function waitAbortable(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+function hasIfNoneMatchHeader(headers?: Record<string, string>): boolean {
+  if (!headers) return false;
+  return Object.entries(headers).some(
+    ([key, value]) =>
+      key.toLowerCase() === "if-none-match" && value.trim().length > 0,
+  );
+}
+
 /** Resolve a signed asset without ever forwarding a Connect bearer token.
  * Retries transient 503 responses honoring Retry-After (bounded & abort-safe). */
 export async function fetchMediaAsset(
@@ -51,6 +59,7 @@ export async function fetchMediaAsset(
   retries = DEFAULT_MEDIA_ASSET_RETRIES,
   method: "GET" | "HEAD" = "GET",
   extraHeaders?: Record<string, string>,
+  allowNotModified = false,
 ): Promise<Response> {
   const asset = new URL(url, document.baseURI);
   if (
@@ -76,7 +85,21 @@ export async function fetchMediaAsset(
     await res.body?.cancel();
     const delaySeconds = parseRetryAfterSeconds(res.headers.get("retry-after"));
     await waitAbortable(Math.round(delaySeconds * 1000), signal);
-    return fetchMediaAsset(url, signal, range, retries - 1, method, extraHeaders);
+    return fetchMediaAsset(
+      url,
+      signal,
+      range,
+      retries - 1,
+      method,
+      extraHeaders,
+      allowNotModified,
+    );
+  }
+  if (
+    res.status === 304 &&
+    (allowNotModified || hasIfNoneMatchHeader(extraHeaders))
+  ) {
+    return res;
   }
   if (!res.ok) throw new MediaAssetHttpError(res.status);
   return res;
